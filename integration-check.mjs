@@ -177,7 +177,7 @@ same(
 has(styles, /\.navigation-deck\s*\{[\s\S]*?aspect-ratio:\s*1\s*;/,
   "The matrix container is square.");
 has(styles, /#retain\s*\{\s*grid-area:\s*retain\s*;\s*\}/,
-  "Tag occupies the Tag CSS area.");
+  "Retain occupies the Retain CSS area.");
 lacks(areaBlock, /\bdeform\b/i, "No dead Deform area remains in the matrix.");
 has(sources["operator-grammar-tests.mjs"], /from "\.\/operator-grammar\.js"/,
   "The pure grammar fixture is consumed by its proof suite.");
@@ -207,21 +207,21 @@ has(appCode, /plain && key === "r"[\s\S]{0,100}?releaseActiveSpan\(\)/,
 has(appCode, /plain && key === "f"[\s\S]{0,100}?focusOrUnfocus\(\)/,
   "F reaches Focus / Unfocus.");
 
-// Tag has one grammar on pointer, keyboard, preview, and Guide surfaces.
-has(appCode, /elements\.retain\.addEventListener\("click"[\s\S]*?retainSectionFromSource\([\s\S]*?source:\s*"interval"[\s\S]*?retainCurrentAsPin\(/,
-  "The Tag button routes Shift to Section and plain input to Current Pin.");
+// Retain has one grammar on pointer, keyboard, preview, and Guide surfaces.
+has(appCode, /elements\.retain\.addEventListener\("click"[\s\S]*?retainSectionFromSource\([\s\S]*?source:\s*"active-span"[\s\S]*?retainCurrentAsPin\(/,
+  "The Retain button routes Shift to Section and plain input to Current Pin.");
 has(appCode, /event\.shiftKey[\s\S]{0,180}?key === "t"[\s\S]{0,220}?retainSectionFromSource\(/,
-  "Shift+T tags the Active Span as a Section.");
+  "Shift+T retains the Active Span as a Section.");
 has(appCode, /plain && key === "t"[\s\S]{0,120}?retainCurrentAsPin\(/,
-  "Plain T tags Current as a Pin.");
+  "Plain T retains Current as a Pin.");
 has(view, /const retainLabel = shiftLayer \? "Retain Section" : "Retain Pin"/,
-  "The visible Tag label follows Shift state, not Interval presence.");
+  "The visible Retain label follows Shift state, not Active Span presence.");
 has(view, /retainMeta = shiftLayer[\s\S]*?positiveActiveSpan[\s\S]*?→ Section[\s\S]*?Current \$\{formatTime\(semanticCurrent\)\} → Pin/,
-  "Tag meta names its exact operand and retained result.");
+  "Retain meta names its exact operand and retained result.");
 has(view, /elements\.retain\.disabled\s*=\s*interactionLocked\s*\|\|\s*\(shiftLayer && !positiveActiveSpan\)/,
-  "Only shifted Tag requires a positive Active Span.");
+  "Only shifted Retain requires a positive Active Span.");
 has(view, /retain:\s*shiftLayer\s*\?\s*positiveActiveSpan\s*:\s*\{ start: semanticCurrent, end: semanticCurrent \}/,
-  "Tag preview follows the same Pin/Section operand law.");
+  "Retain preview follows the same Pin/Section operand law.");
 has(topLevelFunction(appCode, "retainCurrentAsPin"), /!result\.changed[\s\S]*?result\.value\?\.pin[\s\S]*?selectTimelineRetained\(\{ kind: "pin"/,
   "Duplicate Retain Pin acquires the existing exact Pin.");
 has(topLevelFunction(appCode, "retainSectionFromSource"), /reason === "duplicate-section"[\s\S]*?selectTimelineRetained\(\{ kind: "section"/,
@@ -229,13 +229,13 @@ has(topLevelFunction(appCode, "retainSectionFromSource"), /reason === "duplicate
 lacks(html, /<kbd>\s*P\s*<\/kbd>|Shift\s*\+\s*P|aria-keyshortcuts="[^"]*(?:^|\s)(?:Shift\+)?P(?:\s|$)/i,
   "No visible or accessible P binding remains.");
 lacks(appCode, /key\s*===\s*"p"|code\s*===\s*"KeyP"/,
-  "Runtime has no P/Shift+P Tag route.");
+  "Runtime has no P/Shift+P Retain route.");
 
-// X is one transient auxiliary bypass, never a Weight edit or a tenth operator.
+// X is one transient auxiliary relaxation, never a Weighting edit or a tenth operator.
 const deckIndex = html.indexOf('class="navigation-deck"');
-const bypassIndex = html.indexOf('id="weight-relaxation-toggle"');
+const relaxationIndex = html.indexOf('id="weight-relaxation-toggle"');
 const historyIndex = html.indexOf('class="history-actions"');
-check(deckIndex >= 0 && deckIndex < bypassIndex && bypassIndex < historyIndex,
+check(deckIndex >= 0 && deckIndex < relaxationIndex && relaxationIndex < historyIndex,
   "Relax Weights is outside the matrix and before history inside Operators.");
 has(html, /id="weight-relaxation-toggle"[^>]*aria-pressed="false"/,
   "The auxiliary pointer route exposes resolved pressed state.");
@@ -314,9 +314,9 @@ lacks(session, /export function deformSection|DEFAULT_DEFORM_WEIGHT|applyDeformW
 }
 const topographyRenderer = topLevelFunction(view, "renderTemporalTopography");
 has(topographyRenderer, /projection\.weightContributors/,
-  "Atmosphere and sourceGridLines consume effective projection contributors.");
+  "Weight Gradient and Source-Time Grid consume Effective Projection contributors.");
 lacks(topographyRenderer, /sortedSections\(|guide\(\)\.sections|state\(\)\.session\.model\.guide/,
-  "Atmosphere does not reread raw stored Guide weights.");
+  "Weight Gradient does not reread raw stored Guide weights.");
 for (const api of ["localRefine", "refine", "step", "stepToPin", "switchActiveEnd"]) {
   has(session, new RegExp(`export function ${api}\\([^)]*options = \\{\\}`),
     `${api} accepts operation-scoped projection options.`);
@@ -327,12 +327,12 @@ check(
   "Every projection-aware operator preview forwards the effective projection used by commit."
 );
 has(appCode, /function timelineProjection\(\)[\s\S]*?weightRelaxation:\s*validWeightRelaxation\(\)/,
-  "The composition root creates one bypass-aware projection.");
+  "The composition root creates one Weight-relaxation-aware projection.");
 has(topLevelFunction(appCode, "commitNativeGo"), /projection:\s*timelineProjection\(\)/,
   "A paused native seek reconciles through the effective projection.");
 has(topLevelFunction(appCode, "startNativePlaybackSession"), /projection:\s*timelineProjection\(\)/,
   "Native Play reconciles its starting Address through the effective projection.");
-has(appCode, /texturedRatePolicy|RATE_POLICY_KIND\.DYNAMIC[\s\S]*?timelineProjection\(\)\.effectiveWeightAtSource/,
+has(appCode, /texturedRatePolicy|RATE_POLICY_KIND\.TEXTURED[\s\S]*?timelineProjection\(\)\.effectiveWeightAtSource/,
   "Explicit Textured Playback reads the effective projection.");
 has(topLevelFunction(appCode, "handleTimelineClick"), /state\.timelineSelection = null[\s\S]*?moveToAddress\(/,
   "Bare Timeline Go clears the acquired operand before moving.");
@@ -340,7 +340,7 @@ const release = topLevelFunction(appCode, "releaseActiveSpan");
 has(release, /releaseSessionActiveSpan\(state\.session\)/, "Release delegates semantic residue to Session.");
 has(release, /state\.timelineSelection = null/, "Release also clears the Timeline operand.");
 lacks(release, /guideSelection\s*=\s*null|weightRelaxation\s*=|focus\s*=|setRange/,
-  "Release does not mutate Guide Selection, bypass, Focus, or Range.");
+  "Release does not mutate Guide Selection, Weight relaxation, Focus, or Range.");
 
 // Playback owns observation, requested policy, and confirmed adapter rate as
 // independent facts. Rebase and retry preserve those policies.
@@ -477,14 +477,13 @@ const beginRipple = topLevelFunction(appCode, "beginRippleObservation");
 has(beginRipple,
   /deriveContextWindow\([\s\S]*?observationAddress[\s\S]*?activeRange\(\)[\s\S]*?state\.contextDuration/,
   "Ripple derives the shared independently clipped Context Window.");
-has(beginRipple,
-  /appendRippleProspects\(state\.traversalProspects[\s\S]*?start: window\.start[\s\S]*?end: window\.end/,
-  "Ripple publishes the actual clipped Context boundaries.");
+lacks(beginRipple, /appendRippleProspects/,
+  "Ripple acquisition publishes no prospect before Context completion.");
 has(beginRipple, /startContext\(observationAddress, \{ retarget \}\)/,
   "Ripple observation uses the one Context transport route.");
-has(topLevelFunction(appCode, "settleTransport"),
-  /options\.completeRipple === true[\s\S]*?state\.rippleObservation = null/,
-  "Successful Context completion clears active Ripple identity while preserving its batch.");
+has(settleTransport,
+  /options\.completeRipple === true[\s\S]*?ripple\.generation === loadGeneration[\s\S]*?appendRippleProspects\([\s\S]*?start: ripple\.contextStart[\s\S]*?end: ripple\.contextEnd[\s\S]*?state\.rippleObservation = null/,
+  "Only successful current-generation Context completion publishes exact Ripple prospects before clearing identity.");
 has(styles, /\.center-transport-overlay\s*\{[^}]*pointer-events:\s*none/,
   "The full iframe overlay is non-blocking.");
 has(styles, /\.center-transport-surface\s*\{[^}]*pointer-events:\s*auto/,
@@ -552,14 +551,14 @@ has(appCode, /No saved Guide|no saved Guide|No Guide was saved|unreadable|damage
     movedSectionIds: [section.id]
   }, "Group deletion exposes its exact shared plan and real heir.");
   setGroupState(guide, other.id, { visible: false, weightsEnabled: true });
-  const hiddenActive = createTimelineProjection({ duration: 5, guide });
+  const hiddenWeightedIdentity = createTimelineProjection({ duration: 5, guide });
   check(guide.shownGroupId === null, "No Group drawn is a valid Guide state.");
-  check(hiddenActive.effectiveWeightAtSource(2) === 1,
-    "A hidden active 1x Section remains an effective contributor without changing density.");
+  check(hiddenWeightedIdentity.effectiveWeightAtSource(2) === 1,
+    "A hidden 1x Section in a Group using Weights remains an identity contributor.");
   setSectionWeighting(guide, section.id, 2);
   const hiddenWeighted = createTimelineProjection({ duration: 5, guide });
   check(hiddenWeighted.effectiveWeightAtSource(2) === 2,
-    "Hidden Group activity remains independent and contributes Weight.");
+    "Hidden Group Use Weights state remains independent and contributes Weight.");
 }
 has(guideSource, /export function groupDeletionPlan\([\s\S]*?allowed[\s\S]*?reason[\s\S]*?heirGroupId[\s\S]*?movedSectionIds/,
   "Guide owns one explicit Group deletion plan.");
@@ -596,15 +595,16 @@ for (const field of [
   "candidate",
   "previewActiveSpan",
   "previewNeighborhood",
-  "readId",
   "frozenTraceRead"
 ]) {
   has(beginGhost, new RegExp(`\\b${field}\\b`),
     `Ghost provisional state owns ${field}.`);
 }
 has(beginGhost,
-  /availableTraversalProspects\([\s\S]*?beginGhostRead\([\s\S]*?continuationPosition:[\s\S]*?futureEntries/,
+  /availableTraversalProspects\([\s\S]*?beginGhostRead\([\s\S]*?futureEntries/,
   "Ghost freezes historical positions and Ripple futures into one stream.");
+lacks(beginGhost, /continuationPosition|ghostContinuation/,
+  "Each Ghost gesture resolves a fresh newest-occurrence read.");
 lacks(beginGhost, /initialDirection|beginTraversalProspectRead|readKind/,
   "Gesture direction never selects a second Ghost reader.");
 const scanGhost = topLevelFunction(appCode, "handleGhostWheel");
@@ -622,16 +622,23 @@ has(topLevelFunction(appCode, "settleGhostGesture"),
   /state\.session = gesture\.previewSession[\s\S]*?checkpoint\(/,
   "Ghost settlement performs the first semantic assignment and one checkpoint.");
 has(topLevelFunction(appCode, "settleGhostGesture"),
+  /checkpoint\([\s\S]*?recordTraversal\(gesture\.originModel, \{ cause: "ghost-traverse" \}\)/,
+  "Historical Ghost settlement appends the ordinary Anchor-to-Candidate movement.");
+has(topLevelFunction(appCode, "settleGhostGesture"),
   /sourcePosition\?\.prospect[\s\S]*?goTo\(state\.session[\s\S]*?accept\(result[\s\S]*?consumeTraversalProspect\([\s\S]*?return true/,
   "Settling a future position commits canonical Go before consuming exactly that transient entry.");
 lacks(topLevelFunction(appCode, "settleGhostGesture"), /appendGhostR(?:eturn)|GHOST_R(?:ETURN)/,
-  "Historical Ghost settlement moves the one stream cursor without a synthetic action.");
+  "Historical Ghost settlement needs no synthetic Trace kind.");
 lacks(html, /ripple-address-marker|ripple-context-window-fill|traversal-prospect-layer/,
   "Ripple owns no dedicated Timeline DOM.");
 lacks(styles, /\.ripple-address-marker|\.ripple-context-window-fill|\.traversal-prospect-marker/,
   "Ripple owns no dedicated Timeline paint.");
 lacks(view, /renderRippleProjection|data-traversal-prospect/,
   "The View does not project Ripple or its future entries onto the Timeline.");
+has(view, /const showCursor = \(moving \|\| physicallyDisplaced\)[\s\S]*?cursor-marker/,
+  "Ordinary Cursor remains available for Ripple's shared Context observation.");
+lacks(view, /rippleObservation[\s\S]{0,200}?cursor-marker|cursor-marker[\s\S]{0,200}?rippleObservation/,
+  "Ripple does not suppress or specialize Cursor presentation.");
 const cancelActive = topLevelFunction(appCode, "cancelActiveManipulation");
 has(cancelActive,
   /state\.currentDrag[\s\S]*?state\.guideDrag[\s\S]*?state\.dragHandle[\s\S]*?state\.ghostGesture[\s\S]*?state\.rippleObservation/,
@@ -725,6 +732,6 @@ if (failures.length) {
   process.exitCode = 1;
 } else {
   console.log(
-    "Integration check passed: QWE / ASD / RTF and Tag, transient X bypass, one effective projection, playback/source ownership, Guide recovery, modifiers/Nudge, Step Reversal, native controls, and conservative Panorama defaults agree."
+    "Integration check passed: QWE / ASD / RTF and Retain, transient Weight relaxation, one Effective Projection, playback/source ownership, Guide recovery, modifiers/Nudge, Step Reversal, native controls, and conservative Panorama defaults agree."
   );
 }

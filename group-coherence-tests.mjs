@@ -38,7 +38,7 @@ const everyPin = guide => {
   return [...visible, ...hidden];
 };
 
-// Two layers over one source: Map holds 0:20–0:60, Terrain holds 0:70–0:90 at
+// Two layers over one source: Group 1 holds 0:20–0:60, Terrain holds 0:70–0:90 at
 // 2x, and one standalone Pin sits at 0:05 belonging to no Section at all.
 function build() {
   const guide = createGuide("group-coherence");
@@ -113,7 +113,7 @@ const visibleIds = guide => guide.groups
     "and naming it again draws it, with no other Group needed to trade places.");
 }
 
-// --- 3. Switching the visible Group does not alter activity -------------------
+// --- 3. Switching the shown Group does not alter Use Weights ------------------
 {
   const { guide, terrain } = build();
   setGroupState(guide, terrain.id, { weightsEnabled: false });
@@ -126,7 +126,7 @@ const visibleIds = guide => guide.groups
   assert.deepEqual(
     Object.fromEntries(guide.groups.map(group => [group.id, group.weightsEnabled])),
     activityBefore,
-    "Changing which layer is drawn changes no layer's activity."
+    "Changing which layer is shown changes no Group's Use Weights state."
   );
   assert.deepEqual(visibleIds(guide), [DEFAULT_GROUP_ID]);
 
@@ -138,7 +138,7 @@ const visibleIds = guide => guide.groups
   );
 }
 
-// --- 4. Hidden active Groups still deform the projection ----------------------
+// --- 4. Hidden Groups that Use Weights still affect projection ----------------
 {
   const { guide, terrain } = build();
   // Terrain is visible and weightsEnabled: its 20 s Section at 2x adds 20 s of map.
@@ -151,11 +151,11 @@ const visibleIds = guide => guide.groups
   assert.equal(sectionIsVisible(guide, guide.sections.find(s => s.groupId === terrain.id)), false,
     "The hidden layer supplies no Section bar,");
   assert.equal(sectionWeightIsUsed(guide, guide.sections.find(s => s.groupId === terrain.id)), true,
-    "while remaining part of the density product. That is a baked layer.");
+    "while its Weight remains part of Effective Weight.");
 
   setGroupState(guide, terrain.id, { weightsEnabled: false });
   assert.equal(extentOf(guide), DURATION,
-    "Deactivating it is the separate decision that flattens the map.");
+    "Disabling Use Weights is the separate decision that neutralizes it.");
 }
 
 // --- 5. The visible Group is rendered first -----------------------------------
@@ -183,7 +183,7 @@ const visibleIds = guide => guide.groups
 // --- 7. Hidden-only endpoint Pins are excluded from the Timeline --------------
 {
   const { guide, standalone, mapStart, mapEnd, terrainStart, terrainEnd } = build();
-  // Terrain is visible: its endpoints are drawn, Map's are not.
+  // Terrain is shown: its endpoints are drawn, Group 1's are not.
   assert.deepEqual(
     orderedPins(guide).map(pin => pin.t).sort((a, b) => a - b),
     [standalone.t, terrainStart.t, terrainEnd.t],
@@ -249,14 +249,14 @@ const visibleIds = guide => guide.groups
 
   assert.equal(deleteGroup(guide, terrain.id).allowed, true);
   assert.equal(guide.shownGroupId, DEFAULT_GROUP_ID,
-    "Removing the drawn layer promotes Map rather than leaving none.");
+    "Removing the shown layer promotes Group 1 rather than leaving none.");
   assert.deepEqual(visibleIds(guide), [DEFAULT_GROUP_ID]);
   assert.equal(guide.groups[0].id, DEFAULT_GROUP_ID);
   assert.equal(sortedSections(guide).length, sectionsBefore,
     "and destroys no Section: a Group organizes Sections, it does not own them.");
   assert.ok(
     sortedSections(guide).every(section => section.groupId === DEFAULT_GROUP_ID),
-    "Its Sections return to Map."
+    "Its Sections return to Group 1."
   );
   assert.ok(sortedSections(guide).some(section => section.id === mapSection.id));
   assert.equal(validateGuide(guide, DURATION), true);
@@ -519,7 +519,7 @@ const visibleIds = guide => guide.groups
   byId.get("release").click();
   await flush();
 
-  // Put the first Section on a second layer, then draw Map again, so 0:10-0:20
+  // Put the first Section on a second layer, then show Group 1 again, so 0:10-0:20
   // is retained but not drawn while 1:00-1:20 is.
   byId.get("sections-list").dispatch("click", { target: inSections("groupAdd")[0] });
   await flush();
@@ -592,4 +592,4 @@ const visibleIds = guide => guide.groups
   assert.equal(byId.get("pins-list-count").textContent, before.pins);
 }
 
-console.log("Group coherence tests passed: one nullable visible-Group identity, deterministic default and fallback, independent layer activity, hidden-but-active topography, standalone and shared Pin visibility, complete Guide partition, non-destructive Group removal, and v8 and v9 saves upgrading to v10 with the drawn Group and Weights intact.");
+console.log("Group coherence tests passed: one nullable shown-Group identity, deterministic default and fallback, independent Show on Timeline and Use Weights relations, hidden operative Weightings, standalone and shared Pin visibility, complete Guide partition, non-destructive Group removal, and v8 and v9 saves upgrading to v10 with the shown Group and Weights intact.");

@@ -120,7 +120,7 @@ playback = completePlayback(playback, {
   current: 30,
   departure: 20,
   parentNeighborhood: playbackReturn.neighborhood,
-  parentResolutionBasis: playbackReturn.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackReturn.neighborhoodBasis,
   returnModel: playbackReturn
 }).session;
 const playbackUndone = undo(playback).session;

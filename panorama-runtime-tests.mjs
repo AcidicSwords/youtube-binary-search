@@ -171,14 +171,14 @@ function makeHarness({
       "Lead recovery must re-chapter the current video instead of remaining permanently unavailable."
     );
 
-    const semanticInterval = Object.freeze({ departure: 30, arrival: 50 });
-    h.snapshot = { ...h.snapshot, activeSpan: semanticInterval, transportKind: "context" };
+    const semanticActiveSpan = Object.freeze({ departure: 30, arrival: 50 });
+    h.snapshot = { ...h.snapshot, activeSpan: semanticActiveSpan, transportKind: "context" };
     h.controller.tick();
     assert.equal(h.controller.snapshot().phase, "suspended");
     h.snapshot = { ...h.snapshot, transportKind: "idle" };
     const started = h.controller.playFromGesture({ center: 50 });
     assert.deepEqual(started, { tail: true, lead: true }, "A Context settled in the same gesture stack must not leave stale suspension behind.");
-    assert.deepEqual(h.snapshot.activeSpan, semanticInterval, "Physical Panorama activation must not mutate semantic Interval.");
+    assert.deepEqual(h.snapshot.activeSpan, semanticActiveSpan, "Physical Panorama activation must not mutate semantic Active Span.");
     assert.ok(["chapter", "place"].includes(h.tail().commands.at(-2)?.[0]));
     assert.equal(h.tail().commands.at(-2)?.[1], 48, "A fresh cycle begins at the inner offset behind Center.");
     assert.deepEqual(h.tail().commands.at(-1), ["play"]);
@@ -211,7 +211,7 @@ function makeHarness({
     assert.equal(h.controller.snapshot().leadMode, PANORAMA_SIDE_MODE.FROZEN);
     assert.equal(h.controller.cycle().frozen, true, "Freeze alone changes Stretching into Frozen.");
     assert.equal(h.controller.cycle().phase, "expanding", "Freeze preserves the cycling direction.");
-    assert.deepEqual(h.snapshot.activeSpan, semanticInterval, "Freeze changes runtime Panorama state only; it must not redefine Interval.");
+    assert.deepEqual(h.snapshot.activeSpan, semanticActiveSpan, "Freeze changes runtime Panorama state only; it must not redefine Active Span.");
     const frozenTail = h.controller.cycle().sides.tail.offset;
     const frozenLead = h.controller.cycle().sides.lead.offset;
     assert.ok(frozenTail >= 2 && frozenTail <= 10, "A frozen offset stays inside the configured [x, y] bounds.");

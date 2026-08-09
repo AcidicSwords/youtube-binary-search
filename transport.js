@@ -268,7 +268,7 @@ export function resolvePlaybackRate(
 export function createPlaybackTransport({
   departure,
   parentNeighborhood,
-  parentResolutionBasis,
+  parentNeighborhoodBasis,
   returnModel,
   label = "Playback",
   operator = "playback",
@@ -285,7 +285,7 @@ export function createPlaybackTransport({
     departure,
     entry: departure,
     parentNeighborhood,
-    parentResolutionBasis,
+    parentNeighborhoodBasis,
     returnModel,
     label,
     operator,

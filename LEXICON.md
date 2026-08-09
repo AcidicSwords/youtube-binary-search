@@ -255,6 +255,15 @@ Each canonical term carries:
 - **Forbidden synonyms** Switch Endpoint, switchEndpoint, switchCurrentEndpoint,
   switch-endpoint. Reserve `endpoint` for Section endpoint Pins.
 
+### Endpoint Frame
+- **Class** object · **Owner** `session.js`
+- **Definition** The Current Neighborhood and Neighborhood Basis associated with
+  one end of the Active Span and restored when that end becomes Current.
+- **Code stem** `activeSpan.startFrame` / `activeSpan.endFrame` · **UI label** —
+- **Qualifiers** Active-Span Endpoint Frame, Start/End Endpoint Frame.
+- **Non-effects** Not a media frame, Panorama Frame, Section endpoint Pin, or
+  historical snapshot of unrelated Session state.
+
 ### Release
 - **Class** operator · **Owner** `session.js` · **Key** `R`
 - **Definition** Clear the Active Span and Timeline Selection.
@@ -298,7 +307,7 @@ Each canonical term carries:
 - **Code stem** `group` · **UI label** Group (default label `Group 1`, `Group 2`…)
 - **Qualifiers** Show on Timeline, Use Weights, shown Group.
 - **Forbidden synonyms** Group Active, `group.active`, default label `Map`.
-- **Non-effects** Group activity (Use Weights) is independent of being shown.
+- **Non-effects** Use Weights is independent of Show on Timeline.
 
 ### Timeline Selection
 - **Class** state · **Owner** `app.js`
@@ -449,16 +458,18 @@ Each canonical term carries:
 
 ### Textured Playback
 - **Class** operator · **Owner** `transport.js` · **Key** `Shift+Space`
-- **Definition** A Center-only playback-rate policy whose requested rate is
-  derived from Effective Weight at Cursor.
+- **Definition** The Shift-playback policy whose requested Center rate is
+  derived from Effective Weight at Cursor. It keeps Panorama observation only
+  when the offered rates provide a complete symmetric Tail–Center–Lead triplet.
 - **Code stem** `texturedPlayback` (`RATE_POLICY_KIND.TEXTURED`,
   `texturedRatePolicy`, `texturedRateForWeight`, `resolveTexturedRate`) ·
   **UI label** Textured Playback
 - **Forbidden synonyms** Dynamic Playback, Dynamic Weight Texture,
   `dynamic-weight-texture`, `dynamicRatePolicy`, `desiredCenterRate`,
   `resolveCenterRate`, Follow Section weight.
-- **Non-effects** Does not cancel or invert Temporal Topography; Shift+Space is
-  Center-only (never Panorama).
+- **Non-effects** Does not cancel or invert Temporal Topography. Fixed
+  Shift-playback is Center-only; that restriction does not define Textured
+  Playback when a coherent Panorama triplet is available.
 
 ### Relax Weights
 - **Class** operator · **Owner** `app.js` · **Key** `X`
@@ -513,15 +524,16 @@ Each canonical term carries:
 - **Class** operator · observation · **Owner** `app.js` · **Gesture**
   `Shift+click` on bare Timeline ground
 - **Definition** Observe a non-Current Timeline Address through the shared
-  Context transport and push its resolved Context boundaries onto the
-  newest-first forward side of Ghost's one traversal stream.
+  Context transport. Only successful completion publishes its resolved Context
+  boundaries onto the newest-first future side of Ghost's one traversal stream.
 - **Code stem** `ripple` / `rippleObservation` · **UI label** Ripple
 - **Qualifiers** Ripple Observation Address, Ripple Context Window, Ripple Start
   Prospect, Ripple End Prospect.
 - **Non-effects** Ripple observation is not traversal. It changes neither
   Current, Current Neighborhood, Active Span, semantic history, nor Traversal
-  Trace, and it draws nothing on the Timeline. A later Go to one of its future
-  entries is ordinary traversal.
+  Trace. It has no Ripple-specific Timeline object: the shared Context owner may
+  show the ordinary Cursor. Cancel, retarget, takeover, and source replacement
+  publish no prospects. A later Go to a prospect is ordinary traversal.
 
 ### Ripple Observation Address
 - **Class** address · **Owner** `app.js`
@@ -646,7 +658,8 @@ Each canonical term carries:
 ### Traversal Trace
 - **Class** object · **Owner** `traversal-trace.js`
 - **Definition** Append-only record of the route actually taken through the
-  Source. Historical Ghost settlement moves a read cursor and does not append.
+  Source. Historical Ghost settlement appends the ordinary movement from Ghost
+  Anchor to Candidate, making that new occurrence the next Ghost pivot.
 - **Code stem** `traversalTrace` (`createTraversalTrace`) · **UI label**
   Traversal Trace
 - **Forbidden synonyms** User Time, Encounter Order, `userTime`, `user-time`.
@@ -682,8 +695,7 @@ Each canonical term carries:
 ### Trace Position
 - **Class** position · **Owner** `traversal-trace.js`
 - **Definition** One readable position in a frozen Trace.
-- **Code stem** `tracePosition` (`tracePositionIsValid`,
-  `latestTracePositionAtAddress`) · **UI label** Trace Position
+- **Code stem** `tracePosition` · **UI label** Trace Position
 - **Forbidden synonyms** Trace Cursor, cursor (for a Trace slot).
 
 ### Jump
@@ -702,10 +714,10 @@ Each canonical term carries:
 ### Ghost
 - **Class** operator · **Owner** `app.js`, `session.js` · **Key** held `G` +
   wheel
-- **Definition** Operator that moves backward and forward through one frozen
-  traversal stream while preserving the current semantic environment during its
-  scan. Available Ripple futures are appended after its historical positions in
-  newest-first order.
+- **Definition** Operator that reads `past LIFO ← Current → future LIFO` from
+  the newest historical occurrence matching Current. Each gesture freezes a new
+  stream and preserves the semantic environment while scanning. Available
+  Ripple prospects form the newest-first future side.
 - **Code stem** `ghost` · **UI label** Ghost
 - **Non-effects** Restores no historical Range, Guide, Groups, Section
   Weightings, Focus, or semantic history.
@@ -735,14 +747,8 @@ Each canonical term carries:
 ### Ghost Scan
 - **Class** state · **Owner** `app.js`
 - **Definition** Transient movement backward or forward through one frozen
-  stream containing historical positions and any appended Ripple futures.
+  stream containing historical positions and available Ripple prospects.
 - **Code stem** `ghostScan` · **UI label** Ghost Scan
-
-### Ghost Continuation
-- **Class** position · **Owner** `app.js`
-- **Definition** Trace Position from which a later Ghost gesture may continue.
-- **Code stem** `ghostContinuation` · **UI label** —
-- **Forbidden synonyms** `ghostResumeCursor`, resumeCursor (public).
 
 ---
 
@@ -819,11 +825,9 @@ synonyms, or `lexicon-audit.mjs`'s own prohibited-term list:
 Working Interval · No Interval · working-section
 Resolution · Resolution Basis · Resolution Level · resolution-fill ·
   resolution-start-marker · resolution-end-marker
-Switch Endpoint · Endpoint Frame
+Switch Endpoint
 Tag · Tag as Pin · Tag as Section
-Carry · carryModifier · Alt + operator
 Section Weight · Group Active · Apply Weightings · Weights Applied
-  (Carry / Alt is a kept feature — see the Carry entry — not retired.)
 Deformation · Deformation Field · Deformation Atmosphere · Deformation Bypass ·
   Toggle Deformation · Straighten Timeline · Straighten Section · Bypass Weight ·
   Suspend Weight

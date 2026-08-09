@@ -93,11 +93,11 @@ try {
     `Matrix column ${column + 1} follows QAR / WST / EDF physical order.`);
   }
   assert.equal(matrix.cells[2][1].id, "retain",
-    "Tag physically occupies row 3, column 2.");
+    "Retain physically occupies row 3, column 2.");
   assert.equal(await text("#retain-label"), "Retain Pin");
   assert.match(await text("#retain-meta"), /^Current .* → Pin$/);
   assert.equal(await page.$eval("#retain", element => element.disabled), false,
-    "Plain Tag is available without a Active Span.");
+    "Plain Retain is available without an Active Span.");
   await page.hover("#retain");
   await settle(80);
   const pinRetainPreview = await page.evaluate(() => ({
@@ -111,7 +111,7 @@ try {
     pointLeft: pinRetainPreview.currentLeft,
     currentLeft: pinRetainPreview.currentLeft,
     intervalHidden: true
-  }, "Plain Tag previews Current as a point, never the Active Span.");
+  }, "Plain Retain previews Current as a point, never the Active Span.");
   await page.mouse.move(0, 0);
 
   await page.click("#shift-layer-toggle");
@@ -123,7 +123,7 @@ try {
   assert.equal(await text("#retain-label"), "Retain Section");
   assert.equal(await text("#retain-meta"), "No Active Span");
   assert.equal(await page.$eval("#retain", element => element.disabled), true,
-    "Shifted Tag refuses a missing Active Span.");
+    "Shifted Retain refuses a missing Active Span.");
   const shiftedMatrix = await page.evaluate(() => {
     const deck = document.querySelector(".navigation-deck").getBoundingClientRect();
     const cells = [...document.querySelector(".navigation-deck").children].map(element => {
@@ -196,17 +196,17 @@ try {
   await page.click("#operator-toggle");
   await settle(120);
   assert.equal(await text("#retain-label"), "Retain Pin",
-    "An Interval never changes the plain Tag grammar.");
+    "An Active Span never changes the plain Retain grammar.");
   await page.click("#shift-layer-toggle");
   await settle(80);
   assert.equal(await text("#retain-label"), "Retain Section");
   assert.match(await text("#retain-meta"), /→ Section$/);
   assert.equal(await page.$eval("#retain", element => element.disabled), false,
-    "Shifted Tag becomes available for a positive Active Span.");
+    "Shifted Retain becomes available for a positive Active Span.");
   await page.hover("#retain");
   await settle(80);
   assert.equal(await page.$eval("#action-preview-fill", element => element.hidden), false,
-    "Shifted Tag previews the Active Span extent.");
+    "Shifted Retain previews the Active Span extent.");
   await page.mouse.move(0, 0);
   await page.click("#shift-layer-toggle");
   await page.click("#guide-toggle");
@@ -277,7 +277,7 @@ try {
   // ============================================================================
   // 5. The instrument does not scroll sideways, at any width
   // ============================================================================
-  for (const width of [1440, 1100, 820, 600, 380]) {
+  for (const width of [1440, 1100, 1000, 820, 600, 380]) {
     await page.setViewportSize({ width, height: 900 });
     await settle(160);
     const overflow = await page.evaluate(() => ({
@@ -286,6 +286,28 @@ try {
     }));
     assert.ok(overflow.scroll <= overflow.client + 1,
       `At ${width}px the page must not scroll horizontally (${overflow.scroll} > ${overflow.client}).`);
+
+    const headerOverlaps = await page.evaluate(() => {
+      const controls = ["youtube-url", "load-video", "guide-toggle", "operator-toggle"]
+        .map(id => document.getElementById(id))
+        .filter(element => element && getComputedStyle(element).display !== "none")
+        .map(element => ({ id: element.id, rect: element.getBoundingClientRect() }));
+      const overlaps = [];
+      for (let first = 0; first < controls.length; first += 1) {
+        for (let second = first + 1; second < controls.length; second += 1) {
+          const a = controls[first];
+          const b = controls[second];
+          const horizontal = Math.min(a.rect.right, b.rect.right)
+            - Math.max(a.rect.left, b.rect.left);
+          const vertical = Math.min(a.rect.bottom, b.rect.bottom)
+            - Math.max(a.rect.top, b.rect.top);
+          if (horizontal > 0.5 && vertical > 0.5) overlaps.push([a.id, b.id]);
+        }
+      }
+      return overlaps;
+    });
+    assert.deepEqual(headerOverlaps, [],
+      `At ${width}px every source and workspace action must keep its own hit region.`);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await settle(160);
@@ -557,7 +579,7 @@ for (const [width, height] of [[1920, 1080], [1600, 720]]) {
   await page.waitForTimeout(200);
 }
 
-console.log("Browser smoke passed: the physical QWE / ASD / RTF matrix is square with Tag at row 3 column 2 and remains stable under Shift; the centered parent Play control leaves native controls reachable; the app runs without error; a press lands on the Address drawn under it; focus and Space ownership remain exact; no reachable control is covered; responsive layouts do not overflow or change panel intent; dense structure stays bounded; Guide edits retain focus; a side panel keeps only the keys its controls can receive and hands the rest to the map; a held drag that pauses commits nothing until it is released; and compact controls remain reachable.");
+console.log("Browser smoke passed: the physical QWE / ASD / RTF matrix is square with Retain at row 3 column 2 and remains stable under Shift; the centered parent Play control leaves native controls reachable; the app runs without error; a press lands on the Address drawn under it; focus and Space ownership remain exact; no reachable control is covered; responsive layouts do not overflow or change panel intent; dense structure stays bounded; Guide edits retain focus; a side panel keeps only the keys its controls can receive and hands the rest to the map; a held drag that pauses commits nothing until it is released; and compact controls remain reachable.");
 } finally {
   await close();
 }

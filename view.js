@@ -179,7 +179,7 @@ export function projectChapterExtent(chapter, projection) {
 export function partitionGuideSections(groups, sections) {
   const sourceGroups = Array.isArray(groups) && groups.length
     ? groups
-    : [{ id: DEFAULT_GROUP_ID, label: "Map", weightsEnabled: true }];
+    : [{ id: DEFAULT_GROUP_ID, label: "Group 1", weightsEnabled: true }];
   const blocks = sourceGroups.map(group => ({ group, sections: [] }));
   const byId = new Map(blocks.map(block => [block.group.id, block]));
   const fallback = byId.get(DEFAULT_GROUP_ID) || blocks[0];
@@ -213,10 +213,10 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       activeSpan: ghost.previewActiveSpan ?? null
     };
   };
-  const resolution = () => presentationModel().neighborhood;
+  const neighborhood = () => presentationModel().neighborhood;
   const range = () => model().range;
   const guide = () => model().guide;
-  const interval = () => presentationModel().activeSpan;
+  const activeSpan = () => presentationModel().activeSpan;
   const focusedSectionId = () => (
     model().focus?.kind === "active-span"
       ? null
@@ -298,7 +298,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       return state().guideDrag.projection;
     }
     // The view measures with the same effective projection the operators do.
-    // A bypassed map drawn straight while Step still counted stored Weight
+    // A relaxed map drawn neutral while Step still counted stored Weight
     // would put every landing point somewhere other than where it was drawn.
     return projectionForModel(model(), {
       weightRelaxation: state().weightRelaxation ?? null
@@ -537,7 +537,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   }
 
   // Temporal Topography has its own two colours, and they are not identity's. The
-  // atmosphere band and the Guide row tints are built from this one table so a
+  // Weight Gradient and Guide row tints are built from this one table so a
   // compressed Section reads the same wherever it is drawn.
   const WEIGHT_COLORS = {
     neutral: [143, 163, 189],
@@ -632,15 +632,15 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   }
 
   function renderTemporalTopography(projection) {
-    const field = elements["topography-layer"];
-    if (!field) return;
-    field.replaceChildren();
-    // Atmosphere and geometry consume the same compiled contributors. Reading
+    const topographyLayer = elements["topography-layer"];
+    if (!topographyLayer) return;
+    topographyLayer.replaceChildren();
+    // Weight Gradient and geometry consume the same compiled contributors. Reading
     // raw Guide weights here would leave colour behind after geometry had been
-    // straightened and would make the map contradict itself.
+    // relaxed and would make the map contradict itself.
     const sections = projection.weightContributors;
-    const atmosphere = document.createElement("span");
-    atmosphere.className = "weight-gradient";
+    const weightGradient = document.createElement("span");
+    weightGradient.className = "weight-gradient";
     const samples = 80;
     const stops = [];
     let compression = false;
@@ -671,30 +671,30 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           : rgba(WEIGHT_COLORS.neutral, 0);
       stops.push(`${color} ${ratio * 100}%`);
     }
-    if (compression) atmosphere.classList.add("has-compression");
-    if (expansion) atmosphere.classList.add("has-expansion");
-    atmosphere.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
+    if (compression) weightGradient.classList.add("has-compression");
+    if (expansion) weightGradient.classList.add("has-expansion");
+    weightGradient.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
 
-    const sourceGridLines = document.createElement("span");
-    sourceGridLines.className = "source-time-grid";
+    const sourceTimeGrid = document.createElement("span");
+    sourceTimeGrid.className = "source-time-grid";
     const sourceGridLineCount = clamp(
       Math.round(Math.max(1, elements.timeline.clientWidth || 1) / 13),
       48,
       112
     );
-    // SourceGridLines mark equal source increments, so uneven spacing reads directly
+    // Source-Time Grid lines mark equal source increments, so uneven spacing reads directly
     // as compression or expansion. They span whatever source extent is drawn.
-    const sourceGridRange = projection.viewExtent.end - projection.viewExtent.start;
+    const sourceTimeGridSpan = projection.viewExtent.end - projection.viewExtent.start;
     for (let index = 1; index < sourceGridLineCount; index += 1) {
       const gridLine = document.createElement("i");
-      const source = projection.viewExtent.start + sourceGridRange * index / sourceGridLineCount;
+      const source = projection.viewExtent.start + sourceTimeGridSpan * index / sourceGridLineCount;
       gridLine.style.left = `${
         clamp(projection.coordinateToFraction(projection.sourceToTimeline(source)), 0, 1)
         * 100
       }%`;
-      sourceGridLines.appendChild(gridLine);
+      sourceTimeGrid.appendChild(gridLine);
     }
-    field.append(atmosphere, sourceGridLines);
+    topographyLayer.append(weightGradient, sourceTimeGrid);
   }
 
   // Chapters drawn on the map, and nothing more than drawn. A Chapter is a candidate
@@ -907,8 +907,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         `${pin.id}:${pin.t}:${pin.label}:${pin.kind}:${sectionsForPin(guide(), pin.id).length}`
       )
       .join(",");
-    const intervalKey = interval()
-      ? `${interval().start}:${interval().end}`
+    const activeSpanKey = activeSpan()
+      ? `${activeSpan().start}:${activeSpan().end}`
       : "none";
     const snapKey = `${state().guideDrag?.snapTargetPinId || "none"}:${
       state().guideDrag?.snapArmed === true ? "armed" : "candidate"
@@ -918,7 +918,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           `${chapter.time}:${chapter.end}:${chapter.label || ""}`
         ).join(",")
       : "off";
-    const key = `${activeRange.start}|${activeRange.end}|${width}|${sectionLaneHeight}|${pinClusterGap}|${projection.viewStart}:${projection.viewEnd}|${sectionKey}|${selectedKey}|${intervalKey}|${snapKey}|${pinKey}|${chapterKey}`;
+    const key = `${activeRange.start}|${activeRange.end}|${width}|${sectionLaneHeight}|${pinClusterGap}|${projection.viewStart}:${projection.viewEnd}|${sectionKey}|${selectedKey}|${activeSpanKey}|${snapKey}|${pinKey}|${chapterKey}`;
     if (key === renderedPinKey) return;
     renderedPinKey = key;
     const clusterDrag = state().guideDrag?.origin === "cluster-menu";
@@ -1208,12 +1208,12 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         const weightControl = document.createElement("label");
         weightControl.className = "guide-section-weighting";
         const weightLabel = document.createElement("span");
-        weightLabel.textContent = "Weight";
+        weightLabel.textContent = "Weighting";
         const weightSelect = document.createElement("select");
         weightSelect.dataset.sectionWeighting = section.id;
         weightSelect.setAttribute(
           "aria-label",
-          `${sectionLabel(section)} timeline weight`
+          `Weighting for ${sectionLabel(section)}`
         );
         for (const optionWeight of SECTION_WEIGHTING_VALUES) {
           const option = document.createElement("option");
@@ -1223,7 +1223,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         }
         weightSelect.value = String(section.weighting);
         weightControl.append(weightLabel, weightSelect);
-        // A Section's Group sits with its Weight: both say how this Section
+        // A Section's Group sits with its Weighting: both say how this Section
         // takes part in the map, and both are chosen from a fixed set.
         const groupControl = document.createElement("label");
         groupControl.className = "guide-weight";
@@ -1402,8 +1402,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     }
 
     const composing = state().shiftLayers?.guide === true;
-    elements["guide-compose-toggle"].setAttribute("aria-pressed", String(composing));
-    elements["guide-compose-toggle"].classList.toggle("active", composing);
+    elements["extend-span-toggle"].setAttribute("aria-pressed", String(composing));
+    elements["extend-span-toggle"].classList.toggle("active", composing);
     renderChapters();
     invalidateTimelinePins();
     renderTimelinePins();
@@ -1422,12 +1422,10 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     return row;
   }
 
-  // "Map" is the default Group's own name, never a fallback for the rest: two
-  // rows reading "Map" would name the same thing twice and make the Section's
-  // Group control unusable. A Group is created with a name and cannot be left
-  // without one, so this only guards a Guide written before that was true.
+  // Persisted Group labels are shown exactly, including an older user label of
+  // "Map". The fallback applies only to malformed structure with no label.
   function groupDisplayName(group) {
-    if (group.id === DEFAULT_GROUP_ID) return group.label?.trim() || "Map";
+    if (group.id === DEFAULT_GROUP_ID) return group.label?.trim() || "Group 1";
     return group.label?.trim() || "Group";
   }
 
@@ -1444,7 +1442,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       block.dataset.groupId = group.id;
       const visible = groupIsShown(guide(), group);
       block.classList.toggle("is-hidden", !visible);
-      block.classList.toggle("is-inactive", !group.weightsEnabled);
+      block.classList.toggle("weights-disabled", !group.weightsEnabled);
 
       const row = document.createElement("div");
       row.className = "guide-group-row";
@@ -1604,19 +1602,19 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       ? previewResult.session.model
       : null;
     const previewNeighborhood = predicted?.neighborhood || null;
-    const removedInterval = kind === "release" ? interval() : null;
+    const removedActiveSpan = kind === "release" ? activeSpan() : null;
     const structuralExtent = structural?.[kind] || null;
-    const previewInterval = predicted?.activeSpan || removedInterval || structuralExtent;
+    const previewActiveSpan = predicted?.activeSpan || removedActiveSpan || structuralExtent;
     const structuralPoint = structuralExtent
       && Math.abs(structuralExtent.end - structuralExtent.start) <= EPSILON
       ? structuralExtent.start
       : null;
-    const previewExtent = structuralPoint === null ? previewInterval : null;
+    const previewExtent = structuralPoint === null ? previewActiveSpan : null;
 
     elements["action-preview-fill"].hidden = !previewExtent;
     if (previewExtent) {
       elements["action-preview-fill"].dataset.kind = kind;
-      if (removedInterval) elements["action-preview-fill"].dataset.effect = "remove";
+      if (removedActiveSpan) elements["action-preview-fill"].dataset.effect = "remove";
       else elements["action-preview-fill"].removeAttribute("data-effect");
       setSegment(
         elements["action-preview-fill"],
@@ -1657,7 +1655,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   }
 
   function renderTransport() {
-    const currentNeighborhood = resolution();
+    const currentNeighborhood = neighborhood();
     const activeRange = range();
     const semanticCurrent = currentNeighborhood?.C ?? 0;
     const physical = getPlayerTime();
@@ -1666,7 +1664,6 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const physicallyDisplaced = state().videoLoaded
       && Number.isFinite(physical)
       && Math.abs(physical - semanticCurrent) > 0.05;
-    const rippleIsInvisible = Boolean(state().rippleObservation);
     const cursor = state().videoLoaded && (moving || physicallyDisplaced)
       ? clamp(physical, activeRange.start, activeRange.end)
       : semanticCurrent;
@@ -1674,7 +1671,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     // Cursor reports observation that has left Current. While it has not, this
     // readout would print a second copy of Current, so it reports nothing --
     // the same rule the Cursor marker follows on the map.
-    elements["cursor-time"].textContent = !rippleIsInvisible && (physicallyDisplaced || moving)
+    elements["cursor-time"].textContent = physicallyDisplaced || moving
       ? formatTime(cursor)
       : "—";
     const transport = state().transport;
@@ -1683,7 +1680,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           current: cursor,
           departure: transport.departure,
           parentNeighborhood: transport.parentNeighborhood,
-          parentResolutionBasis: transport.parentResolutionBasis,
+          parentNeighborhoodBasis: transport.parentNeighborhoodBasis,
           returnModel: transport.returnModel,
           cycles: transport.cycles || 0,
           operator: transport.operator
@@ -1791,8 +1788,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       // it. Cursor reports observation that has left Current; during the drag
       // it has not, so there is nothing for it to report.
       const showCursor = (moving || physicallyDisplaced)
-        && !state().currentDrag?.moved
-        && !rippleIsInvisible;
+        && !state().currentDrag?.moved;
       elements["cursor-marker"].hidden = !showCursor;
       if (showCursor) setMarkerPosition(elements["cursor-marker"], cursor);
     } else {
@@ -1808,8 +1804,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const shiftLayer = currentState.shiftLayers?.matrix === true
       || currentState.shiftKeyHeld;
     const activeRange = range();
-    const currentNeighborhood = resolution();
-    const currentSpan = interval();
+    const currentNeighborhood = neighborhood();
+    const currentSpan = activeSpan();
     const projection = timelineProjection();
     const panoramaState = currentState.panorama;
     const panoramaWindow = panoramaState?.span?.frozen && panoramaState.span.available
@@ -1934,7 +1930,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       Boolean(sortedSections(guide()).length)
     );
     elements["timeline-key-range"].dataset.active = String(loaded);
-    elements["timeline-key-resolution"].dataset.active = String(Boolean(currentNeighborhood));
+    elements["timeline-key-neighborhood"].dataset.active = String(Boolean(currentNeighborhood));
     elements["timeline-key-active-span"].dataset.active = String(Boolean(currentSpan));
     elements["timeline-key-panorama"].dataset.active = String(Boolean(panoramaWindow));
     elements["timeline-key-pins"].dataset.active = String(
@@ -1948,19 +1944,19 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       ? `${formatTime(model().duration)} · ${overallTimelineAllocationFactor} Timeline allocation`
       : formatTime(model().duration);
     elements["range-label"].textContent = loaded ? formatRange(activeRange) : "—";
-    const resolutionTimelineExtent = currentNeighborhood
+    const neighborhoodTimelineExtent = currentNeighborhood
       ? projection.timelineDistance(currentNeighborhood.L, currentNeighborhood.R)
       : null;
-    const resolutionSourceDuration = currentNeighborhood
+    const neighborhoodSourceDuration = currentNeighborhood
       ? currentNeighborhood.R - currentNeighborhood.L
       : null;
     const neighborhoodTimelineAllocationFactor = formatTimelineAllocationFactor(
-      resolutionTimelineExtent,
-      resolutionSourceDuration
+      neighborhoodTimelineExtent,
+      neighborhoodSourceDuration
     );
-    elements["resolution-label"].textContent = currentNeighborhood
+    elements["neighborhood-label"].textContent = currentNeighborhood
       ? `${
-          formatDuration(resolutionSourceDuration)
+          formatDuration(neighborhoodSourceDuration)
         }${
           neighborhoodTimelineAllocationFactor
             ? ` · ${neighborhoodTimelineAllocationFactor} Timeline allocation`
@@ -2026,15 +2022,15 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       control.disabled = false;
     }
 
-    const bypass = projection.weightRelaxation;
+    const relaxation = projection.weightRelaxation;
     const weightRelaxationTarget = selectedForPreview;
     const weightRelaxationScopeKind = weightRelaxationTarget ? "section" : "all";
     const weightRelaxationScopeActive = weightRelaxationTarget
-      ? bypass?.kind === "section" && bypass.sectionId === weightRelaxationTarget.id
-      : bypass?.kind === "all";
+      ? relaxation?.kind === "section" && relaxation.sectionId === weightRelaxationTarget.id
+      : relaxation?.kind === "all";
     const weightRelaxationLabel = weightRelaxationScopeActive
-      ? weightRelaxationTarget ? "Restore Section" : "Restore Timeline"
-      : weightRelaxationTarget ? "Relax Weights" : "Relax Weights";
+      ? "Restore Weights"
+      : "Relax Weights";
     const weightRelaxationMeta = weightRelaxationTarget
       ? sectionDisplayName(weightRelaxationTarget)
       : "Complete map";
@@ -2048,7 +2044,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         `${weightRelaxationLabel}: ${weightRelaxationMeta}`
       );
       elements["weight-relaxation-toggle"].dataset.scope = weightRelaxationScopeKind;
-      elements["weight-relaxation-toggle"].dataset.activeScope = bypass?.kind || "none";
+      elements["weight-relaxation-toggle"].dataset.activeScope = relaxation?.kind || "none";
       elements["weight-relaxation-toggle-label"].textContent = weightRelaxationLabel;
       elements["weight-relaxation-toggle-meta"].textContent = weightRelaxationMeta;
     }
@@ -2071,7 +2067,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     elements["step-backward"].classList.toggle("shifted-action", shiftLayer);
     elements["step-forward"].classList.toggle("shifted-action", shiftLayer);
 
-    let sectionKind = elements["section-source"].value || "interval";
+    let sectionKind = elements["section-source"].value || "active-span";
     const selectedPins = (currentState.selectedPinIds || [])
       .map(id => getPin(guide(), id))
       .filter(Boolean)
@@ -2090,13 +2086,13 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const selectedPinsOption = sourceOptions.find(option => option.value === "selected-pins");
     if (selectedPinsOption) selectedPinsOption.disabled = !selectedPinExtent;
     if (sectionKind === "panorama-span" && !panoramaWindow && currentSpan) {
-      elements["section-source"].value = "interval";
-      sectionKind = "interval";
+      elements["section-source"].value = "active-span";
+      sectionKind = "active-span";
       sectionExtent = currentSpan;
     }
     if (sectionKind === "selected-pins" && !selectedPinExtent && currentSpan) {
-      elements["section-source"].value = "interval";
-      sectionKind = "interval";
+      elements["section-source"].value = "active-span";
+      sectionKind = "active-span";
       sectionExtent = currentSpan;
     }
     elements["section-window"].textContent = sectionExtent
@@ -2130,7 +2126,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       "go-range-start", "range-start-here", "range-midpoint",
       "go-range-end", "range-end-here", "full-video-range",
       "panorama-inner-offset", "panorama-outer-offset", "panorama-cycle-rate",
-      "nudge-distance", "context-duration", "playback-rate", "playback-dynamic",
+      "nudge-distance", "context-duration", "playback-rate", "textured-playback",
       "weight-relaxation-toggle",
       "section-source", "section-label", "pin-label",
       "chapter-source", "chapter-parse", "chapter-clear"
@@ -2156,7 +2152,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       ? "Refocus Working"
       : "Focus Active Span";
     elements["focus-active-span"].disabled = interactionLocked
-      || sectionKind !== "interval"
+      || sectionKind !== "active-span"
       || !currentSpan
       || workingAlreadyOwnsRange;
     elements["unfocus"].disabled = interactionLocked || !focused;
@@ -2174,9 +2170,9 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const selectedSection = currentState.timelineSelection?.kind === "section"
       ? resolveSection(guide(), currentState.timelineSelection.id)
       : null;
-    // Plain Tag always has Current. Shifted Tag requires the positive Working
-    // Interval it retains; the label and availability follow Shift, not the
-    // incidental existence of an Interval.
+    // Plain Retain always has Current. Shifted Retain requires the positive
+    // Active Span it preserves; label and availability follow Shift, not the
+    // incidental existence of another structural extent.
     elements.retain.disabled = interactionLocked
       || (shiftLayer && !positiveActiveSpan);
     elements["focus-toggle"].disabled = interactionLocked || !(
@@ -2253,7 +2249,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       targets.backward === null
         ? backwardBlock === "refinement-limit" ? "refinement limit" : "Range start"
         : shiftLayer
-          ? `draw Current-to-midpoint Interval · to ${formatTime(targets.backward)}`
+          ? `draw Current-to-midpoint Active Span · to ${formatTime(targets.backward)}`
           : `${classifyRetainedRefineRelation(currentSpan, semanticCurrent, targets.backward) === "full" ? "full movement" : "retain anchor"} · to ${formatTime(targets.backward)}`
     );
     setActionMeta(
@@ -2263,7 +2259,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       targets.forward === null
         ? forwardBlock === "refinement-limit" ? "refinement limit" : "Range end"
         : shiftLayer
-          ? `draw Current-to-midpoint Interval · to ${formatTime(targets.forward)}`
+          ? `draw Current-to-midpoint Active Span · to ${formatTime(targets.forward)}`
           : `${classifyRetainedRefineRelation(currentSpan, semanticCurrent, targets.forward) === "full" ? "full movement" : "retain anchor"} · to ${formatTime(targets.forward)}`
     );
     const rangeSourceSpan = activeRange.end - activeRange.start;
@@ -2277,7 +2273,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
             ? ` · ${rangeTimelineAllocationFactor} Timeline allocation`
             : ""
         }`
-      : "Range-level resolution";
+      : "Range-level Neighborhood";
     // Step Distance is a distance on the map, and inside a weighted Section a
     // given map distance covers less or more source time. Every readout that
     // announces a movement states the source time that movement actually

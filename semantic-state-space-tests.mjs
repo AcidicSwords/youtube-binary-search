@@ -55,7 +55,7 @@ function assertInvariant(session) {
     assert.ok(
       activeSpan.start >= neighborhood.L - EPSILON
       && activeSpan.end <= neighborhood.R + EPSILON,
-      `Active Interval must remain inside Current Neighborhood: ${JSON.stringify({ activeSpan, neighborhood })}`
+      `Active Active Span must remain inside Current Neighborhood: ${JSON.stringify({ activeSpan, neighborhood })}`
     );
     assert.ok(Math.abs(activeSpan.arrival - neighborhood.C) <= EPSILON);
     assert.ok(activeSpan.arrival >= activeSpan.start - EPSILON);
@@ -154,7 +154,7 @@ for (let run = 0; run < RUNS; run += 1) {
     else if (operation === 14) result = focusActiveSpan(session);
     else {
       // Metamorphic check: Endpoint Transposition must remain an involution for
-      // every randomly reached valid Interval, not only hand-authored examples.
+      // every randomly reached valid Active Span, not only hand-authored examples.
       const once = switchActiveEnd(session);
       if (!once.changed) result = once;
       else {
@@ -170,13 +170,13 @@ for (let run = 0; run < RUNS; run += 1) {
     }
     if (expectedRefine && result.changed) {
       assert.equal(result.refineRelation, expectedRefine.relation);
-      const resultingInterval = result.session.model.activeSpan;
+      const resultingActiveSpan = result.session.model.activeSpan;
       if (Math.abs(expectedRefine.departure - expectedRefine.target) <= EPSILON) {
-        assert.equal(resultingInterval, null, "Endpoint coincidence must collapse the Active Span.");
+        assert.equal(resultingActiveSpan, null, "Endpoint coincidence must collapse the Active Span.");
       } else {
-        assert.ok(resultingInterval);
-        assert.ok(Math.abs(resultingInterval.departure - expectedRefine.departure) <= EPSILON);
-        assert.ok(Math.abs(resultingInterval.arrival - expectedRefine.target) <= EPSILON);
+        assert.ok(resultingActiveSpan);
+        assert.ok(Math.abs(resultingActiveSpan.departure - expectedRefine.departure) <= EPSILON);
+        assert.ok(Math.abs(resultingActiveSpan.arrival - expectedRefine.target) <= EPSILON);
       }
     }
     if (result.changed) {
@@ -214,11 +214,11 @@ for (let trial = 0; trial < TARGET_TRIALS; trial += 1) {
   maximumRefinements = Math.max(maximumRefinements, count);
 }
 
-// Conditional matrix composition for a desired Interval: reach A through any
+// Conditional matrix composition for a desired Active Span: reach A through any
 // movement P→A, Switch to make A the anchor, then one variable-distance Step
 // moves the active endpoint P→B while preserving A.
-const INTERVAL_TRIALS = 10_000;
-for (let trial = 0; trial < INTERVAL_TRIALS; trial += 1) {
+const ACTIVE_SPAN_TRIALS = 10_000;
+for (let trial = 0; trial < ACTIVE_SPAN_TRIALS; trial += 1) {
   const P = random() * 600;
   let A = random() * 600;
   let B = random() * 600;
@@ -241,5 +241,5 @@ console.log(JSON.stringify({
   randomizedOperations: RUNS * OPERATIONS_PER_RUN,
   targetTrials: TARGET_TRIALS,
   maximumRefinements,
-  variableStepIntervalTrials: INTERVAL_TRIALS
+  variableStepActiveSpanTrials: ACTIVE_SPAN_TRIALS
 }));

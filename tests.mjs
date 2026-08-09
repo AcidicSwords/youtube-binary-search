@@ -80,33 +80,33 @@ import {
 import { parseTimeValue, parseYouTubeUrl } from "./youtube.js";
 import { formatTime, formatDuration } from "./view.js";
 
-// Interval geometry.
+// Active Span geometry.
 const root = createRoot(0, 60, 180);
 assert.deepEqual(root, { L: 0, C: 60, R: 180, level: 0 });
 assert.deepEqual(getTargets(root), { backward: 30, forward: 120 });
-const retainedRefineInterval = {
+const retainedRefineActiveSpan = {
   start: 25,
   end: 50,
   departure: 50,
   arrival: 25
 };
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 37.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 37.5),
   "retain",
   "Plain Refine retains its anchor while a reversal remains on the Current side of it."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 12.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 12.5),
   "retain",
   "Plain Refine retains its anchor while continuing away from it."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 50),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 50),
   "full",
   "Reaching the retained anchor must record the non-zero Current-to-anchor movement."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 62.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 62.5),
   "full",
   "Passing the retained anchor must record the complete traversal instead of subtracting it."
 );
@@ -509,7 +509,7 @@ assert.deepEqual(
     arrival: backwardReplacement.session.model.activeSpan.arrival
   },
   { start: 40, end: 70, departure: 70, arrival: 40 },
-  "An adjacent midpoint outside the central mapped Interval must record the complete new traversal."
+  "An adjacent midpoint outside the central mapped Active Span must record the complete new traversal."
 );
 const transposedReplacement = localRefine(switchActiveEnd(membershipBase).session, "forward");
 assert.equal(transposedReplacement.refineRelation, "draw");
@@ -521,7 +521,7 @@ assert.deepEqual(
     arrival: transposedReplacement.session.model.activeSpan.arrival
   },
   { start: 50, end: 75, departure: 50, arrival: 75 },
-  "A midpoint outside the Interval must replace it with the complete new traversal."
+  "A midpoint outside the Active Span must replace it with the complete new traversal."
 );
 
 // When the midpoint is inside the existing movement, Shift+Refine draws the
@@ -697,7 +697,7 @@ assert.deepEqual(
 assert.deepEqual(
   sameAddressGo.session.model.activeSpan,
   directAtSameAddress.model.activeSpan,
-  "Same-address Go must preserve the existing Interval without inventing movement."
+  "Same-address Go must preserve the existing Active Span without inventing movement."
 );
 
 // Rapid Step is one history entry and one interval from the initial departure.
@@ -753,7 +753,7 @@ assert.deepEqual(
 assert.deepEqual(ranged.model.activeSpan.arrivalNeighborhood.neighborhood, ranged.model.neighborhood);
 assert.deepEqual(ranged.model.range, { start: 20, end: 80 });
 ranged = setRange(ranged, 60, 80, 70, "Narrow Range").session;
-assert.equal(ranged.model.activeSpan, null, "Range changes clear Intervals they no longer contain.");
+assert.equal(ranged.model.activeSpan, null, "Range changes clear Active Spans they no longer contain.");
 
 // Focus maps a linked Section onto Range, and global movement unsnaps it.
 const focusGuide = createGuide("video");
@@ -764,13 +764,14 @@ focused = focusSection(focused, focusSectionRecord.id).session;
 assert.deepEqual(focused.model.range, { start: 10, end: 30 });
 assert.equal(focused.model.neighborhood.C, 20);
 assert.equal(focused.model.focus.sectionId, focusSectionRecord.id);
-assert.equal(focused.model.activeSpan, null, "Focus relocation is administrative and must not create an Interval.");
+assert.equal(focused.model.activeSpan, null, "Focus relocation is administrative and must not create an Active Span.");
 
 const focusWithoutMovementSource = createSession({ duration: 100, current: 20, guide: focusGuide });
 const focusWithoutMovement = focusSection(focusWithoutMovementSource, focusSectionRecord.id);
 assert.equal(focusWithoutMovement.changed, true);
 assert.equal("place" in focusWithoutMovement, false, "Focus inside a Section must not emit a redundant player placement.");
-assert.equal("interval" in focusWithoutMovement, false, "Focus inside a Section must not claim a Interval.");
+assert.equal(focusWithoutMovement.session.model.activeSpan, null,
+  "Focus inside a Section must not manufacture an Active Span.");
 
 focused = goTo(focused, 80, { operator: "pin", label: "Go to Pin" }).session;
 assert.equal(focused.model.focus, null);
@@ -801,7 +802,7 @@ assert.deepEqual(
 );
 assert.deepEqual(focusedAgain.model.activeSpan.arrivalNeighborhood.neighborhood, focusedAgain.model.neighborhood);
 
-// The active Interval is a semi-persistent Active Span. Focus projects it into
+// The active Active Span is a semi-persistent Active Span. Focus projects it into
 // Range without retaining it in Guide; Leave preserves the deformed working
 // value, while Save is the explicit persistence boundary.
 let working = createSession({ duration: 100, current: 50, guide: createGuide("video") });
@@ -908,7 +909,7 @@ assert.equal(deletion.model.focus, null);
 assert.deepEqual(deletion.model.range, { start: 0, end: 100 });
 assert.equal(deletion.model.guide.sections.length, 0);
 
-// Native playback moves the active Interval endpoint and translates only the
+// Native playback moves the active Active Span endpoint and translates only the
 // approached Current Neighborhood side.
 let playback = createSession({ duration: 100, current: 20 });
 playback = goTo(playback, 30, { operator: "timeline", label: "Timeline Click" }).session;
@@ -917,7 +918,7 @@ playback = completePlayback(playback, {
   current: 70,
   departure: 30,
   parentNeighborhood: copy(playback.model.neighborhood),
-  parentResolutionBasis: playback.model.neighborhoodBasis,
+  parentNeighborhoodBasis: playback.model.neighborhoodBasis,
   returnModel: playbackUndo,
   label: "Playback"
 }).session;
@@ -937,7 +938,7 @@ const fullCycleResult = completePlayback(fullCycle, {
   current: 1,
   departure: 0,
   parentNeighborhood: copy(fullCycleReturn.neighborhood),
-  parentResolutionBasis: fullCycleReturn.neighborhoodBasis,
+  parentNeighborhoodBasis: fullCycleReturn.neighborhoodBasis,
   returnModel: fullCycleReturn,
   label: "Playback"
 });

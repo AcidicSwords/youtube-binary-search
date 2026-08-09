@@ -136,7 +136,7 @@ assert.equal(byId.get("preview-neighborhood-fill"), undefined,
   "A preview has no neighbourhood chrome left to draw.");
 assert.equal(byId.get("preview-current-marker").hidden, false,
   "It draws the destination the movement lands on.");
-const previewedInterval = {
+const previewedActiveSpan = {
   left: byId.get("action-preview-fill").style.left,
   width: byId.get("action-preview-fill").style.width
 };
@@ -167,7 +167,7 @@ assert.deepEqual(
     left: byId.get("active-span-fill").style.left,
     width: byId.get("active-span-fill").style.width
   },
-  previewedInterval,
+  previewedActiveSpan,
   "What the drag previewed is exactly what the release commits."
 );
 assert.ok(

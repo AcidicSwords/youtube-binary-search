@@ -161,7 +161,7 @@ function weightedGuide(...definitions) {
   close(adaptive.forward, 90 / 16, "Adaptive Reach");
 }
 
-// Tag and Guide Weight remain two small, composable primitives. Retaining a
+// Retain and Guide Weight remain two small, composable primitives. Retaining a
 // Active Span does not silently deform it, and changing its Weight does
 // not alter the active Active Span.
 {
@@ -173,7 +173,7 @@ function weightedGuide(...definitions) {
   assert.equal(tagged.value.created, true);
   assert.equal(tagged.value.section.label, "");
   assert.equal(tagged.value.section.weighting, 1,
-    "Tag retains topology without bundling a Weight mutation.");
+    "Retain retains topology without bundling a Weight mutation.");
   const weighted = setGuideSectionWeighting(
     tagged.session,
     tagged.value.section.id,

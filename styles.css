@@ -14,8 +14,8 @@
   --accent-soft: rgba(121, 168, 255, 0.14);
   --pin: #f6c86e;
   --range-rgb: 137 151 171;
-  --resolution-rgb: 121 168 255;
-  --interval-rgb: 246 200 110;
+  --neighborhood-rgb: 121 168 255;
+  --active-span-rgb: 246 200 110;
   --panorama-rgb: 159 217 184;
   --preview-rgb: 188 154 255;
   --section-preview-rgb: 247 178 103;
@@ -410,8 +410,8 @@ kbd {
   background: rgba(101, 126, 164, 0.38);
 }
 
-.timeline-key.key-resolution i { background: rgba(121, 168, 255, 0.76); }
-.timeline-key.key-interval i { background: rgba(246, 200, 110, 0.88); }
+.timeline-key.key-neighborhood i { background: rgba(121, 168, 255, 0.76); }
+.timeline-key.key-active-span i { background: rgba(246, 200, 110, 0.88); }
 
 .timeline-key.key-panorama i {
   border: 1px solid rgba(159, 217, 184, 0.82);
@@ -544,12 +544,12 @@ kbd {
   z-index: 2;
   top: 5px;
   bottom: 5px;
-  border-block: 1px solid rgb(var(--resolution-rgb) / 0.3);
+  border-block: 1px solid rgb(var(--neighborhood-rgb) / 0.3);
   border-radius: 4px;
   background: linear-gradient(
     180deg,
-    rgb(var(--resolution-rgb) / 0.16),
-    rgb(var(--resolution-rgb) / 0.045)
+    rgb(var(--neighborhood-rgb) / 0.16),
+    rgb(var(--neighborhood-rgb) / 0.045)
   );
 }
 
@@ -561,17 +561,17 @@ kbd {
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    rgb(var(--interval-rgb) / 0.4),
-    rgb(var(--interval-rgb) / 0.9)
+    rgb(var(--active-span-rgb) / 0.4),
+    rgb(var(--active-span-rgb) / 0.9)
   );
-  box-shadow: 0 0 9px rgb(var(--interval-rgb) / 0.18);
+  box-shadow: 0 0 9px rgb(var(--active-span-rgb) / 0.18);
 }
 
 .active-span-fill[data-direction="backward"] {
   background: linear-gradient(
     90deg,
-    rgb(var(--interval-rgb) / 0.9),
-    rgb(var(--interval-rgb) / 0.4)
+    rgb(var(--active-span-rgb) / 0.9),
+    rgb(var(--active-span-rgb) / 0.4)
   );
 }
 .neighborhood-fill[data-live="true"],
@@ -580,13 +580,13 @@ kbd {
 }
 .neighborhood-marker[data-live="true"] {
   transition: left 90ms linear;
-  background: rgb(var(--resolution-rgb) / 0.6);
+  background: rgb(var(--neighborhood-rgb) / 0.6);
 }
 .neighborhood-fill[data-live="true"] {
   background: linear-gradient(
     180deg,
-    rgb(var(--resolution-rgb) / 0.13),
-    rgb(var(--resolution-rgb) / 0.035)
+    rgb(var(--neighborhood-rgb) / 0.13),
+    rgb(var(--neighborhood-rgb) / 0.035)
   );
 }
 .active-span-fill[data-live="true"] {
@@ -622,8 +622,8 @@ kbd {
   background: rgb(var(--preview-rgb) / 0.07);
 }
 .action-preview-fill[data-kind="reopen"] {
-  border-color: rgb(var(--resolution-rgb) / 0.55);
-  background: rgb(var(--resolution-rgb) / 0.065);
+  border-color: rgb(var(--neighborhood-rgb) / 0.55);
+  background: rgb(var(--neighborhood-rgb) / 0.065);
 }
 .action-preview-fill[data-effect="remove"] {
   background:
@@ -657,7 +657,7 @@ kbd {
   content: "";
   position: absolute;
   inset: 5px 7px;
-  border: 1px solid rgb(var(--resolution-rgb) / 0.72);
+  border: 1px solid rgb(var(--neighborhood-rgb) / 0.72);
   border-radius: 4px;
   background:
     repeating-linear-gradient(
@@ -737,7 +737,7 @@ kbd {
 
 .current-marker.is-dragging {
   background: var(--accent);
-  box-shadow: 0 0 0 3px rgb(var(--resolution-rgb) / 0.22);
+  box-shadow: 0 0 0 3px rgb(var(--neighborhood-rgb) / 0.22);
 }
 
 .current-marker.is-precision {
@@ -764,7 +764,7 @@ kbd {
   height: 38px;
   top: calc(var(--track-top, 104px) - 4px);
   background: var(--accent);
-  box-shadow: 0 0 0 2px rgb(var(--resolution-rgb) / 0.09);
+  box-shadow: 0 0 0 2px rgb(var(--neighborhood-rgb) / 0.09);
 }
 
 .current-marker::before,
@@ -898,7 +898,7 @@ kbd {
   position: absolute;
   top: 0;
   height: 12px;
-  border-left: 1px solid rgb(var(--resolution-rgb) / 0.5);
+  border-left: 1px solid rgb(var(--neighborhood-rgb) / 0.5);
 }
 
 .timeline-range-guide time {
@@ -1075,7 +1075,7 @@ kbd {
 }
 
 .timeline-pin.retained-selected::before {
-  outline: 1px solid rgb(var(--resolution-rgb) / 0.82);
+  outline: 1px solid rgb(var(--neighborhood-rgb) / 0.82);
   outline-offset: 4px;
 }
 
@@ -1802,7 +1802,7 @@ kbd {
 .guide-item.focused { border-color: rgba(121, 168, 255, 0.45); }
 
 .guide-item.extent-selected {
-  box-shadow: inset -3px 0 0 rgb(var(--interval-rgb) / 0.85);
+  box-shadow: inset -3px 0 0 rgb(var(--active-span-rgb) / 0.85);
 }
 
 /* The acquired row is the only one with a filled background, because a fill is
@@ -1815,7 +1815,7 @@ kbd {
 .guide-item.retained-selected.extent-selected {
   box-shadow:
     inset 3px 0 0 var(--accent),
-    inset -3px 0 0 rgb(var(--interval-rgb) / 0.85),
+    inset -3px 0 0 rgb(var(--active-span-rgb) / 0.85),
     0 0 0 1px rgb(121 168 255 / 0.5);
 }
 
@@ -1836,7 +1836,7 @@ kbd {
    These tints were mixed from --section-color, so one hue said both "this
    Section" and "this Section's Weight" and neither could be read off the other.
    Direction carries the sign — compression gathers toward the middle, expansion
-   pushes to the edges — and the hue now agrees with the atmosphere on the map. */
+   pushes to the edges — and the hue now agrees with the Weight Gradient. */
 .section-item.compressed {
   background-image:
     linear-gradient(90deg, transparent, rgb(172 112 225 / 0.17) 50%, transparent);
@@ -2250,6 +2250,11 @@ kbd {
 }
 
 @media (max-width: 1239px) {
+  /* The full brand sentence and the complete source/panel toolset cannot share
+     one row at middle widths. Keep the identity, and give every action its own
+     hit region; the explanatory sentence remains available on wider layouts. */
+  .brand-block p { display: none; }
+
   .command-workspace {
     grid-template-columns: minmax(250px, 0.82fr) minmax(470px, 1.18fr);
   }
@@ -2698,7 +2703,7 @@ kbd {
 }
 
 .guide-group-block.is-hidden { opacity: 0.7; }
-.guide-group-block.is-inactive { border-style: dashed; }
+.guide-group-block.weights-disabled { border-style: dashed; }
 
 .guide-group-sections {
   display: grid;
@@ -2764,13 +2769,13 @@ kbd {
 
 /* Composition reached from the Guide itself. It mirrors the operator matrix's
    Shift layer rather than owning a second state, so the two can never disagree. */
-.guide-compose-toggle {
+.extend-span-toggle {
   min-height: var(--compact-control-height);
   padding: 0 10px;
   font-size: 0.74rem;
 }
 
-.guide-compose-toggle.active {
+.extend-span-toggle.active {
   border-color: rgba(188, 154, 255, 0.72);
   color: var(--text);
   background: rgba(188, 154, 255, 0.16);

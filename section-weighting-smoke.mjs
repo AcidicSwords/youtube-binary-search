@@ -72,7 +72,7 @@ assert.equal(weightControl.value, "1");
 assert.deepEqual(
   weightControl.options.map(option => option.value),
   canonicalWeights,
-  "Section weights must offer the whole canonical ladder."
+  "Section Weighting must offer the whole canonical ladder."
 );
 
 let timelineNodes = descendants(byId.get("section-lane"));
@@ -121,7 +121,7 @@ assert.ok(gradient);
 assert.ok(
   descendants(byId.get("topography-layer"))
     .some(node => node.classList.contains("source-time-grid")),
-  "Compression remains legible through projected source sourceGridLines."
+  "Compression remains legible through the projected Source-Time Grid."
 );
 assert.equal(
   descendants(byId.get("pin-lane")).filter(node => node.dataset.pinGo).length,
@@ -129,7 +129,7 @@ assert.equal(
   "Both endpoint Pins remain ordinary lateral operands."
 );
 
-// A Timeline-acquired Section scopes X. Geometry and atmosphere consume the
+// A Timeline-acquired Section scopes X. Geometry and Weight Gradient consume the
 // same effective projection while the Guide retains the exact stored Weight
 // and history remains untouched.
 const acquiredSection = descendants(byId.get("section-lane"))
@@ -141,7 +141,7 @@ dispatchDocument("keydown", { key: "x", code: "KeyX" });
 await flush();
 assert.equal(byId.get("duration-time").textContent, "1:40");
 assert.equal(byId.get("weight-relaxation-toggle")["aria-pressed"], "true");
-assert.equal(byId.get("weight-relaxation-toggle-label").textContent, "Restore Section");
+assert.equal(byId.get("weight-relaxation-toggle-label").textContent, "Restore Weights");
 assert.equal(guideWeightControl().value, "0.5",
   "Bypassing a Section never edits its stored Weight.");
 const sectionBypassAtmosphere = descendants(byId.get("topography-layer"))
@@ -336,7 +336,7 @@ assert.equal(byId.get("sections-list-count").textContent, "1");
 await setSectionWeighting("1");
 await flush();
 
-// Tag creates a Section; its Weight is then assigned in Guide without handing
+// Retain creates a Section; its Weight is then assigned in Guide without handing
 // anything to the media or Panorama layers.
 byId.get("release").click();
 for (const clientX of [600, 700]) {
@@ -403,7 +403,7 @@ assert.deepEqual(
   "Bypassing and restoring topography issue no player or Panorama command."
 );
 
-// Existing Section weights remain editable during source playback without
+// Existing Section Weightings remain editable during source playback without
 // pausing, seeking, changing rate, or realigning either Panorama side.
 sectionNodes = descendants(byId.get("sections-list"));
 byId.get("sections-list").dispatch("click", {
@@ -423,7 +423,7 @@ assert.deepEqual(
   "Editing Guide weight during playback must leave all media runtime untouched."
 );
 
-// Weight is assigned in the Guide, and only there. Tag owns the matrix's
+// Weight is assigned in the Guide, and only there. Retain owns the matrix's
 // retention position; weight relaxation is a separate auxiliary operation.
 {
   const select = () => descendants(byId.get("sections-list"))
@@ -557,7 +557,7 @@ const weightedSpan = byId.get("duration-time").textContent;
 dispatchDocument("keydown", { key: "x", code: "KeyX" });
 await flush();
 assert.equal(byId.get("duration-time").textContent, "1:40",
-  "With nothing acquired, X straightens the whole Timeline.");
+  "With nothing acquired, X relaxes Weights across the whole Timeline.");
 assert.equal(byId.get("weight-relaxation-toggle")["aria-pressed"], "true",
   "and the auxiliary Operators action states that active scope.");
 dispatchDocument("keydown", { key: "x", code: "KeyX" });
@@ -565,4 +565,4 @@ await flush();
 assert.equal(byId.get("duration-time").textContent, weightedSpan,
   "and pressing it again restores every Weight exactly as it was.");
 
-console.log("Section weight smoke passed: shared familiar scale, Guide-only tuning, positive compression, expansion, gradients, ordinary Pins, weighted Step, and identity recovery.");
+console.log("Section Weighting smoke passed: shared familiar scale, Guide-only tuning, positive compression, expansion, gradients, ordinary Pins, weighted Step, and identity recovery.");

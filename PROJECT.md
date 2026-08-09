@@ -1,209 +1,188 @@
 # Video Cartography
 
-## Canonical Project Establishment
+Video Cartography is a spatial comprehension workspace for video: **see the
+phases; map the whole**. It makes a linear source available through four related
+surfaces without changing the source itself:
 
-- **Category:** spatial comprehension workspace for video
-- **Primary surfaces:** Panoramic Phase Panorama · Temporal Topography · Guide · Operator Matrix
-- **Tagline:** See the phases. Map the whole.
+- **Panorama** places nearby Tail, Center, and Lead phases in perceptual relation.
+- **Temporal Topography** maps the whole ordered source into navigable Timeline
+  Space.
+- **Guide** retains discovered Addresses as Pins and relations as Sections.
+- **Operator Matrix** supplies a small grammar for discriminating, traversing,
+  retaining, and focusing those relations.
 
-Video Cartography turns a linear audiovisual source into a perceptually panoramic and spatially navigable environment without changing the source itself.
-
-Ordinary video is globally present but locally actualized: the complete sequence exists, while one source phase ordinarily occupies the audiovisual present. The project creates three complementary forms of availability:
-
-- the **Panoramic Phase Panorama** makes a bounded neighborhood of source phases perceptually co-present;
-- the **Temporal Topography** makes the complete ordered source available as a navigable, positively deformable map;
-- the **Guide** makes discovered locations and relations persist as Pins and Sections.
-
-The **Operator Matrix** provides a small compositional grammar for discriminating, traversing, resolving, retaining, and revisiting this environment.
-
-```text
-linear temporal exclusivity
-→ bounded perceptual and spatial availability
-→ retained, navigable structure
-```
+The source remains authoritative. The instrument changes how its order can be
+perceived, traversed, and represented—not what the source contains.
 
 ## Design laws
 
-The project is complete only while these laws remain true:
+- Source Time is authoritative.
+- Timeline Space is positive, continuous, ordered, and invertible.
+- Depth comes from composition of small primitives, not bundled modes.
+- Direct manipulation accepts perceptual intent and settles exact canonical state.
+- Ordinary video-player capability remains accessible.
+- Advanced mechanisms are optional.
+- Operators exclude alternatives and leave one contiguous Active Span residue.
+- No operation mutates an unrelated state dimension.
+- One semantic consequence has one implementation, even when several routes
+  reach it.
 
-- source time is authoritative;
-- Timeline Space is positive, continuous, ordered, and singly invertible;
-- depth comes from composing small primitives, not from bundled modes;
-- direct manipulation accepts perceptual intuition and resolves to exact canonical state;
-- ordinary video-player capability remains intact;
-- advanced mechanisms remain optional;
-- an operator excludes alternatives and leaves one contiguous Active Span residue;
-- an operation does not mutate an unrelated state dimension;
-- one semantic consequence has one implementation even when several routes reach it.
+## One source, three temporal relations
 
-The source is never edited. The application changes the environment through which the source can be perceived, traversed, structured, and understood.
+**Source Time** says where material exists. **Timeline Space** says how much map
+distance that material occupies. **Traversal Trace** says in what order the
+reader actually encountered it. Semantic history is separate again: it records
+changes to the working state, not the route through the source.
 
-## Source, Range, and the Active Span
+Range bounds ordinary operation. Current is the committed Address. The Current
+Neighborhood provides a Backward Bound and Forward Bound around Current. Each
+navigation operation excludes alternatives and leaves an **Active Span**: one
+positive contiguous relation with an Active End and an Endpoint Frame at each
+end. Reopen restores Range-level discrimination; Switch End restores the
+opposite Endpoint Frame; Release removes provisional relation without erasing
+retained knowledge.
 
-Every meaningful temporal value is a source Address. Duration, Range, Current, Cursor, Current Neighborhood, Active Span bounds, Pins, Sections, Context, and Panorama positions all remain in source time.
-
-**Range** is the admissible source universe. A chain of navigation or search operations excludes alternatives from the current admissible relation. The **Active Span** is the positive, contiguous residue that survives those exclusions. It carries two source bounds, orientation, and endpoint viewpoints; it is not a persistent record of the traversed path.
-
-**Reopen** restores Range-level discrimination without discarding the residue. **Undo** restores prior semantic state. **Release** clears the active residue and the Timeline Selection while preserving Current, retained topology, Guide Selection, Focus, Weight, and the current topography-bypass comparison.
-
-## Panoramic Phase Panorama
-
-The Panoramic Phase Panorama is the local perceptual surface formed by:
+## Panorama
 
 ```text
 Tail | Center | Lead
 ```
 
-Center is the audible, actualized phase. Tail remains at or behind Center; Lead remains at or ahead. Their co-presence is a representation of temporal relation, not a claim that the source events are simultaneous.
+Center is the audible, actualized phase. Tail and Lead are optional muted views
+of nearby phases. Their co-presence expresses temporal relation, not literal
+simultaneity.
 
-### Panorama Frame
+Outside playback, the Panorama Frame presents the relation most relevant to the
+last operation. Step and Go show directional Step destinations; Refine and
+Reopen show directional midpoint candidates; a Section shows Start, its spatial
+midpoint, and End; Pin manipulation shows the candidate and its neighborhood.
+Context temporarily owns the frame with its clipped Window boundaries and
+ordinary Cursor.
 
-Outside ordinary playback, the Panorama presents one stable interpretation of the active state. Step exposes its next backward and forward destinations. Refine and Reopen expose directional midpoint candidates. A Section exposes Start, its spatial midpoint, and End. Pin and ordinary Go use the Step neighborhood. Direct manipulation temporarily supplies its exact candidate extent.
-
-When Context is enabled, its bounded source window owns the Panorama Frame. Tail and Lead remain at the Context edges while Center is Current at rest and Cursor during Context transport. Beginning, pausing, or settling Context does not reassign those edges.
-
-Each committed movement produces at most one directional presentation transition. The semantic operation commits first; the transition merely makes its direction legible.
-
-### Panorama Cycle
-
-During ordinary Panorama playback, Tail and Lead travel between an Inner Offset `x` and Outer Offset `y`, where `0 < x < y`. Their outward rates are symmetric around Center’s rate. At a boundary, a side follows Center while preserving its attained offset until every operational side arrives; the cycle then reverses.
-
-The minimum offset is a law rather than a preference. A side without enough Range room to preserve `x` is excluded from the cycling barrier instead of silently weakening the relation. Hidden, collapsed, unavailable, and Range-clipped sides are likewise excluded.
-
-Freeze Panorama preserves the attained relation at Center rate and keeps the cycle direction for later Stretch. Reaching the outer boundary starts contraction; it does not choose Freeze.
-
-The conservative shipped relation is `0.25–2.5 s` with `Tail 0.75× | Center 1× | Lead 1.25×`. It favors local coherence without limiting the settings a reader may choose or replacing previously saved preferences.
+During Panorama Playback, Tail and Lead cycle symmetrically between Inner and
+Outer Offsets. Freeze preserves the attained relation; Stretch continues from
+it. A side that is hidden, unavailable, or cannot maintain the minimum relation
+does not participate in the cycle barrier. The conservative new-user defaults
+are `0.25–2.5 s` and `0.75× | 1× | 1.25×`; the wider settings remain available
+and existing preferences remain valid.
 
 ## Temporal Topography
 
-Timeline Space is a derived spatial coordinate over the source. For every source segment:
+Each Section owns a positive **Section Weighting**. A Group’s **Use Weights**
+state decides whether its Sections participate. At an Address, participating
+Weights multiply into **Effective Weight**. Integrating that positive relation
+produces Timeline Space, so no source region can collapse, reverse, or become
+unreachable.
 
-```text
-density = product of effective covering Section weights
-Timeline Space = integral of density
-```
+One **Effective Projection** serves every spatial consumer: Timeline geometry,
+Weight Gradient, Source-Time Grid, hit testing, drag conversion, Step, Refine,
+adaptive Reach, spatial readouts, and Textured Playback. Focus changes only the
+viewport. Fixed playback ignores Weight.
 
-Every effective factor is positive. Consequently the projection is continuous, strictly increasing, and invertible: no source span collapses, reverses, or becomes unreachable.
-
-Weight changes the map allocation of fixed source material. It does not change source duration, identity, or order. Overlapping active Sections compose multiplicatively, so no priority or stored hierarchy is required. `1×` is spatially neutral.
-
-One effective projection compiles Group activity, stored Weight, and the transient weight relaxation. Geometry, Step, Refine, adaptive Reach, drag conversion, hit testing, spatial readouts, atmosphere, sourceGridLines, and explicitly Textured Playback read that same object. Fixed playback does not read Section Weight.
-
-The Timeline’s violet/teal atmosphere shows the sign and perceptual strength of compression or expansion. Projected source-time sourceGridLines show the exact metric consequence. Focus changes only the viewport through which this map is drawn; it does not define a second map.
-
-**Relax Weights** is a comparison, not an edit. `X` bypasses the acquired Timeline Section’s contribution or, with no Section acquired, all topography. The retained Weight remains visible and exact. The bypass is transient and source-scoped; it creates no history and no persisted setting.
-
-## The reader's own path
-
-There are four temporal orders here, and only three of them are about the work. Source time is what the video is. Timeline Space is what the map makes of it. Semantic history is what the reader did to the map. **Traversal Trace** is the fourth: the order in which the reader actually encountered source Addresses. It is the only one that records where they have been, as opposed to what the world was.
-
-It is an append-only, source-scoped ledger. A record holds directed units: a **jump** was a movement between two Addresses and only those two were occupied; a **span** was watched continuously and any Address inside it was genuinely seen. Every route that moves the reader writes one — Go, Step, Nudge, a Current drag, voluntary Playback, and an Undo or Redo that puts them somewhere else. Editing the world without moving writes nothing: a rename, a Weight, a new Pin, a Group toggled, an Undo of any of those. Automatic Context and Ripple observation recognize without traversing and write nothing. Programmatic placement never writes, because the player being told where to sit is a consequence of a movement rather than a movement of its own.
-
-**Ghost Traversal** — held `G` plus the wheel — reads while the semantic world
-stands still. Backward and forward move through one frozen Traversal Trace
-stream. Ripple Start and End Addresses are pushed onto its forward side newest
-first, so the last completed Ripple is traversed before older Ripples; direction
-never selects a second reader or presentation. The
-Address where the gesture begins becomes a fixed Anchor. Historical settlement
-moves the stream cursor without appending a synthetic traversal action. A
-future landing settles through ordinary Go, writes ordinary history and
-Traversal Trace movement, consumes only that future entry, and therefore becomes
-available on the backward side. Ghost restores no historical Guide, Weight,
-Group, Focus, or Range.
-
-Searching and arriving are different events. The scan is transient — it may
-cross many moments and reverse direction, and none of that is a path anybody
-walked. Releasing on history preserves the cursor in the same stream; releasing
-on a future commits only the resulting ordinary movement.
-
-**Ripple** is observation rather than traversal. `Shift+click` on bare Timeline
-ground resolves an observation Address through the same effective projection
-used by ordinary Go, derives one independently Range-clipped Context Window,
-and observes it through the shared Context transport while Current, Active Span,
-semantic history, Traversal Trace, and every Timeline layer remain unchanged.
-Successful completion appends Start and End future entries to Ghost's forward
-side without drawing them. They are transient,
-source-scoped futures: Focus can make one unavailable without deleting it, and
-source replacement clears them all.
+The violet/teal Weight Gradient communicates compression or expansion
+perceptually. The projected Source-Time Grid communicates its exact spatial
+consequence. `X` performs transient **Relax Weights** for an acquired Section or
+the complete map; a second `X` restores the same scope. Relaxation never edits a
+Section Weighting, enters history, or persists.
 
 ## Guide
 
-The Guide is the retained cartographic graph.
+A Pin owns identity and one Address. A Section is an edge between two Pin
+identities, with one Group, title, and Section Weighting. Shared Pin identity
+makes connected Sections move together; merely coincident Pins remain
+independent. Unlink duplicates identity at the same Address. Deliberate armed
+snap on drag can link it again.
 
-A **Pin** owns one source Address. A **Section** owns an edge between two Pin identities, an optional title, a Group, and one positive Weight. Shared endpoint identity makes connected Sections move together; merely coincident Pins remain independent. Unlink creates a separate Pin at the same Address, while an explicitly armed snap can link Pin identities again.
+Every Section belongs to exactly one Group. At most one Group is shown on the
+Timeline, including the valid state in which none is shown. Any number of Groups
+may independently **Use Weights**, even while hidden. New Guides start with
+`Group 1`; saved user labels are preserved exactly.
 
-Every Section belongs to exactly one ordinary Group. At most one Group is drawn on the Timeline, and no Group drawn is valid. Group activity is independent: any number of active Groups may contribute Weight while hidden. The last Group cannot be deleted, and a Group deletion reports the actual surviving Group that receives its Sections.
+These are separate relations: **Show on Timeline** governs presentation;
+**Use Weights** governs participation in Effective Projection.
 
-Guide Selection is inspection. An Timeline Selection is spatial selection. The distinction matters: focusing a hidden Guide row does not silently scope `X`; acquiring a visible Timeline Section does.
-
-Chapters are offered source Addresses or extents, such as parsed creator chapters. They remain transient candidates until the reader explicitly navigates, composes, or Tags them into ordinary retained structure.
+Guide Selection supports inspection and composition. Timeline Selection is the
+spatial operand for direct manipulation, Carry, and Section-scoped Relax
+Weights. Chapters are transient source structure until explicitly retained.
 
 ## Operator Matrix
 
-The visible and physical grammar is exactly:
+The visible, physical, and semantic geometry is exactly:
 
 ```text
-Q  Refine Backward    W  Reopen            E  Refine Forward
-A  Step Backward      S  Switch End   D  Step Forward
-R  Release            T  Tag               F  Focus / Unfocus
+Q  Refine Backward    W  Reopen          E  Refine Forward
+A  Step Backward      S  Switch End      D  Step Forward
+R  Release            T  Retain          F  Focus / Unfocus
 ```
 
-Its semantic rows are:
+The rows form a progression:
 
-1. **discriminate** — Refine Backward, Reopen, Refine Forward;
-2. **traverse or change viewpoint** — Step Backward, Switch End, Step Forward;
-3. **resolve the active relation** — Release it, Tag what is known, or Focus it as the active world.
+1. discriminate—Refine, restore the wider Neighborhood, Refine;
+2. traverse or change viewpoint—Step, Switch End, Step;
+3. resolve—remove the provisional relation, retain it as structure, or make it
+   the active world.
 
-Tag has two exact forms:
+`T` retains Current as a Pin. `Shift+T` retains a positive Active Span as a
+Section. Shift also selects Local Refine and retained-Pin Step traversal. The
+Matrix Shift latch, physical Shift, Guide Extend Span latch, and Alt Carry
+modifier are distinct owners.
+
+Carry translates the acquired retained object through the exact displacement of
+a compatible traversal, within structural bounds and in the same transaction.
+It does not define a second movement kernel. Ghost and Relax/Restore live inside
+Operators but outside the square because they inspect traversal order and
+projection participation rather than occupying a matrix role.
+
+## Observation and traversal
+
+Current is committed semantic position. Cursor is the Address being observed by
+media away from Current. Candidate is an uncommitted destination. Keeping those
+roles distinct prevents observation from becoming accidental navigation.
+
+Plain `Space` requests a `1×` Panorama. Fixed Shift Playback uses the configured
+rate and remains Center-only, even at `1×`. Textured Playback intentionally reads
+Effective Weight. It keeps Panorama when the player offers a complete symmetric
+Tail–Center–Lead rate triplet and falls back to Center-only otherwise. The
+confirmed player rate—not the requested rate—is authority.
+
+Automatic Context observes a Current already reached. **Ripple** Shift-clicks a
+bare Timeline Address, inverts through the Effective Projection, and observes
+the ordinary clipped Context Window without moving Current. It uses the ordinary
+Cursor and introduces no Ripple-specific Timeline object. Only successful
+completion publishes End then Start as newest-first, source-scoped Traversal
+Prospects. Cancellation, retarget, takeover, and source replacement publish
+nothing.
+
+Traversal Trace is the append-only chronology of accepted Current-changing
+routes and watched passages. Context and Ripple observation add no evidence.
+Ghost freezes one read for one held gesture:
 
 ```text
-T         Retain Pin      — Current becomes retained location
-Shift+T   Retain Section  — the Active Span becomes retained relation
+past LIFO ← Current → future LIFO
 ```
 
-Weight remains an attribute of the retained Section in Guide. `X` remains an auxiliary comparison action inside Operators but outside the square matrix, and so does held `G` — Ghost reads the reader's own path rather than acting on the map, which is why it is a held modifier on the wheel and not a letter in the square. The bottom row therefore has one coherent progression:
-
-```text
-Release → return the active relation to absence
-Tag     → retain a location or relation as structure
-Focus   → make the relation the active world
-```
-
-Shift modifies Refine into Local Refine, Step into Pin traversal, and Retain Pin into Retain Section. The Matrix latch and Guide Extend latch are independent owners; holding physical Shift consumes neither.
-
-## Playback as observation
-
-Playback extends watched Active Span coverage without shortening prior coverage. A focused proper Range wraps without history; the full-video Range stops at its source end.
-
-Observation and rate are separate dimensions. Plain `Space` requests a `1×` Panorama. `Shift+Space` requests playback at a configured fixed wish, or at the optional dynamic Weight texture: `c*(W) = 1 − 0.25·log₂W`, one playback-rate step per octave of cumulative active Weight. Panorama accompanies any Center rate with a complete adjacent triplet on the adapter's ladder and stands aside at the ends of it, without ending the Playback transaction. The media adapter’s offered and confirmed actual rates remain authoritative. A Center-only request stays Center only even when its actual rate is `1×`.
-
-The Panorama never confiscates ordinary player controls. If the confirmed actual Center rate cannot preserve Panorama, the side views suspend rather than drift.
-
-Automatic Context recognizes a Current already reached. Ripple observes a
-non-Current Address without reaching it. Neither is traversal and neither writes
-Traversal Trace evidence. Only a successful ordinary movement—such as Go from a
-Ripple prospect—changes Current and enters the Trace.
+Past is chronological evidence read backward; futures are unresolved Ripple
+prospects exposed newest-first. The scan is provisional and reversible.
+Historical settlement records the ordinary Anchor-to-Candidate movement, making
+the new occurrence the next pivot. Future settlement uses canonical Go and
+consumes the exact prospect only after success. Ghost never restores an old
+Guide, Range, Focus, Weighting, or semantic world.
 
 ## Operational cycle
 
 ```text
-load a source and use ordinary playback
-→ perceive the local Panorama
-→ Refine, Step, or Go
-→ leave a contiguous Active Span
-→ verify through Context and the Panorama Frame
-→ Tag Current as a Pin or the Interval as a Section
-→ assign Section Weight in Guide
-→ optionally compare with Relax Weights
-→ optionally Focus the relation
-→ optionally Ripple-observe bare Timeline ground and Ghost forward to a prospect
-→ re-enter the resulting map
+load and play the source
+→ perceive nearby phases through Panorama
+→ Refine, Step, Go, or manipulate directly
+→ verify the contiguous Active Span through Context and Panorama Frame
+→ Retain locations and relations in Guide
+→ shape Timeline Space with Section Weightings
+→ compare through Relax/Restore and Focus when useful
+→ observe possible futures with Ripple
+→ traverse realized past and unresolved futures with Ghost
 ```
 
-The instrument becomes more useful through use while the source remains unchanged.
-
-## Optionality and non-goals
-
-The same application must remain complete as an ordinary YouTube player, a keyboard-driven Center player, a player plus Operator Matrix, a player plus Guide, or the full Panorama/Topography/Guide instrument.
-
-Video Cartography is not a non-linear editor, an automatic summary, a transcript reader with a player attached, or a claim that the reader’s retained map is objectively inherent in the source. It is an instrument for constructing and navigating a defensible representation while preserving the source as authority.
+The application remains complete as an ordinary YouTube player, keyboard-driven
+Center player, player plus Operators, player plus Guide, or the complete
+instrument. It is not a non-linear editor, automatic summary, or claim that a
+reader’s map is inherent in the source.

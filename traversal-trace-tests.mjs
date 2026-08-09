@@ -12,9 +12,7 @@ import {
   appendSequenceTraversal,
   appendObservedPassages,
   beginGhostRead,
-  moveGhostRead,
-  latestTracePositionAtAddress,
-  tracePositionIsValid
+  moveGhostRead
 } from "./traversal-trace.js";
 import { projectionForModel } from "./timeline-projection.js";
 import { createGuide, createSectionFromTimes } from "./guide.js";
@@ -109,7 +107,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   assert.deepEqual(backward.addresses, [25, 40, 10],
     "Ghosting backward reverses the reader's own path, whichever way source time runs.");
 
-  const forward = walk(traversalTrace, read(traversalTrace, 10, { continuationPosition: null }), "forward");
+  const forward = walk(traversalTrace, read(traversalTrace, 10), "forward");
   assert.deepEqual(forward.addresses, [40, 25, 70],
     "and forward replays it in the order it happened.");
 
@@ -310,43 +308,6 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
 }
 
 // ---------------------------------------------------------------------------
-// Cursor validity
-// ---------------------------------------------------------------------------
-{
-  let traversalTrace = createTraversalTrace(0);
-  traversalTrace = appendAtomicTraversal(traversalTrace, { from: 0, to: 50, cause: "go" }).traversalTrace;
-  traversalTrace = appendObservedPassages(traversalTrace, {
-    spans: [{ from: 50, to: 90 }],
-    cause: "playback"
-  }).traversalTrace;
-  const [jump, span] = traversalTrace.records;
-
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: jump.id, unitIndex: 0, address: 50 }, {}), true);
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: jump.id, unitIndex: 0, address: 25 }, {}), false,
-    "A jump was never occupied between its endpoints.");
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 70 }, {}), true,
-    "A watched span was occupied throughout.");
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 120 }, {}), false);
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: 999, unitIndex: 0, address: 50 }, {}), false);
-  assert.equal(tracePositionIsValid(traversalTrace, null, {}), false);
-  assert.equal(
-    tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 70 }, { range: { start: 0, end: 60 } }),
-    false,
-    "A cursor the active Range excludes is not usable in this world."
-  );
-
-  assert.equal(
-    latestTracePositionAtAddress(traversalTrace, 50, { range: RANGE, projection: neutralProjection, stepDistance: reach(5) }) >= 0,
-    true
-  );
-  assert.equal(
-    latestTracePositionAtAddress(traversalTrace, 12.5, { range: RANGE, projection: neutralProjection, stepDistance: reach(5) }),
-    -1,
-    "An Address the reader never occupied has no occurrence."
-  );
-}
-
-// ---------------------------------------------------------------------------
 // An empty stream is a boundary, not a crash
 // ---------------------------------------------------------------------------
 {
@@ -391,59 +352,5 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   assert.equal(futureAgain.address, 70,
     "and can cross from recorded traversal into Ripple future again without switching modes.");
 }
-
-// A resume cursor describes where the reader is standing
-{
-  let traversalTrace = createTraversalTrace(0);
-  for (const [from, to] of [[0, 10], [10, 20]]) {
-    traversalTrace = appendAtomicTraversal(traversalTrace, { from, to, cause: "go" }).traversalTrace;
-  }
-  const cursor = { recordId: traversalTrace.records[0].id, unitIndex: 0, address: 10 };
-  assert.equal(tracePositionIsValid(traversalTrace, cursor, { current: 10 }), true);
-  assert.equal(tracePositionIsValid(traversalTrace, cursor, { current: 20 }), false,
-    "A reader who has moved on is no longer standing in the moment it describes.");
-
-  // The whole matrix, because a cursor is an offer to replay history and every
-  // way it can go stale is a way to replay somebody else's. Each of these is a
-  // separate reason, and none of them is covered by the others.
-  const sequence = appendSequenceTraversal(traversalTrace, {
-    points: [20, 30, 25],
-    cause: "step-sequence"
-  }).traversalTrace;
-  const sequenceId = sequence.records.at(-1).id;
-  // The two malformed Addresses are aimed at real records whose arithmetic
-  // would otherwise accept them: `null` coerces to 0, which the 0 -> 10 jump
-  // genuinely has an endpoint at, and "30" coerces to 30, which the sequence
-  // genuinely reaches. Only an Address that is a number gets that far.
-  for (const [label, candidate, options] of [
-    ["a cursor with no Address at all",
-      { recordId: traversalTrace.records[0].id, unitIndex: 0, address: null }, {}],
-    ["an Address that is not a number",
-      { recordId: sequenceId, unitIndex: 0, address: "30" }, {}],
-    ["a record the ledger never held", { recordId: 4096, unitIndex: 0, address: 10 }, {}],
-    ["a unit index past the end of its record", { recordId: sequenceId, unitIndex: 7, address: 30 }, {}],
-    ["an Address belonging to a different unit of the same record",
-      { recordId: sequenceId, unitIndex: 0, address: 25 }, {}],
-    ["an Address the active Range excludes",
-      { recordId: sequenceId, unitIndex: 0, address: 30 }, { range: { start: 0, end: 22 } }],
-    ["a reader standing somewhere else",
-      { recordId: sequenceId, unitIndex: 0, address: 30 }, { current: 25 }]
-  ]) {
-    assert.equal(tracePositionIsValid(sequence, candidate, options), false,
-      `A resume cursor is refused for ${label}.`);
-  }
-
-  // And the same cursor, with nothing wrong with it, is accepted -- so the
-  // matrix above is measuring the reasons and not a blanket refusal.
-  assert.equal(
-    tracePositionIsValid(sequence, { recordId: sequenceId, unitIndex: 0, address: 30 }, {
-      current: 30,
-      range: { start: 0, end: 100 }
-    }),
-    true,
-    "A cursor with none of those faults still resumes."
-  );
-}
-
 
 console.log("Traversal Trace tests passed: recorded movement keeps reversals, direction is independent of source order, shared endpoints are one position, watched spans follow the frozen Step law and active Range, and Ripple futures extend the same bidirectional frozen stream.");

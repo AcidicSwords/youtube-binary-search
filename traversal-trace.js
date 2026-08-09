@@ -225,50 +225,11 @@ function readablePositions(traversalTrace, { frozenStreamEnd, range, projection,
   return { positions: Object.freeze(positions), blocked };
 }
 
-export function latestTracePositionAtAddress(traversalTrace, address, options = {}) {
-  const { positions } = readablePositions(traversalTrace, {
-    frozenStreamEnd: options.frozenStreamEnd,
-    range: options.range,
-    projection: options.projection,
-    stepDistance: options.stepDistance
-  });
-  for (let index = positions.length - 1; index >= 0; index -= 1) {
-    if (near(positions[index].address, address)) return index;
-  }
-  return -1;
-}
-
-export function tracePositionIsValid(traversalTrace, cursor, options = {}) {
-  if (!cursor || !Number.isFinite(cursor.address)) return false;
-  // A resume cursor describes the moment the reader is standing in. If they have
-  // since moved, it describes somewhere else and must not be resumed from.
-  if (Number.isFinite(options.current) && !near(options.current, cursor.address)) {
-    return false;
-  }
-  const record = traversalTrace.records.find(entry => entry.id === cursor.recordId);
-  if (!record) return false;
-  const unit = record.units[cursor.unitIndex];
-  if (!unit) return false;
-  const low = Math.min(unit.from, unit.to);
-  const high = Math.max(unit.from, unit.to);
-  if (unit.kind === UNIT_KIND.JUMP) {
-    if (!near(unit.from, cursor.address) && !near(unit.to, cursor.address)) return false;
-  } else if (cursor.address < low - EPSILON || cursor.address > high + EPSILON) {
-    return false;
-  }
-  const range = options.range;
-  if (range && (cursor.address < range.start - EPSILON || cursor.address > range.end + EPSILON)) {
-    return false;
-  }
-  return true;
-}
-
 // The read state for one held gesture. Everything it will ever consult is
 // resolved here, so nothing that happens during the gesture can change what it
 // offers.
 export function beginGhostRead(traversalTrace, {
   current,
-  continuationPosition = null,
   frozenStreamEnd,
   futureEntries = [],
   range,
@@ -312,25 +273,16 @@ export function beginGhostRead(traversalTrace, {
     }));
   }
   let index = -1;
-  // Ghost has one persistent position in one stream. A settled backward move
-  // leaves the positions ahead available, and a settled forward move makes that
-  // position part of the backward side. Direction never selects a second reader.
-  if (continuationPosition && tracePositionIsValid(traversalTrace, continuationPosition, { range, current })) {
-    index = positions.findIndex(position =>
-      position.streamKind === "trace"
-      && position.recordId === continuationPosition.recordId
-      && position.unitIndex === continuationPosition.unitIndex
-      && near(position.address, continuationPosition.address));
-  }
-  if (index < 0) {
-    for (let candidate = positions.length - 1; candidate >= 0; candidate -= 1) {
-      if (
-        positions[candidate].streamKind === "trace"
-        && near(positions[candidate].address, current)
-      ) {
-        index = candidate;
-        break;
-      }
+  // Every accepted Current-changing route appends its occurrence to the Trace.
+  // The newest matching historical position is therefore the only truthful
+  // pivot for a new gesture; no cross-gesture continuation state is needed.
+  for (let candidate = positions.length - 1; candidate >= 0; candidate -= 1) {
+    if (
+      positions[candidate].streamKind === "trace"
+      && near(positions[candidate].address, current)
+    ) {
+      index = candidate;
+      break;
     }
   }
   return Object.freeze({

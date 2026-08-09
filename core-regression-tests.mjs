@@ -41,7 +41,7 @@ assert.deepEqual(seedNeighborhoodFromMovement(40, 10, range), { L: 0, C: 10, R: 
 assert.equal(isRangeNeighborhood(createRoot(0, 120, 480), range), true);
 assert.equal(isRangeNeighborhood(seedNeighborhoodFromMovement(120, 180, range), range), false);
 
-// Direct Go creates Current, Interval, and movement scale.
+// Direct Go creates Current, Active Span, and movement scale.
 let session = createSession({ duration: 480, current: 120 });
 let moved = goTo(session, 180, { operator: "timeline", label: "Timeline Click" });
 assert.equal(moved.changed, true);
@@ -60,7 +60,7 @@ session = undo(session).session;
 assert.deepEqual(session.model.neighborhood, beforeRefine.neighborhood);
 assert.equal(session.model.neighborhoodBasis, NEIGHBORHOOD_BASIS.MOVEMENT);
 
-// Reopen restores Range scale and preserves Interval geometry while updating
+// Reopen restores Range scale and preserves Active Span geometry while updating
 // the search frame stored at its active endpoint.
 const intervalBeforeReopen = copy(session.model.activeSpan);
 session = reopen(session).session;
@@ -108,15 +108,15 @@ stepped = goTo(stepped, 180, { operator: "timeline" }).session; // 0—180—300
 const stepOrigin = snapshotModel(stepped.model);
 stepped = step(stepped, "forward", 20, {
   departure: 180,
-  originResolution: stepOrigin.neighborhood,
-  originResolutionBasis: stepOrigin.neighborhoodBasis
+  originNeighborhood: stepOrigin.neighborhood,
+  originNeighborhoodBasis: stepOrigin.neighborhoodBasis
 }).session;
 assert.deepEqual(stepped.model.neighborhood, { L: 0, C: 200, R: 300, level: 0 });
 assert.equal(stepped.model.neighborhoodBasis, NEIGHBORHOOD_BASIS.MOVEMENT);
 stepped = step(stepped, "forward", 100, {
   departure: 180,
-  originResolution: stepOrigin.neighborhood,
-  originResolutionBasis: stepOrigin.neighborhoodBasis,
+  originNeighborhood: stepOrigin.neighborhood,
+  originNeighborhoodBasis: stepOrigin.neighborhoodBasis,
   amend: true
 }).session;
 assert.deepEqual(stepped.model.neighborhood, { L: 0, C: 300, R: 480, level: 0 });
@@ -125,7 +125,7 @@ assert.deepEqual(getTargets(stepped.model.neighborhood), { backward: 150, forwar
 assert.deepEqual(
   { start: stepped.model.activeSpan.start, end: stepped.model.activeSpan.end },
   { start: 120, end: 300 },
-  "Step must extend the Interval established by timeline traversal rather than replace it from the first Step departure."
+  "Step must extend the Active Span established by timeline traversal rather than replace it from the first Step departure."
 );
 
 let boundaryPush = createSession({ duration: 100, current: 50 });
@@ -134,41 +134,41 @@ boundaryPush = step(boundaryPush, "forward", 25).session;
 assert.deepEqual(boundaryPush.model.neighborhood, { L: 0, C: 50, R: 100, level: 0 });
 assert.equal(getTargets(boundaryPush.model.neighborhood).forward, 75);
 
-// Step edits the active Interval around its original departure anchor.
-let drawnInterval = createSession({ duration: 100, current: 20 });
-drawnInterval = goTo(drawnInterval, 40, { operator: "timeline" }).session;
-drawnInterval = step(drawnInterval, "forward", 10).session;
+// Step edits the active Active Span around its original departure anchor.
+let drawnActiveSpan = createSession({ duration: 100, current: 20 });
+drawnActiveSpan = goTo(drawnActiveSpan, 40, { operator: "timeline" }).session;
+drawnActiveSpan = step(drawnActiveSpan, "forward", 10).session;
 assert.deepEqual(
-  { start: drawnInterval.model.activeSpan.start, end: drawnInterval.model.activeSpan.end },
+  { start: drawnActiveSpan.model.activeSpan.start, end: drawnActiveSpan.model.activeSpan.end },
   { start: 20, end: 50 },
-  "Step outward extends the active Interval."
+  "Step outward extends the active Active Span."
 );
-drawnInterval = step(drawnInterval, "backward", 10).session;
+drawnActiveSpan = step(drawnActiveSpan, "backward", 10).session;
 assert.deepEqual(
-  { start: drawnInterval.model.activeSpan.start, end: drawnInterval.model.activeSpan.end },
+  { start: drawnActiveSpan.model.activeSpan.start, end: drawnActiveSpan.model.activeSpan.end },
   { start: 20, end: 40 },
-  "Step inward shrinks the active Interval."
+  "Step inward shrinks the active Active Span."
 );
-drawnInterval = step(drawnInterval, "backward", 30).session;
+drawnActiveSpan = step(drawnActiveSpan, "backward", 30).session;
 assert.deepEqual(
   {
-    start: drawnInterval.model.activeSpan.start,
-    end: drawnInterval.model.activeSpan.end,
-    departure: drawnInterval.model.activeSpan.departure,
-    arrival: drawnInterval.model.activeSpan.arrival,
-    direction: drawnInterval.model.activeSpan.direction
+    start: drawnActiveSpan.model.activeSpan.start,
+    end: drawnActiveSpan.model.activeSpan.end,
+    departure: drawnActiveSpan.model.activeSpan.departure,
+    arrival: drawnActiveSpan.model.activeSpan.arrival,
+    direction: drawnActiveSpan.model.activeSpan.direction
   },
   { start: 10, end: 20, departure: 20, arrival: 10, direction: "backward" },
-  "Crossing the anchor redraws the Interval in the opposite direction."
+  "Crossing the anchor redraws the Active Span in the opposite direction."
 );
 
-let collapsedInterval = createSession({ duration: 100, current: 20 });
-collapsedInterval = goTo(collapsedInterval, 40, { operator: "timeline" }).session;
-collapsedInterval = step(collapsedInterval, "backward", 20).session;
-assert.equal(collapsedInterval.model.activeSpan, null, "Landing on the anchor collapses the Interval.");
-collapsedInterval = step(collapsedInterval, "forward", 10).session;
+let collapsedActiveSpan = createSession({ duration: 100, current: 20 });
+collapsedActiveSpan = goTo(collapsedActiveSpan, 40, { operator: "timeline" }).session;
+collapsedActiveSpan = step(collapsedActiveSpan, "backward", 20).session;
+assert.equal(collapsedActiveSpan.model.activeSpan, null, "Landing on the anchor collapses the Active Span.");
+collapsedActiveSpan = step(collapsedActiveSpan, "forward", 10).session;
 assert.deepEqual(
-  { start: collapsedInterval.model.activeSpan.start, end: collapsedInterval.model.activeSpan.end },
+  { start: collapsedActiveSpan.model.activeSpan.start, end: collapsedActiveSpan.model.activeSpan.end },
   { start: 20, end: 30 },
   "The next Step redraws from the collapsed anchor."
 );
@@ -184,10 +184,10 @@ refinedDraw = step(refinedDraw, "backward", 5).session;
 assert.deepEqual(
   { start: refinedDraw.model.activeSpan.start, end: refinedDraw.model.activeSpan.end },
   { start: 50, end: 70 },
-  "Step must trim a Refine-established Interval without replacing its anchor."
+  "Step must trim a Refine-established Active Span without replacing its anchor."
 );
 refinedDraw = undo(refinedDraw).session;
-assert.deepEqual(refinedDraw.model.activeSpan, refinedBeforeStep.activeSpan, "Undo restores the preceding resized-Interval checkpoint exactly.");
+assert.deepEqual(refinedDraw.model.activeSpan, refinedBeforeStep.activeSpan, "Undo restores the preceding resized-Active Span checkpoint exactly.");
 
 // A coalesced Step result depends on origin plus final destination, not the path.
 let pathA = createSession({ duration: 100, current: 20 });
@@ -195,27 +195,27 @@ pathA = goTo(pathA, 40, { operator: "timeline" }).session; // 20—40—60
 const pathOrigin = snapshotModel(pathA.model);
 pathA = step(pathA, "forward", 15, {
   departure: 40,
-  originResolution: pathOrigin.neighborhood,
-  originResolutionBasis: pathOrigin.neighborhoodBasis
+  originNeighborhood: pathOrigin.neighborhood,
+  originNeighborhoodBasis: pathOrigin.neighborhoodBasis
 }).session;
 pathA = step(pathA, "forward", 15, {
   departure: 40,
-  originResolution: pathOrigin.neighborhood,
-  originResolutionBasis: pathOrigin.neighborhoodBasis,
+  originNeighborhood: pathOrigin.neighborhood,
+  originNeighborhoodBasis: pathOrigin.neighborhoodBasis,
   amend: true
 }).session;
 pathA = step(pathA, "backward", 15, {
   departure: 40,
-  originResolution: pathOrigin.neighborhood,
-  originResolutionBasis: pathOrigin.neighborhoodBasis,
+  originNeighborhood: pathOrigin.neighborhood,
+  originNeighborhoodBasis: pathOrigin.neighborhoodBasis,
   amend: true
 }).session;
 let pathB = createSession({ duration: 100, current: 20 });
 pathB = goTo(pathB, 40, { operator: "timeline" }).session;
 pathB = step(pathB, "forward", 15, {
   departure: 40,
-  originResolution: pathOrigin.neighborhood,
-  originResolutionBasis: pathOrigin.neighborhoodBasis
+  originNeighborhood: pathOrigin.neighborhood,
+  originNeighborhoodBasis: pathOrigin.neighborhoodBasis
 }).session;
 assert.deepEqual(pathA.model.neighborhood, pathB.model.neighborhood);
 assert.equal(pathA.model.neighborhoodBasis, pathB.model.neighborhoodBasis);
@@ -224,7 +224,7 @@ assert.deepEqual(
   pathB.model.activeSpan && { start: pathB.model.activeSpan.start, end: pathB.model.activeSpan.end }
 );
 
-// Native playback preserves local basis, the opposite Interval endpoint, and
+// Native playback preserves local basis, the opposite Active Span endpoint, and
 // the receding Current Neighborhood side while translating the approached side.
 let continued = createSession({ duration: 480, current: 120 });
 continued = goTo(continued, 180, { operator: "timeline" }).session;
@@ -233,7 +233,7 @@ continued = completePlayback(continued, {
   current: 200,
   departure: 180,
   parentNeighborhood: copy(continued.model.neighborhood),
-  parentResolutionBasis: continued.model.neighborhoodBasis,
+  parentNeighborhoodBasis: continued.model.neighborhoodBasis,
   wrapped: false,
   returnModel: continuedReturn
 }).session;
@@ -243,7 +243,7 @@ continued = completePlayback(continued, {
   current: 300,
   departure: 200,
   parentNeighborhood: copy(continued.model.neighborhood),
-  parentResolutionBasis: continued.model.neighborhoodBasis,
+  parentNeighborhoodBasis: continued.model.neighborhoodBasis,
   wrapped: false,
   returnModel: snapshotModel(continued.model)
 }).session;
@@ -251,10 +251,10 @@ assert.equal(continued.model.neighborhoodBasis, NEIGHBORHOOD_BASIS.MOVEMENT);
 assert.deepEqual(continued.model.neighborhood, { L: 0, C: 300, R: 420, level: 0 });
 assert.deepEqual({ start: continued.model.activeSpan.start, end: continued.model.activeSpan.end }, { start: 120, end: 300 });
 
-// Range operations preserve only wholly contained Intervals.
+// Range operations preserve only wholly contained Active Spans.
 let ranged = createSession({ duration: 100, current: 20 });
 ranged = goTo(ranged, 40, { operator: "timeline" }).session;
-const containedInterval = copy(ranged.model.activeSpan);
+const containedActiveSpan = copy(ranged.model.activeSpan);
 ranged = setRange(ranged, 10, 50, 40).session;
 assert.deepEqual(
   {
@@ -264,10 +264,10 @@ assert.deepEqual(
     arrival: ranged.model.activeSpan.arrival
   },
   {
-    start: containedInterval.start,
-    end: containedInterval.end,
-    departure: containedInterval.departure,
-    arrival: containedInterval.arrival
+    start: containedActiveSpan.start,
+    end: containedActiveSpan.end,
+    departure: containedActiveSpan.departure,
+    arrival: containedActiveSpan.arrival
   }
 );
 assert.deepEqual(ranged.model.activeSpan.arrivalNeighborhood.neighborhood, ranged.model.neighborhood);
@@ -278,7 +278,7 @@ previewed = goTo(previewed, 40, { operator: "timeline" }).session;
 previewed = previewRange(previewed, 30, 60, 40).session;
 assert.equal(previewed.model.activeSpan, null);
 
-// Focus is a Range operation, not a traversal: relocation creates no Interval.
+// Focus is a Range operation, not a traversal: relocation creates no Active Span.
 const focusGuide = createGuide("video");
 const retained = createSectionFromTimes(focusGuide, 100, 200, { label: "Active" }).section;
 let focused = createSession({ duration: 480, current: 20, guide: focusGuide });
@@ -338,7 +338,7 @@ const playbackOptions = {
   current: 195,
   departure: 180,
   parentNeighborhood: copy(playbackSession.model.neighborhood),
-  parentResolutionBasis: playbackSession.model.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackSession.model.neighborhoodBasis,
   returnModel: snapshotModel(playbackSession.model)
 };
 const playbackProjection = projectPlayback(playbackSession.model, playbackOptions);
@@ -357,7 +357,7 @@ for (const key of ["start", "end", "departure", "arrival", "operator", "mode"]) 
   assert.deepEqual(
     playbackProjection.model.activeSpan[key],
     playbackSession.model.activeSpan[key],
-    `Live and settled playback must agree on Interval ${key}.`
+    `Live and settled playback must agree on Active Span ${key}.`
   );
 }
 assert.deepEqual(
@@ -376,15 +376,15 @@ const appSource = readFileSync(new URL("./app.js", import.meta.url), "utf8");
 const sessionSource = readFileSync(new URL("./session.js", import.meta.url), "utf8");
 const viewSource = readFileSync(new URL("./view.js", import.meta.url), "utf8");
 const cssSource = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-assert.match(appSource, /originResolution: state\.pendingStep\.originModel\.neighborhood/, "Rapid Step must derive spatial state from its origin.");
-assert.match(appSource, /intervalDeparture: state\.pendingStep\.intervalDeparture/, "Pending Step must freeze the Interval anchor across repeat.");
+assert.match(appSource, /originNeighborhood: state\.pendingStep\.originModel\.neighborhood/, "Rapid Step must derive spatial state from its origin.");
+assert.match(appSource, /activeSpanDeparture: state\.pendingStep\.activeSpanDeparture/, "Pending Step must freeze the Active Span anchor across repeat.");
 assert.match(
   appSource,
   /createStepGestureController\([\s\S]*finish:[\s\S]*completePendingStep/,
   "Every held Step gesture must settle its repeated movement as one transaction."
 );
-assert.match(sessionSource, /stepIntervalAnchor[\s\S]*intervalDeparture/, "Session must separate Step movement departure from the Interval anchor.");
-assert.match(sessionSource, /export function localRefine[\s\S]*intervalDeparture:\s*current[\s\S]*refineRelation:\s*"draw"/,
+assert.match(sessionSource, /stepActiveSpanAnchor[\s\S]*activeSpanDeparture/, "Session must separate Step movement departure from the Active Span anchor.");
+assert.match(sessionSource, /export function localRefine[\s\S]*activeSpanDeparture:\s*current[\s\S]*refineRelation:\s*"draw"/,
   "Local Refine must draw the Current-to-midpoint traversal instead of retaining the previous anchor.");
 assert.match(sessionSource, /export function focusActiveSpan[\s\S]*FOCUS_KIND\.ACTIVE_SPAN/,
   "The Active Span must be focusable without a Guide record.");
@@ -396,4 +396,4 @@ assert.doesNotMatch(viewSource, /skim/i, "The projection layer must not expose r
 assert.match(viewSource, /focused-section-title"\]\.textContent = "—"/, "View must clear stale focused Section text.");
 assert.match(cssSource, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/, "Hidden state must override component display rules.");
 
-console.log("Core regression tests passed: direct scale, Refine, endpoint frames, composable Step intervals, native playback, Range, Focus, Guide, Interval boundaries, and Undo.");
+console.log("Core regression tests passed: direct scale, Refine, endpoint frames, composable Step intervals, native playback, Range, Focus, Guide, Active Span boundaries, and Undo.");

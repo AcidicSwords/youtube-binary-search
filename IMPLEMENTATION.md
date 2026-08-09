@@ -1,6 +1,6 @@
 # Video Cartography — Canonical Implementation
 
-This document describes the release behavior implemented by version 9.1.2. It
+This document describes the release behavior implemented by version 9.2.0. It
 is a module and ownership map, not a history of earlier designs.
 
 ## Ownership
@@ -9,7 +9,7 @@ is a module and ownership map, not a history of earlier designs.
 |---|---|
 | `range-geometry.js` | Pure Range, Current Neighborhood, Refine, Step-neighborhood, and interval geometry |
 | `session.js` | Canonical semantic model, operator transactions, endpoint frames, Undo/Redo, Focus, and Guide transactions |
-| `guide.js` | Pin graph, Section and Group lifecycle, canonical Weight values, validation, migration, and Group-deletion planning |
+| `guide.js` | Pin graph, Section and Group lifecycle, canonical Section Weightings, validation, migration, and Group-deletion planning |
 | `operator-grammar.js` | Frozen proof fixture for matrix identities, keys, areas, and shifted meanings |
 | `timeline-projection.js` | One positive source-time ↔ Timeline-Space map compiled from the effective contributors |
 | `transport.js` | Transient Context and Playback state, observation policy, requested-rate policy, and retry/wrap rebasing |
@@ -19,9 +19,9 @@ is a module and ownership map, not a history of earlier designs.
 | `panorama-geometry.js` | Pure Panorama offsets, cycling phases, bounds, and rate pairs |
 | `panorama.js` | Tail/Lead players, placement, Panorama transitions, Cycle runtime, Freeze/Stretch, and stale-event rejection |
 | `chapters.js` | Parsing offered chapter Addresses into transient candidate extents |
-| `traversal-trace.js` | The append-only encounter ledger and one frozen bidirectional stream with appended Ripple futures |
-| `traversal-prospects.js` | Immutable, transient Ripple endpoint identity, newest-first availability, exact consumption, batch removal, and clearing |
-| `view.js` | DOM projection, timeline atmosphere and sourceGridLines, Guide rows, operator labels, and accessible state |
+| `traversal-trace.js` | The append-only encounter ledger and frozen historical Ghost reads |
+| `traversal-prospects.js` | Immutable transient Ripple prospect identity, newest-first availability, exact consumption, and clearing |
+| `view.js` | DOM projection, timeline Weight Gradient and Source-Time Grid, Guide rows, operator labels, and accessible state |
 | `app.js` | Composition, interaction acquisition, source generations, persistence, transient ownership, and adapter effects |
 
 The pure semantic modules do not read the DOM or issue media commands. The
@@ -74,13 +74,13 @@ The physical, visible, and keyboard matrix is exactly:
 ```text
 Q  Refine Backward    W  Reopen            E  Refine Forward
 A  Step Backward      S  Switch End   D  Step Forward
-R  Release            T  Tag               F  Focus / Unfocus
+R  Release            T  Retain               F  Focus / Unfocus
 ```
 
 `Shift+Q/E` invokes Local Refine, `Shift+A/D` traverses to the previous or next
-visible Pin stop, `T` tags Current as a Pin, and `Shift+T` tags a positive
+visible Pin stop, `T` retains Current as a Pin, and `Shift+T` retains a positive
 Active Span as a Section. Button and key routes call the same functions.
-Duplicate Tag selects the exact existing result rather than creating another.
+Duplicate Retain selects the exact existing result rather than creating another.
 
 The matrix and Guide each own an independent one-shot Shift latch. Physical
 Shift is global and consumes neither latch. `consumeShiftLayer(owner)` clears
@@ -98,16 +98,16 @@ before navigating. Guide Selection remains independent in both cases.
 operation:
 
 ```text
-active Groups and their Sections
-→ remove the current topography-bypass scope
+Groups with Use Weights enabled and their Sections
+→ apply the current Weight-relaxation scope
 → discard neutral 1× contributors
 → split source time at effective Section boundaries
 → multiply covering positive factors per segment
-→ integrate density into Timeline Space
+→ integrate Effective Weight into Timeline Space
 → expose one forward/inverse mapping and effective contributors
 ```
 
-Every canonical Section Weight belongs to the `0.125×–4×` ladder and every
+Every canonical Section Weighting belongs to the `0.125×–4×` ladder and every
 segment product is positive. Timeline Space is therefore continuous, strictly
 increasing, and singly invertible. Overlaps compose by multiplication without
 priority or stored hierarchy.
@@ -116,14 +116,14 @@ The projection exposes its effective `segments`, `weightContributors`, and
 resolved `weightRelaxation`, together with source/timeline conversion,
 distance, midpoint, Step target, Pin-stop ordering, projected extents, and
 `effectiveWeightAtSource()`. Step, Refine, adaptive Reach, hit testing, drag conversion,
-spatial readouts, exact sourceGridLines, atmosphere, and explicitly Textured Playback
-all consume this same object. No consumer rereads raw Guide Weight to decide
+spatial readouts, exact Source-Time Grid, Weight Gradient, and explicitly Textured Playback
+all consume this same object. No consumer rereads raw Guide Weightings to decide
 what counts.
 
-Focus changes only the drawn viewport. The focused extent fills the timeline,
-but the viewport cannot alter map density or operator arithmetic.
+Focus changes only the drawn viewport. The focused extent fills the Timeline,
+but the viewport cannot alter Effective Projection or operator arithmetic.
 
-### Temporal Topography bypass
+### Relax and Restore Weights
 
 The application owns one source-scoped transient value:
 
@@ -134,29 +134,30 @@ null
 ```
 
 `X` resolves its scope from the acquired Timeline Section, otherwise the whole
-map. Repeating the same scope restores it; choosing another transfers the one
-active bypass. The value is neither persisted nor recorded in history. It
+map. Repeating the same scope invokes Restore Weights; choosing another transfers
+the one relaxation. The value is neither persisted nor recorded in history. It
 self-clears when its target disappears and clears at the source boundary.
 Active direct manipulation must finish or cancel first; pending Step and Nudge
 settle before the map changes. Playback continues. The command itself issues no
-player command, although a dynamic rate policy may read the changed projection
+player command, although Textured Playback may read the changed projection
 on a later tick.
 
-Because `view.js` draws atmosphere from `projection.weightContributors`, a whole-
-map bypass yields even sourceGridLines and no compression/expansion atmosphere while
-stored Section wires and Guide Weight values remain intact. A Section-scoped
-bypass removes only that contributor; overlapping contributors remain.
+Because `view.js` draws Weight Gradient from `projection.weightContributors`,
+complete-map relaxation yields an even Source-Time Grid and no colored Weight
+Gradient while stored Section wires and Guide Weighting values remain intact. A
+Section-scoped relaxation removes only that contributor; overlapping
+contributors remain.
 
 ## Guide graph, Groups, and exact editing
 
-Sections reference two Pin identities and store one Weight and one Group
+Sections reference two Pin identities and store one Section Weighting and one Group
 identity. Shared Pins are the graph. Moving a Pin updates every referencing
 Section. Moving a Section translates only its two endpoint Pins. Unlink clones
 one Section endpoint at the same Address; Link later merges an independent
 one-Section endpoint into a valid Pin target. No hidden relationship or return
 target is stored.
 
-Weight changes are single Guide selector transactions. Weight has no matrix
+Weighting changes are single Guide selector transactions. Weighting has no matrix
 route and no press-and-hold gesture; every edit calls the one Session
 `setGuideSectionWeighting()` transaction.
 
@@ -166,8 +167,10 @@ release before arming performs movement only. Once armed, release calls the
 canonical Pin-link transaction. Undo restores the complete pre-drag state.
 
 Groups form a flat Section partition. `shownGroupId` is nullable, so zero or
-one Group may be drawn on Timeline; any number of Groups may independently be
-Active and contribute Weight. Hidden active structure still deforms the map.
+one Group may be shown on the Timeline; any number of Groups may independently
+Use Weights. Hidden Groups that Use Weights still contribute to the map.
+In product terms, **Show on Timeline** governs presentation and **Use Weights**
+governs participation in Effective Projection.
 The default Group is ordinary. Only the last Group is protected from deletion.
 `groupDeletionPlan()` is the one authority for permission, reason, heir Group,
 and moved Section identities; kernel mutation, confirmation, tooltip, status,
@@ -272,18 +275,23 @@ of the stream without every caller having to test for it. Undo and Redo write
 when they move the reader and not otherwise: semantic history and the Traversal Trace are
 different orders, and traversing one is a route through the other.
 
-A gesture resolves one readable stream once, at the moment it begins. Historical
-positions retain encounter order and available Ripple Start/End entries are
-pushed onto the forward side newest first. The gesture also freezes
-active Range, projection, and effective Step Distance. Reversing moves through
-the same stream instead of switching readers or presentations.
+A gesture resolves one readable stream once, at the moment it begins:
+
+```text
+past LIFO ← Current → future LIFO
+```
+
+`beginGhostRead()` chooses the newest historical occurrence matching Current.
+Past positions remain chronological and are read backward; valid Ripple
+prospects form the newest-first future side. The gesture also freezes Range,
+projection, and effective Step Distance. Reversing changes one index in the same
+stream. A later gesture always resolves a fresh stream.
 
 `session.js` supplies `ghostTraverse`, which amends one captured origin per
 notch, and `settleGhostSequence`, which commits the gesture as one transaction.
-Releasing a historical Candidate preserves that position as the continuation
-cursor and appends no synthetic traversal record. The next gesture may move
-backward or forward from it in the same stream. Any ordinary route that moves
-the reader clears the cursor and establishes the newest real Trace position.
+Historical settlement records the ordinary Anchor-to-Candidate movement through
+`recordTraversal()`. The new occurrence is therefore the next gesture’s newest
+pivot without a Ghost-specific Trace kind or cross-gesture read state.
 
 Where automatic Context is enabled, each Ghost Candidate retargets one Context
 Window rather than opening a new one. Recognition is observation rather than
@@ -295,14 +303,16 @@ traversal and appends no Traversal Trace evidence.
 objects have kept their own pointer ownership. It uses the effective
 `timelineProjection()` inverse, then `deriveContextWindow()` and `startContext()`;
 there is no Ripple-specific projection, transport, or player path. Its active
-identity holds source generation, Observation Address, exact clipped start/end,
-and phase. Repeated acquisition retargets one playing Context and removes only
-the superseded incomplete batch.
+identity holds source generation, Observation Address, and exact clipped
+start/end. Repeated acquisition retargets the one playing Context. Because
+publication has not occurred, the superseded observation leaves no batch to
+remove.
 
-`traversal-prospects.js` records Start then End with unique IDs. Availability
-reverses insertion order and filters generation and active Range without
-deletion, so End precedes Start and the last completed Ripple precedes every
-older batch. A Ghost gesture appends that newest-first stack to its one frozen stream.
+Only successful Context completion calls `appendRippleProspects()`, recording
+Start then End with unique IDs. Availability reverses insertion order and
+filters generation and Range without deletion, so End precedes Start and the
+last completed Ripple precedes every older batch. A Ghost gesture combines that
+newest-first stack with its one frozen historical read.
 During scan, `ghostTraverse()` uses the same Ghost Candidate presentation for
 historical and future positions.
 On release, `goTo()` runs again against accepted Session; successful `accept()`
@@ -310,11 +320,11 @@ creates one ordinary Go history/Active Span/Trace consequence, then
 `consumeTraversalProspect()` removes the exact selected ID. Cancellation or
 refusal restores Current and consumes nothing.
 
-Ripple completion clears active identity but keeps prospects. Escape settles
-the shared Context, removes the incomplete batch, and restores Current-centred
-media/Panorama. Ripple never adds Timeline DOM or paint. Focus only filters
-availability. Source replacement cancels active Ripple and clears the complete
-source-scoped collection.
+Ripple completion clears active identity but keeps prospects. Escape, retarget,
+operator takeover, and source replacement settle the shared Context without
+publishing. The ordinary Cursor shows non-Current observation; Ripple adds no
+dedicated Timeline DOM or paint. Focus only filters availability. Source
+replacement clears the source-scoped collection.
 
 ## Playback and media authority
 
@@ -322,30 +332,32 @@ A Playback transport explicitly separates presentation from rate:
 
 ```js
 observationPolicy: "panorama" | "center-only"
-ratePolicy: { kind: "fixed", wish } | { kind: "dynamic" }
+ratePolicy: { kind: "fixed", wish } | { kind: "textured" }
 requestedRate
 actualRate
 ```
 
-Plain Space requests Panorama with fixed `1×`. Shift+Space requests Center-only
-with the configured fixed wish or dynamic policy; a fixed Shift wish of `1×`
-still remains Center-only. A native YouTube start is materialized as an explicit
-Playback transport rather than inferred from player motion.
+Plain Space requests Panorama with fixed `1×`. Fixed Shift Playback requests
+Center-only with the configured wish; even a `1×` fixed wish stays Center-only.
+Textured Shift Playback derives its Center request from Effective Weight and
+keeps Panorama only where a complete symmetric side-rate triplet is available.
+A native YouTube start is materialized as an explicit Playback transport rather
+than inferred from player motion.
 
 The stored wish is user intent. `resolveOfferedRate()` selects among the current
 adapter offers by multiplicative/log-space distance, with ties toward `1×`.
 `requestedRate` is the resulting command candidate. Only the YouTube
 `onPlaybackRateChange` event confirms `actualRate`. Panorama availability derives
-from `observationPolicy === "panorama"` and confirmed actual `1×`; a native rate
-change suspends or restores the sides without opening another semantic
-transaction.
+from the explicit observation policy plus a complete symmetric triplet around
+the confirmed Center rate; a native rate change suspends or restores the sides
+without opening another semantic transaction.
 
-Dynamic policy reads `1 - 0.25 * log2(effectiveWeight)` before offered-rate
-resolution; the adapter supplies real limits. When offers expand, a fixed Center-only
-playback re-resolves its stored wish. Retry preserves both policies and reapplies
-their current requested rate. Proper-Range wrap rebases the same transport,
-preserves observation, resolves fixed wish or dynamic effective Weight at Range
-Start, requests that rate, and creates no history.
+Textured Playback reads `1 - 0.25 * log2(effectiveWeight)` before offered-rate
+resolution; the adapter supplies real limits. When offers expand, a fixed
+Center-only playback re-resolves its stored wish. Retry preserves both policies
+and reapplies their current requested rate. Proper-Range wrap rebases the same
+transport, preserves observation, resolves the fixed wish or Textured Effective
+Weight at Range Start, requests that rate, and creates no history.
 
 The centered parent overlay is non-blocking. Only its compact Play/Panorama
 button receives pointer events, leaving native YouTube seek, captions, settings,

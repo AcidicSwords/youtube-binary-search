@@ -48,7 +48,7 @@ const context = createContextTransport({
 const playback = createPlaybackTransport({
   departure: 50,
   parentNeighborhood: { L: 0, C: 50, R: 100 },
-  parentResolutionBasis: "range",
+  parentNeighborhoodBasis: "range",
   returnModel: {}
 });
 

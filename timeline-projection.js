@@ -54,7 +54,7 @@ function resolvedWeightRelaxation(guide, weightRelaxation) {
 
 function buildSegments(duration, guide, weightRelaxation = null) {
   // A Section deforms the map only while its Group is active. Nothing is
-  // frozen: an inactive Group simply stops contributing to the density product,
+  // frozen: a Group with Use Weights off stops contributing to Effective Weight,
   // so toggling it is exact and instantaneous in both directions.
   const source = guide || { sections: [], pins: [], groups: [] };
   // A weight relaxation changes only the effective projection. Stored Weight

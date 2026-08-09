@@ -46,7 +46,7 @@ function assertSessionInvariant(session) {
     assert.ok(activeSpan.end <= range.end + EPSILON);
     assert.ok(activeSpan.start >= neighborhood.L - EPSILON);
     assert.ok(activeSpan.end <= neighborhood.R + EPSILON);
-    assert.ok(Math.abs(activeSpan.arrival - neighborhood.C) <= EPSILON, "Interval arrival must remain the active endpoint at Current.");
+    assert.ok(Math.abs(activeSpan.arrival - neighborhood.C) <= EPSILON, "Active Span arrival must remain the active endpoint at Current.");
     assert.ok(Math.abs(activeSpan.start - Math.min(activeSpan.departure, activeSpan.arrival)) <= EPSILON);
     assert.ok(Math.abs(activeSpan.end - Math.max(activeSpan.departure, activeSpan.arrival)) <= EPSILON);
     for (const [role, address] of [
@@ -54,12 +54,12 @@ function assertSessionInvariant(session) {
       ["arrivalNeighborhood", activeSpan.arrival]
     ]) {
       const frame = activeSpan[role];
-      assert.ok(frame?.neighborhood, `Interval ${role} must exist.`);
+      assert.ok(frame?.neighborhood, `Active Span ${role} must exist.`);
       assert.ok(["range", "movement"].includes(frame.neighborhoodBasis));
       assert.ok(frame.neighborhood.L >= range.start - EPSILON, `${role} begins outside Range.`);
       assert.ok(frame.neighborhood.R <= range.end + EPSILON, `${role} ends outside Range.`);
-      assert.ok(frame.neighborhood.L <= activeSpan.start + EPSILON, `${role} does not contain the Interval start.`);
-      assert.ok(frame.neighborhood.R >= activeSpan.end - EPSILON, `${role} does not contain the Interval end.`);
+      assert.ok(frame.neighborhood.L <= activeSpan.start + EPSILON, `${role} does not contain the Active Span start.`);
+      assert.ok(frame.neighborhood.R >= activeSpan.end - EPSILON, `${role} does not contain the Active Span end.`);
       assert.ok(Math.abs(frame.neighborhood.C - address) <= EPSILON);
     }
     assert.deepEqual(activeSpan.arrivalNeighborhood.neighborhood, neighborhood, "The active endpoint frame must match current Current Neighborhood.");

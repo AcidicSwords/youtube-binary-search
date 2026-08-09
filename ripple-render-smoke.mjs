@@ -1,5 +1,5 @@
-// Browser proof for Ripple's deliberately invisible Timeline behavior, the
-// single Ghost presentation, and stable Panorama/Timeline layout.
+// Browser proof that Ripple uses ordinary Cursor without adding a dedicated
+// Timeline object, plus one Ghost presentation and stable layout.
 import assert from "node:assert/strict";
 import {
   openApp,
@@ -65,10 +65,10 @@ try {
     "Ripple creates no Timeline children.");
   assert.deepEqual(duringRipple.childIdentity, beforeRipple.childIdentity,
     "Ripple leaves the Timeline's rendered layer set untouched.");
-  assert.equal(duringRipple.cursorHidden, true,
-    "Ripple does not borrow the generic Cursor marker.");
-  assert.match(duringRipple.cursorText.trim(), /—|â€”/,
-    "Ripple does not write an Address into the Timeline Cursor readout.");
+  assert.equal(duringRipple.cursorHidden, false,
+    "Ripple uses the ordinary Cursor marker for non-Current observation.");
+  assert.doesNotMatch(duringRipple.cursorText.trim(), /^(?:—|â€”)$/,
+    "Ripple exposes the observed Address in the ordinary Cursor readout.");
   assert.ok(Math.abs(duringRipple.panel.top - beforeRipple.panel.top) < 0.5,
     "Starting Ripple does not move the Timeline.");
 
@@ -78,10 +78,15 @@ try {
   await settle(360);
   const completionStatus = await page.textContent("#status");
   const completedEndpoints = completionStatus.match(
-    /Ripple added futures at ([0-9:.]+) and ([0-9:.]+)\./
+    /Ripple completed\. Future endpoints are ([0-9:.]+) and ([0-9:.]+)\./
   );
   assert.ok(completedEndpoints,
-    "Ripple reports the exact Start and End futures it added.");
+    "Ripple reports the exact Start and End futures published at completion.");
+  const afterCompletion = await timelineReport();
+  assert.equal(afterCompletion.cursorHidden, true,
+    "Returning media to Current removes the now-redundant Cursor marker.");
+  assert.match(afterCompletion.cursorText.trim(), /^(?:—|â€”)$/,
+    "and clears the co-located Cursor readout.");
 
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.down("g");
@@ -150,7 +155,7 @@ try {
 
   assert.deepEqual(failures, [],
     `Ripple and Panorama rendered without console or page errors: ${failures.join(" | ")}`);
-  console.log("Ripple render smoke passed: Ripple leaves the Timeline unpainted, future and historical positions share one Ghost presentation, reversal is fluid, and Freeze/Stretch cannot move the Timeline.");
+  console.log("Ripple render smoke passed: ordinary Cursor shows observation without Ripple-specific Timeline chrome, future and historical positions share one Ghost presentation, reversal is fluid, and Freeze/Stretch cannot move the Timeline.");
 } finally {
   await close();
 }

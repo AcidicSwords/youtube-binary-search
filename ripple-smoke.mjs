@@ -65,9 +65,8 @@ assert.equal(center.currentTime, 95.5,
 assert.equal(center.state, 1, "The shared Context transport observes Ripple.");
 assert.match(byId.get("status").textContent, /Ripple observing 1:38.*Current remains 0:00/);
 
-// Ripple is intentionally absent from the Timeline. It adds future endpoints
-// to the Trace and nothing to the visual map, including no generic Cursor while
-// its Context observation is active.
+// Ripple introduces no dedicated Timeline object. Ordinary Cursor is the
+// sufficient projection of observation away from committed Current.
 for (const id of [
   "ripple-address-marker",
   "ripple-context-window-fill",
@@ -75,15 +74,27 @@ for (const id of [
 ]) assert.equal(byId.has(id), false, `${id} is not a product DOM surface.`);
 assert.equal(byId.get("timeline").children.length, timelineChildren,
   "Ripple creates no dynamic Timeline children.");
-assert.equal(byId.get("cursor-marker").hidden, true,
-  "Ripple observation does not project the generic Cursor onto the Timeline.");
-assert.equal(byId.get("cursor-time").textContent, "—");
+assert.equal(byId.get("cursor-marker").hidden, false,
+  "Ripple observation projects the ordinary Cursor onto the Timeline.");
+assert.equal(byId.get("cursor-time").textContent, "1:35.5");
 
 await poll();
 await flush(2);
 assert.equal(byId.get("panorama-transport-state").textContent, "Context Frame");
 assert.equal(tail.currentTime, 95.5);
 assert.equal(lead.currentTime, 100);
+
+// Taking over an incomplete Ripple cancels its Context and exposes no future.
+// This separates completion-owned publication from cleanup after early publish.
+await beginGhost("forward");
+assert.match(byId.get("status").textContent, /forward end of the Traversal Trace/);
+assert.equal(currentText(), acceptedCurrent,
+  "An incomplete Ripple contributes nothing to Ghost.");
+dispatchDocument("keydown", { key: "Escape", code: "Escape" });
+dispatchDocument("keyup", { key: "g", code: "KeyG" });
+await flush(3);
+
+await shiftClickTimeline(980);
 
 const playsBeforeRetarget = center.commands.filter(command => command[0] === "play").length;
 await shiftClickTimeline(750);
@@ -106,7 +117,7 @@ assert.equal(center.currentTime, 0,
   "Completion restores Current-centred media instead of adopting the Ripple Address.");
 assert.equal(currentText(), acceptedCurrent);
 assert.equal(byId.get("return-meta").textContent, historyBefore);
-assert.match(byId.get("status").textContent, /Ripple added futures at 1:12\.5 and 1:17\.5/);
+assert.match(byId.get("status").textContent, /Ripple completed\. Future endpoints are 1:12\.5 and 1:17\.5/);
 assert.equal(byId.get("timeline").children.length, timelineChildren);
 
 // Complete a later Ripple. Its newest endpoint must sit in front of the whole
@@ -116,7 +127,7 @@ assert.equal(center.currentTime, 47.5);
 center.currentTime = 53;
 await poll();
 await flush(3);
-assert.match(byId.get("status").textContent, /Ripple added futures at 0:47\.5 and 0:52\.5/);
+assert.match(byId.get("status").textContent, /Ripple completed\. Future endpoints are 0:47\.5 and 0:52\.5/);
 assert.equal(currentText(), acceptedCurrent);
 
 byId.get("context-duration").value = "0";
@@ -186,8 +197,8 @@ await releaseGhost();
 assert.equal(currentText(), "Current 1:17.5");
 assert.equal(byId.get("return-meta").textContent, "Ghost Traverse");
 
-// Escape owns active Ripple cancellation and removes only its uncompleted
-// future entries while restoring Current-centred media.
+// Escape owns active Ripple cancellation. Publication happens only on
+// successful completion, so there is no incomplete future batch to clean up.
 byId.get("context-duration").value = "5";
 byId.get("context-duration").dispatch("change");
 await flush(2);
@@ -200,4 +211,4 @@ assert.equal(center.state, 2);
 assert.match(byId.get("status").textContent, /Ripple cancelled/);
 assert.equal(byId.get("timeline").children.length, timelineChildren);
 
-console.log("Ripple smoke passed: invisible Timeline behavior, shared Context, newest-first future endpoints, last-Ripple-first ordering, one bidirectional Ghost stream and presentation, canonical future settlement, repeated reversal, cancellation, and Current/history non-effects.");
+console.log("Ripple smoke passed: ordinary Cursor with no Ripple-specific Timeline object, shared Context, completion-owned newest-first futures, one bidirectional Ghost stream, canonical future settlement, repeated reversal, cancellation, and Current/history non-effects.");

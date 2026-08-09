@@ -130,27 +130,27 @@ byId.get("shift-layer-toggle").click();
 await flush();
 
 await clickSection("0:10–0:20");
-byId.get("guide-compose-toggle").click();
+byId.get("extend-span-toggle").click();
 await flush();
 await clickSection("1:00–1:20", { shiftKey: true });
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "true",
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "true",
   "Physical Shift must not consume the Guide latch.");
-byId.get("guide-compose-toggle").click();
+byId.get("extend-span-toggle").click();
 await flush();
 
 // --- Composition is reachable from the Guide itself ---------------------------
 // The operator matrix's Shift layer is inert while the compact Guide is open, so
 // on a phone the Guide had no route to composition at all. It owns its own.
 await clickSection("0:10–0:20");
-byId.get("guide-compose-toggle").click();
+byId.get("extend-span-toggle").click();
 await flush();
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "true");
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "true");
 assert.equal(byId.get("shift-layer-state").textContent, "Off",
   "and arming the Guide's layer says nothing about the operator matrix.");
 await clickSection("1:00–1:20");
 assert.match(workingWindow(), /0:10–1:20/,
   "Composing from the Guide extends exactly as Shift does.");
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "false",
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "false",
   "and the Guide releases its one-shot layer.");
 await clickSection("0:10–0:20");
 assert.match(workingWindow(), /0:10–0:20/,
@@ -160,7 +160,7 @@ await clickSection("1:00–1:20", { shiftKey: true });
 assert.match(workingWindow(), /0:10–1:20/);
 
 // --- The payoff: a span is an ordinary extent ---------------------------------
-// So Tag retains it as one parent Section containing the two it was composed
+// So Retain retains it as one parent Section containing the two it was composed
 // from. Nesting by construction, with no nesting feature.
 const before = sectionRows().length;
 byId.get("retain").dispatch("click", { detail: 1, shiftKey: true });
@@ -182,4 +182,4 @@ await flush();
 assert.equal(sectionRows().length, before,
   "Undo removes the retained parent without disturbing its children.");
 
-console.log("Guide composition smoke passed: a plain click replaces, Shift extends across Pins and Sections alike, extension is monotonic, the one-shot Shift layer composes and is consumed, and Tag retains a composed span as a parent Section containing its children.");
+console.log("Guide composition smoke passed: a plain click replaces, Shift extends across Pins and Sections alike, extension is monotonic, the one-shot Shift layer composes and is consumed, and Retain retains a composed span as a parent Section containing its children.");

@@ -56,10 +56,10 @@ function now() {
 // A Group carries two independent relations over its Sections.
 //
 //   visible  -- zero or one Group supplies Sections and endpoint Pins to Timeline
-//   active   -- any number of Groups may contribute topography
+//   weightsEnabled -- any number of Groups may contribute Weights
 //
-// Nothing is frozen, so nothing can go stale: an active Group contributes to the
-// density product whether or not its landmarks are drawn, and editing a Weight
+// Nothing is frozen, so nothing can go stale: a Group that Uses Weights
+// contributes to the product whether or not its landmarks are drawn, and editing a Weighting
 // updates that product immediately. Groups partition the Sections: every
 // Section belongs to exactly one Group, so a Section can never be half-hidden.
 export const DEFAULT_GROUP_ID = "group-default";
@@ -339,7 +339,7 @@ export function createGuide(videoId = null) {
     shownGroupId: DEFAULT_GROUP_ID,
     updatedAt: now()
   };
-  createGroup(guide, "Map", { id: DEFAULT_GROUP_ID });
+  createGroup(guide, "Group 1", { id: DEFAULT_GROUP_ID });
   return guide;
 }
 

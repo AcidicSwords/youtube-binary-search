@@ -263,7 +263,7 @@ assert.equal(navigated.session.model.neighborhood.C, 40);
 assert.equal(
   resolveSection(navigated.session.model.guide, saved.value.section.id).weighting,
   0.5,
-  "Direct Guide navigation never mutates Section weight."
+  "Direct Guide navigation never mutates Section Weighting."
 );
 
 // Focus changes Range only. It does not suspend or reinterpret spatial weight.

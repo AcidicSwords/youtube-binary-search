@@ -131,7 +131,7 @@ function performStepSequence(directions, reach = 10) {
   const originModel = snapshotModel(session.model);
   const pending = {
     departure: 50,
-    intervalDeparture: 50,
+    activeSpanDeparture: 50,
     originModel,
     started: false,
     lastDirection: null,
@@ -141,10 +141,10 @@ function performStepSequence(directions, reach = 10) {
   for (const direction of directions) {
     const moved = step(session, direction, reach, {
       departure: pending.departure,
-      intervalDeparture: pending.intervalDeparture,
-      originInterval: originModel.activeSpan,
-      originResolution: originModel.neighborhood,
-      originResolutionBasis: originModel.neighborhoodBasis,
+      activeSpanDeparture: pending.activeSpanDeparture,
+      originActiveSpan: originModel.activeSpan,
+      originNeighborhood: originModel.neighborhood,
+      originNeighborhoodBasis: originModel.neighborhoodBasis,
       amend: pending.started
     });
     assert.equal(moved.changed, true);

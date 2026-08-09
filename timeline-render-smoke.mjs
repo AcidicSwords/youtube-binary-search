@@ -87,7 +87,7 @@ try {
   assert.ok(report.activeSpan.withinTrackY,
     "The Active Span fill sits vertically inside the track.");
 
-  // The Weight Gradient is the atmosphere band under the topography. The sweep
+  // The Weight Gradient is the Weight Gradient band under the topography. The sweep
   // that collapsed it left it position:static with zero width; guard both.
   assert.ok(report.weightGradient.present, "The Weight Gradient layer exists.");
   assert.equal(report.weightGradient.position, "absolute",

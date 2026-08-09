@@ -31,7 +31,8 @@ A loaded Session owns:
 - an optional Active Span with bounds, orientation, and endpoint frames;
 - optional Focus and its return Range;
 - configured Step Distance;
-- Guide version 10 Groups, Pins, Sections, labels, membership, activity, drawn Group, and Section Weighting;
+- Guide version 10 Groups, Pins, Sections, labels, membership, Show on Timeline,
+  Use Weights, and Section Weighting;
 - bounded Undo history and Redo future.
 
 The application owns the loaded source identity and the current Session. Guide persistence is keyed by source identity. Session history never crosses a source boundary.
@@ -44,7 +45,7 @@ Preferences may persist independently from a source:
 - Step Distance mode and values;
 - Panorama Inner Offset, Outer Offset, and cycling-rate spread;
 - Nudge quantum when no exact media frame is available;
-- Shift playback fixed wish and dynamic-policy choice;
+- Shift playback fixed wish and Textured Playback choice;
 - Panorama enabled state and side visibility.
 
 Valid saved preferences remain authoritative across release upgrades. Migration may translate a valid legacy representation into the current representation; it may not silently replace a valid choice with a new default.
@@ -60,7 +61,7 @@ The following are intentionally absent from Session history and Guide persistenc
 - Current, Range, Pin, or Section drag state;
 - selected Timeline operand and Guide Selection;
 - selected/aligned Pin indicators;
-- Matrix Shift latch, Guide Extend latch, and physical modifier state;
+- Matrix Shift latch, Guide Extend Span latch, and physical modifier state;
 - weight relaxation;
 - offered Chapters and Chapter-lane visibility;
 - open panels, dialogs, cluster menus, hover, focus, and preview state;
@@ -131,14 +132,14 @@ Reopen restores excluded discrimination alternatives. Undo restores prior canoni
 
 ### 3.4 Timeline Space
 
-For every active effective Section factor:
+For every operative Section contribution:
 
 ```text
-density at source Address t = product of weights covering t
-Timeline(t) = integral from 0 to t of density
+Effective Weight at Source Address t = product of participating Weights at t
+Timeline(t) = integral from 0 to t of Effective Weight
 ```
 
-Allowed Weights are positive, so every segment density is positive. The resulting map is continuous, strictly increasing, and singly invertible.
+Allowed Weights are positive, so every segment relation is positive. The resulting map is continuous, strictly increasing, and singly invertible.
 
 The canonical Weight ladder is:
 
@@ -155,13 +156,13 @@ Timeline extent is spatial, not temporal duration. A Section with source duratio
 
 Focus installs an acquired Section or Active Span as Range and saves the containing Range for Unfocus. The focused extent also becomes the viewport, so it fills the drawn Timeline at every Weight.
 
-Viewport changes presentation only. It cannot alter source↔Timeline conversion, Step, Refine, Reach, Weight, or topography-bypass state. Spatial Range-boundary edits that would change the world defining Focus are refused with a reason. Exact editing of a focused saved Section may rebase that Focus through the Guide’s canonical operation.
+Viewport changes presentation only. It cannot alter source↔Timeline conversion, Step, Refine, Reach, Weight, or Weight relaxation. Spatial Range-boundary edits that would change the world defining Focus are refused with a reason. Exact editing of a focused retained Section may rebase that Focus through the Guide’s canonical operation.
 
 ## 4. Retained topology and effective projection
 
 ### 4.1 Pins and Sections
 
-A Pin owns one source Address and identity. A Section owns two Pin IDs, an optional title, one Group ID, one canonical Weight, provenance, and timestamps. Its resolved extent is the ordered pair of its endpoint Addresses and must have positive duration.
+A Pin owns one Source Address and identity. A Section owns two Pin IDs, an optional title, one Group ID, one canonical Section Weighting, provenance, and timestamps. Its resolved extent is the ordered pair of its endpoint Addresses and must have positive duration.
 
 Shared Pin identity is topology. Moving one shared Pin updates every referencing Section. Coincident Pin Addresses do not imply shared identity. Moving a Section translates only its two endpoint Pins; unrelated interior Pins do not move. Structural bounds prevent a move from collapsing or reversing any incident Section.
 
@@ -181,10 +182,10 @@ Every Section belongs to exactly one ordinary Group. Group labels are unique. Th
 
 Two independent relations exist:
 
-- **drawn** — zero or one Group supplies Section wires and endpoint Pins to the Timeline;
-- **active** — any number of Groups may contribute Section Weight.
+- **Show on Timeline** — zero or one Group supplies Section wires and endpoint Pins;
+- **Use Weights** — any number of Groups may make their Section Weightings operative.
 
-No Group drawn is valid. Hiding the drawn Group does not promote another Group and does not deactivate it. Therefore landmarks may disappear while their active topography remains.
+No Group shown is valid. Hiding the shown Group does not promote another Group and does not change Use Weights. Landmarks may therefore disappear while their Weights remain operative.
 
 Group deletion uses one plan shared by confirmation, mutation, status, tooltip, and tests:
 
@@ -203,8 +204,8 @@ The last Group cannot be deleted. A deletion that would create a duplicate Secti
 
 One immutable projection is built for a render or semantic operation. Its contributors and piecewise segments are resolved after:
 
-1. Group activity;
-2. canonical Section Weight;
+1. Group Use Weights state;
+2. canonical Section Weighting;
 3. the current weight relaxation.
 
 The same projection supplies:
@@ -217,13 +218,13 @@ The same projection supplies:
 - Range-handle and retained-object spatial movement;
 - section and Pin placement;
 - spatial readouts;
-- exact source-time sourceGridLines;
-- topography atmosphere contributors;
+- exact source-time Source-Time Grid;
+- topography Weight Gradient contributors;
 - optional Textured Playback Weight.
 
 An operation or drag captures the projection it begins with. Its geometry cannot change underneath its pointer or repeat sequence. A projection-changing action must wait for, settle, cancel, or refuse an active direct-manipulation owner.
 
-### 4.4 Temporal Topography-bypass law
+### 4.4 Weight-relaxation law
 
 The only transient bypass state is:
 
@@ -238,27 +239,38 @@ type WeightRelaxation =
 
 - an acquired Timeline Section resolves scope `{kind: "section", sectionId}`;
 - any other selection state resolves `{kind: "all"}`;
-- the same resolved active scope restores topography;
+- the same resolved scope invokes Restore Weights;
 - a different scope transfers the single bypass;
-- the command changes no stored Weight, Guide state, player setting, history, or persisted preference.
+- the command changes no stored Section Weighting, Guide state, player setting,
+  history, or persisted preference.
 
 Guide Selection alone never supplies the Section scope. Bare Timeline Go clears the acquired operand before navigation, making complete-map scope directly reachable.
 
-The bypass is source-scoped. Source replacement clears it. Deleting its target clears it. An invalid target self-clears. Group visibility or activity changes do not mutate it. Undo and Redo do not own it. Release preserves it.
+Weight relaxation is source-scoped. Source replacement clears it. Deleting its
+target clears it. An invalid target self-clears. Show on Timeline and Use
+Weights changes do not mutate it. Undo and Redo do not own it. Release preserves
+it.
 
 An active Current, Range, Pin, or Section drag causes `X` to refuse safely. Pending Step and Nudge settle before the projection changes. Active playback continues. `X` issues no direct media command; an explicitly Textured Playback may request a new rate later because its policy reads the changed effective projection.
 
-### 4.5 Atmosphere and sourceGridLines
+### 4.5 Weight Gradient and Source-Time Grid
 
-The topography atmosphere is derived only from `projection.weightContributors` or an equivalent effective-contributor output. It never rereads raw active Guide weights independently.
+The Weight Gradient is derived only from `projection.weightContributors` or an
+equivalent effective-contributor output. It never rereads stored Guide
+Weightings independently.
 
 - Weight below `1×` contributes violet compression influence.
 - Weight above `1×` contributes teal expansion influence.
 - Hue states sign; log-magnitude states peak strength; source span diffuses the influence; each contribution fades beyond its bounds.
 - Overlap composes in log space, matching multiplicative geometry.
-- SourceGridLines begin at uniform source increments and are projected through the exact map. Their screen spacing is metric evidence.
+- Source-Time Grid lines begin at uniform Source-Time increments and are
+  projected through the exact map. Their screen spacing is metric evidence.
 
-With complete-map bypass, segments are identity, sourceGridLines are evenly spaced, no compression or expansion class is present, and no colored atmosphere remains. Stored Section wires and Guide Weight values remain visible and unchanged. With a Section bypass, only that contribution disappears; overlapping effective Sections remain.
+With complete-map relaxation, segments are identity, Source-Time Grid lines are
+evenly spaced, no compression or expansion class is present, and no colored
+Weight Gradient remains. Stored Section wires and Guide Weighting values remain
+visible and unchanged. With Section-scoped relaxation, only that contribution
+disappears; overlapping effective Sections remain.
 
 ## 5. Operator grammar
 
@@ -269,7 +281,7 @@ The visible, physical, keyboard, preview, and documented matrix is exactly:
 ```text
 Q  Refine Backward    W  Reopen            E  Refine Forward
 A  Step Backward      S  Switch End   D  Step Forward
-R  Release            T  Tag               F  Focus / Unfocus
+R  Release            T  Retain               F  Focus / Unfocus
 ```
 
 The semantic rows are:
@@ -289,18 +301,18 @@ The canonical action identities and shifted meanings are:
 | `switch-end` | `S` | Switch End | unchanged |
 | `step-forward` | `D` | Step Forward | Next Pin |
 | `release` | `R` | Release | unchanged |
-| `tag` | `T` | Retain Pin | Retain Section |
+| `retain` | `T` | Retain Pin | Retain Section |
 | `focus-toggle` | `F` | Focus / Unfocus | unchanged |
 
-Relax Weights is an auxiliary `X` action inside Operators and outside the square matrix. Weight is edited on its Section in Guide.
+Relax Weights is an auxiliary `X` action inside Operators and outside the square matrix. Weighting is edited on its Section in Guide.
 
 ### 5.2 Shift ownership
 
 Three inputs may supply Shift semantics:
 
 - physical Shift is global for the current action and consumes no latch;
-- the Matrix Shift latch belongs only to Matrix Refine, Step, and Tag;
-- Guide Extend belongs only to Guide/Chapter composition.
+- the Matrix Shift latch belongs only to Matrix Refine, Step, and Retain;
+- Guide Extend Span belongs only to Guide/Chapter composition.
 
 Only the matching latched owner may be consumed, and only when that latch actually supplied a modified action:
 
@@ -339,7 +351,10 @@ Shifted Step traverses to the previous or next visible Pin stop or synthetic Ran
 
 ### 5.6 Switch End
 
-Switch End requires a Active Span. It makes the opposite bound Current, flips the active side and orientation, and restores the Endpoint Frame owned by that bound. It preserves the Interval extent, Range, Guide, Weight, Focus, and bypass.
+Switch End requires an Active Span. It makes the opposite bound Current, flips
+the Active End and orientation, and restores the Endpoint Frame owned by that
+bound. It preserves the Active Span extent, Range, Guide, Section Weightings,
+Focus, and Weight relaxation.
 
 ### 5.7 Release
 
@@ -352,25 +367,29 @@ It preserves Current, Current Neighborhood, Range and Focus, Guide Selection, Pi
 
 Clearing a semantic Active Span creates one Undoable Session transaction. Clearing only presentation selection succeeds without history.
 
-### 5.8 Tag
+### 5.8 Retain
 
-Tag has exactly two forms:
+Retain has exactly two forms:
 
 ```text
 T         Retain Pin      operand: Current
 Shift+T   Retain Section  operand: Active Span
 ```
 
-The visible label follows physical or Matrix Shift state, never the accidental presence of a Active Span:
+The visible label follows physical or Matrix Shift state, never the accidental presence of an Active Span:
 
 - unshifted label: `Retain Pin`;
 - unshifted metadata: `Current <Address> → Pin`;
 - shifted label: `Retain Section`;
 - shifted metadata: `<Active Span> → Section`.
 
-Plain Tag remains available while an Interval exists and still retains Current as a Pin. Shifted Tag is disabled without a positive Active Span. An exact duplicate creates no second object or history; it selects and reports the existing Pin or Section. A newly retained Section enters the currently drawn Group, falling back to the ordinary default Group when none is drawn.
+Plain Retain remains available while an Active Span exists and still retains
+Current as a Pin. Shifted Retain is disabled without a positive Active Span. An
+exact duplicate creates no second object or history; it selects and reports the
+existing Pin or Section. A newly retained Section enters the Group shown on the
+Timeline, falling back to the ordinary default Group when none is shown.
 
-Before retention the source object is always called a Active Span. Section names only the retained result.
+Before retention the source object is always called an Active Span. Section names only the retained result.
 
 ### 5.9 Focus / Unfocus
 
@@ -396,7 +415,10 @@ Metadata-only presentation, weight relaxation, panel state, previews, Chapters, 
 
 `timelineSelection` is the Timeline Selection. `guideSelection` is Guide Selection. Timeline acquisition also focuses the matching Guide row; Guide Selection alone does not manufacture a spatial operand.
 
-If a Active Span’s endpoints align with Pins, every visible aligned Pin is indicated. If the acquired exact Section supplies the extent, its two endpoint identities are known and selected. Geometry alone never chooses one identity arbitrarily from coincident Pins.
+If an Active Span’s endpoints align with Pins, every visible aligned Pin is
+indicated. If the acquired exact Section supplies the extent, its two endpoint
+identities are known and selected. Geometry alone never chooses one identity
+arbitrarily from coincident Pins.
 
 Visual channels remain independent:
 
@@ -462,11 +484,14 @@ Typing a valid candidate may preview it through the same Panorama Frame as a dra
 
 ### 6.3 Guide composition and Carry
 
-A plain Guide click replaces the working relation with the clicked Pin or Section. Physical Shift or Guide Extend grows the current Active Span to the minimum contiguous extent containing the selected Chapter, Pin, or Section. Composition stores the resulting extent, not an object set.
+A plain Guide click replaces the Active Span with the clicked Pin or Section
+relation. Physical Shift or Guide Extend Span grows it to the minimum contiguous
+extent containing the selected Chapter, Pin, or Section. Composition stores the
+resulting extent, not an object set.
 
 Alt with a spatial navigation operator may Carry the acquired Timeline Pin or Section by the same effective Timeline-space displacement as Current. Structural and source bounds clip or refuse the retained-object movement without changing the underlying navigation law. Carry is optional and creates no second operator family.
 
-## 7. Panoramic Phase Panorama
+## 7. Panorama
 
 ### Panorama Frame
 
@@ -566,18 +591,19 @@ Ripple reuses the one Context transport and Panorama Context Frame. Repeated
 Ripple acquisition while its Context is playing retargets that owner without a
 stop/start seam. Current, Current Neighborhood, Active Span, Range, Focus,
 Guide, both selections, Section Weightings, weight relaxation, semantic history,
-and Traversal Trace remain unchanged. Ripple draws nothing on the Timeline and
-does not alter its existing layers or geometry.
+and Traversal Trace remain unchanged. Ripple introduces no Ripple-specific
+Timeline object; non-Current observation is shown by the ordinary Cursor owned
+by Context.
 
-The Start entry is recorded before End, then availability reverses insertion
-order: forward reading offers End then Start, and every endpoint from the last
-completed Ripple precedes older Ripple batches. Entries carry unique identity,
-Ripple batch identity, and source
-generation; coincident Addresses remain distinct occurrences. Availability is
-filtered by the active Range without deletion. Completion clears active Ripple
-identity and retains both prospects. Retarget, Escape, or source replacement
-removes an uncompleted batch. No prospect is persisted, stored in Session,
-entered into semantic history, or appended to Traversal Trace.
+Only successful Context completion publishes prospects. Start is appended before
+End, then newest-first availability exposes End before Start, with every endpoint
+from the last completed Ripple ahead of older Ripple batches. Entries carry
+unique identity, Ripple batch identity, and source generation; coincident
+Addresses remain distinct occurrences. Availability is filtered by Range without
+deletion. Completion clears active Ripple identity and retains both prospects.
+Retarget, Escape, takeover, and source replacement publish nothing. No prospect
+is persisted, stored in Session, entered into semantic history, or appended to
+Traversal Trace.
 
 ### 8.2 Explicit Playback ownership
 
@@ -588,7 +614,7 @@ A Playback transport contains:
   observationPolicy: "panorama" | "center-only",
   ratePolicy:
     | { kind: "fixed", wish: number }
-    | { kind: "dynamic" },
+    | { kind: "textured" },
   requestedRate: number,
   actualRate: number
 }
@@ -605,7 +631,8 @@ ratePolicy = fixed 1×
 
 ```text
 configured fixed wish: observationPolicy = center-only, ratePolicy = fixed
-Textured Playback:     observationPolicy = panorama,    ratePolicy = dynamic
+Textured Playback:     ratePolicy = textured; observationPolicy is Panorama
+                       only with a complete symmetric side-rate triplet
 ```
 
 Observation policy does not derive from numeric rate. A fixed Shift wish that resolves to `1×` remains Center only.
@@ -616,7 +643,7 @@ A native Center Play event may create an ordinary Panorama Playback session at t
 
 Three rate facts remain distinct:
 
-- **wish** — persisted fixed intent, or the dynamic log-compressed target;
+- **wish** — persisted fixed intent, or the Textured log-compressed target;
 - **requested** — the nearest currently offered rate sent to the adapter;
 - **actual** — the rate confirmed by the adapter’s playback-rate event.
 
@@ -662,11 +689,17 @@ Semantic history and the Traversal Trace are different orders, and traversing on
 
 Ghost Traversal is held `G` plus the wheel. Arming costs nothing: no Anchor, no
 history, no settled playback. The first wheel quantum settles pending work,
-captures Current as a fixed Anchor, and freezes the projection, effective Step
-Distance, and exactly one readable stream. Historical positions appear in
-encounter order; available Ripple Start and End entries are pushed onto its
-forward side newest first. Thus the last completed Ripple is the first Ripple
-forward Ghost traverses.
+captures Current as a fixed Anchor, and freezes the projection, Effective Step
+Distance, and exactly one readable stream:
+
+```text
+past LIFO ← Current → future LIFO
+```
+
+Past is stored chronologically and read backward from the newest occurrence of
+Current. Future prospects are stored transiently and exposed newest-first. Thus
+the last completed Ripple is the first Ripple forward Ghost traverses. A new
+gesture always resolves a new stream; no cross-gesture cursor continues.
 
 Backward and forward move a single cursor through that stream. Reversing is
 fluid across the historical/future boundary and never switches reader, action,
@@ -676,17 +709,17 @@ yields finer recall while watched boundaries stay exact. An Address the active
 Range excludes is unavailable rather than clamped, and Ghost never leaves
 Focus, widens Range, or opens Full Video.
 
-Ghost restores no historical Pins, Sections, Groups, Weights, titles, visibility, Focus, Range, Step Distance, topography state or Guide selection. What it produces is an ordinary Active Span between the Anchor and the recalled Address, so Switch End, Tag, Release and Focus act on it exactly as they would on any other.
+Ghost restores no historical Pins, Sections, Groups, Weights, titles, visibility, Focus, Range, Step Distance, topography state or Guide selection. What it produces is an ordinary Active Span between the Anchor and the recalled Address, so Switch End, Retain, Release and Focus act on it exactly as they would on any other.
 
 Where automatic Context is enabled, each recalled Address plays: the stop condition for a recall is recognition, and a still frame is a poor thing to recognise a moment from. Successive candidates retarget one Context window rather than opening a new one, so the window follows the wheel instead of being torn down and rebuilt at every notch. Automatic Context verifies a Current or Ghost Candidate already reached; whether superseded, completed, or still running when the gesture ends, it appends no Traversal Trace evidence. Escape stops it with everything else the scan did. With Context off, recall remains a silent frame-by-frame scan.
 
 The scan is transient: accepted Session Current and semantic history remain at
 the Anchor while a Ghost Candidate, preview Active Span, and preview Current
 Neighborhood follow the frozen read. Cancellation changes nothing and consumes
-nothing. Releasing a historical Candidate commits one Ghost transaction and
-preserves that exact stream position as the continuation cursor; it appends no
-synthetic Traversal Trace occurrence. A subsequent gesture can move backward or
-forward from that cursor. Any ordinary reader movement clears it.
+nothing. Releasing a historical Candidate commits one semantic transaction and
+appends the ordinary Anchor-to-Candidate traversal. That new occurrence becomes
+the newest historical pivot for the next gesture; no special Ghost Trace kind or
+cross-gesture read state exists.
 
 Releasing over a Traversal Prospect reruns canonical Go against the accepted
 Session. Only successful Go commits Current, ordinary Neighborhood and Active
@@ -708,13 +741,16 @@ A focused control keeps only the keys it can act on, which is a question about t
 
 ### 9.1 Creation, duplicates, and deletion
 
-Retain Pin retains Current as an explicit Pin. Retain Section retains a positive Active Span using existing exact endpoint Pins when available or creates endpoint Pins. Duplicate identity is determined canonically, not by visual proximity. Duplicate Tag selects the existing object.
+Retain Pin retains Current as an explicit Pin. Retain Section retains a positive Active Span using existing exact endpoint Pins when available or creates endpoint Pins. Duplicate identity is determined canonically, not by visual proximity. Duplicate Retain selects the existing object.
 
 Guide renames, Weight changes, Group changes, Pin moves, Section moves, unlink/link, and deletion are ordinary Session transactions and use the same operations from every surface. Deleting the Section targeted by weight relaxation clears that bypass presentation. Deleting a focused Section leaves Focus through the same containing-Range law as other exits.
 
 ### 9.2 Chapters
 
-Chapters are transient candidates parsed from offered text. They may be previewed, navigated with Go, composed into a Active Span, or explicitly retained with their title. They never enter Guide persistence, Section Weight, effective projection, or Pin traversal before retention.
+Chapters are transient candidates parsed from offered text. They may be
+previewed, navigated with Go, composed into an Active Span, or explicitly
+retained with their title. They never enter Guide persistence, Section
+Weighting, Effective Projection, or Pin traversal before retention.
 
 ### 9.3 Recovery result
 
@@ -781,8 +817,8 @@ Before chaptering a new identity, one boundary resolves every old-source owner:
 - settle Nudge before its timer can checkpoint;
 - cancel Current, Pin, Section, and Range drags to their origins;
 - settle old Playback when safe and cancel Context;
-- cancel active Ripple, remove its uncompleted batch, and clear all
-  source-scoped Traversal Prospects;
+- cancel active Ripple and clear all source-scoped Traversal Prospects; an
+  incomplete observation has published no batch;
 - clear native Go, programmatic placement, player-pause claims, and metadata retry;
 - close dialogs and Pin-cluster menus;
 - persist safe settled Guide changes;
@@ -796,15 +832,15 @@ Player error and ordinary source replacement use the same boundary. No old Addre
 
 Every visible route is an adapter to one semantic consequence:
 
-- Matrix click and keyboard keys call the same Refine, Reopen, Step, Switch End, Release, Tag, and Focus operations;
+- Matrix click and keyboard keys call the same Refine, Reopen, Step, Switch End, Release, Retain, and Focus operations;
 - Timeline Pin click and Guide Pin Go call the same exact movement;
 - Timeline Section click and Guide Section selection install the same Active Span;
 - Timeline and Guide Pin/Section movement call the same Guide kernel operations;
 - Timeline wheel, off-map wheel, keyboard, and Guide controls call one Nudge operation and settlement owner;
 - typed Address and pointer movement differ only in candidate acquisition and boundary policy, then converge on the same canonical move;
-- Tag duplicate detection has one identity rule;
+- Retain duplicate detection has one identity rule;
 - Group deletion copy and mutation consume one deletion plan;
-- geometry, atmosphere, navigation, preview, and Textured Playback consume one effective projection.
+- geometry, Weight Gradient, navigation, preview, and Textured Playback consume one effective projection.
 - bare Shift-click Ripple and bare click Go consume the same pointer inversion;
 - prospect settlement consumes canonical Go and ordinary traversal recording.
 
@@ -816,13 +852,13 @@ The following are release invariants:
 
 - source time is the only stored temporal coordinate;
 - Range, Current Neighborhood, Active Span, Pins, Sections, Context, and Panorama Frames remain source-contiguous;
-- effective Timeline density is always positive;
+- Effective Weight and every Effective Projection segment are positive;
 - source↔Timeline mapping is continuous and invertible;
-- at most one Group is drawn, while any number may be active;
-- Section Weight is retained Guide state; weight relaxation is transient comparison state;
+- at most one Group is shown on the Timeline, while any number may Use Weights;
+- Section Weighting is retained Guide state; weight relaxation is transient comparison state;
 - all effective spatial consumers agree on one projection;
-- the physical matrix has three equal rows and columns, with Tag at row 3 column 2;
-- Tag label, preview, availability, key route, and pointer route agree with Shift state;
+- the physical matrix has three equal rows and columns, with Retain at row 3 column 2;
+- Retain label, preview, availability, key route, and pointer route agree with Shift state;
 - Release clears both the semantic residue and Timeline Selection without collateral mutation;
 - observation policy is explicit and independent from rate;
 - actual playback rate comes from the media adapter;

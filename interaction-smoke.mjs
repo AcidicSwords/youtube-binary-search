@@ -246,7 +246,7 @@ assert.equal(currentText(), "Current 0:50");
 byId.get("shift-layer-toggle").click();
 await flush();
 assert.equal(byId.get("refine-backward-label").textContent, "Local Refine Backward");
-assert.match(byId.get("backward-meta").textContent, /^draw Current-to-midpoint Interval · to /,
+assert.match(byId.get("backward-meta").textContent, /^draw Current-to-midpoint Active Span · to /,
   "Shift+Refine meta must disclose the new Current-to-midpoint extent before invocation.");
 byId.get("shift-layer-toggle").click();
 await flush();
@@ -271,7 +271,7 @@ assert.equal(currentText(), "Current 0:50");
 assert.match(byId.get("section-window").textContent, /0:50–1:00/);
 assert.match(byId.get("return-meta").textContent, /Step Reversal/);
 
-// Switch End preserves the ordered Interval while transposing its active
+// Switch End preserves the ordered Active Span while transposing its active
 // endpoint and retained search frame. S owns the same operator; Undo remains a
 // separate plain-Z history action outside the matrix.
 byId.get("switch-end").click();
@@ -324,7 +324,7 @@ assert.equal(byId.get("sections-list-count").textContent, "0");
 assert.match(byId.get("section-window").textContent, /0:25–0:50/);
 
 // Guide owns explicit Section persistence and names the exact Active Span.
-byId.get("section-source").value = "interval";
+byId.get("section-source").value = "active-span";
 byId.get("section-label").value = "Quarter to middle";
 byId.get("section-label").dispatch("input");
 byId.get("section-retain-form").dispatch("submit");
@@ -770,7 +770,7 @@ assert.equal(byId.get("tail-restore").hidden, true);
 
 // One parent-page click refolds both sides to Center and requests Tail, Center,
 // and Lead synchronously. It is a fresh Stretch regardless of the prior held
-// geometry; the semantic Interval remains untouched while the Panorama forms.
+// geometry; the semantic Active Span remains untouched while the Panorama forms.
 center.currentTime = 50;
 const intervalBeforeStretch = byId.get("section-window").textContent;
 const playCounts = {
@@ -817,7 +817,7 @@ assert.equal(tailOffsetText, byId.get("lead-offset-state").textContent,
 assert.match(tailOffsetText, /in 2\.5s–10s$/, "inside the configured bounds.");
 assert.equal(byId.get("panorama-transport-state").textContent, "Cycling out");
 assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
-  "Cycling must never rewrite the semantic Interval.");
+  "Cycling must never rewrite the semantic Active Span.");
 
 // Freeze alone stops the cycle. It preserves the attained relation, sets every
 // frozen side to Center rate, and writes no configuration and no Session state.
@@ -832,7 +832,7 @@ assert.equal(byId.get("panorama-outer-offset").value, "10", "Freeze must not ove
 assert.equal(byId.get("panorama-inner-offset").value, "2.5", "Freeze must not overwrite the configured Inner Offset.");
 assert.equal(byId.get("step-distance").value, "10", "Freeze must not overwrite semantic Step size.");
 assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
-  "Freeze must update neither semantic Step Distance nor Interval.");
+  "Freeze must update neither semantic Step Distance nor Active Span.");
 
 // Native pause settles playback, preserves its attained relation internally,
 // then returns the panes to the exact semantic Step preview.
@@ -852,7 +852,7 @@ assert.equal(tail.state, 2);
 assert.equal(lead.state, 2);
 
 // Playback settlement must not strand Switch End on the short physical
-// playback segment. It still transposes the preserved Interval endpoints exactly.
+// playback segment. It still transposes the preserved Active Span endpoints exactly.
 byId.get("switch-end").click();
 await flush();
 assert.equal(currentText(), "Current 0:25");
@@ -1136,7 +1136,7 @@ assert.equal(env.document.activeElement, null, "Pointer activation must not leav
 // One expansion rule for every Guide row: a row is open exactly when it is the
 // selected object. Previously a Pin row opened itself whenever it happened to
 // bound the Active Span while an equivalently placed Section row only
-// highlighted, so drawing an Interval silently opened rows nobody chose.
+// highlighted, so drawing an Active Span silently opened rows nobody chose.
 {
   const guideRows = list => descendants(byId.get(list))
     .filter(node => node.classList?.contains?.("guide-item"));
@@ -1242,4 +1242,4 @@ assert.equal(env.document.activeElement, null, "Pointer activation must not leav
   );
 }
 
-console.log("Interaction smoke passed: direct T/Shift+T tagging, retained Section editing, spatial Pin unlink/link, Timeline Section node dragging, Guide exact Address editing, operational clustered Pins, Shift Pin traversal, local Refine preview, unsaved Working Focus, Switch involution, Undo/Redo ownership, composable Step intervals, shared activation, bounded Panorama cycling, immutable configured offsets, whole-Panorama side Step, universal Space playback, and coherent focus release.");
+console.log("Interaction smoke passed: direct T/Shift+T Retain, retained Section editing, spatial Pin unlink/link, Timeline Section node dragging, Guide exact Address editing, operational clustered Pins, Shift Pin traversal, Local Refine preview, provisional Active Span Focus, Switch End involution, Undo/Redo ownership, composable Step Active Spans, shared activation, bounded Panorama cycling, immutable configured offsets, whole-Panorama side Step, universal Space playback, and coherent Focus release.");

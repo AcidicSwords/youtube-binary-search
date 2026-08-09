@@ -223,8 +223,8 @@ assert.equal(
 // switching back suspends only Panorama rather than settling Playback.
 const historyBeforePolicyChanges = byId.get("return-meta").textContent;
 const sidePlaysBeforeTextured = sidePlays();
-byId.get("playback-dynamic").checked = true;
-byId.get("playback-dynamic").dispatch("change", { target: byId.get("playback-dynamic") });
+byId.get("textured-playback").checked = true;
+byId.get("textured-playback").dispatch("change", { target: byId.get("textured-playback") });
 await flush(4); await poll(); await flush(2);
 assert.equal(center.state, 1, "Fixed to Textured keeps the active Playback running.");
 assert.equal(center.rate, 1, "Neutral Effective Weight resolves the Textured rate to 1x.");
@@ -233,8 +233,8 @@ assert.ok(sidePlays() > sidePlaysBeforeTextured,
 assert.equal(byId.get("return-meta").textContent, historyBeforePolicyChanges,
   "Reconfiguring an active Playback creates no Session history.");
 
-byId.get("playback-dynamic").checked = false;
-byId.get("playback-dynamic").dispatch("change", { target: byId.get("playback-dynamic") });
+byId.get("textured-playback").checked = false;
+byId.get("textured-playback").dispatch("change", { target: byId.get("textured-playback") });
 await flush(4); await poll(); await flush(2);
 assert.equal(center.state, 1, "Textured to fixed also keeps the Playback transaction running.");
 assert.equal(center.rate, 1.5, "The retained fixed wish is restored.");
@@ -292,8 +292,8 @@ assert.equal(rateSelect.value, "2",
   await env.delay(350);
   await flush(3);
 
-  byId.get("playback-dynamic").checked = true;
-  byId.get("playback-dynamic").dispatch("change", { target: byId.get("playback-dynamic") });
+  byId.get("textured-playback").checked = true;
+  byId.get("textured-playback").dispatch("change", { target: byId.get("textured-playback") });
   await flush(3);
   assert.equal(byId.get("playback-rate").disabled, true,
     "The fixed rate is not what Shift uses while the rate follows weight, and says so.");
@@ -363,4 +363,4 @@ assert.equal(rateSelect.value, "2",
   assert.equal(center.state, 2, "Ending Textured Playback still pauses Center exactly.");
 }
 
-console.log("Transport coherence smoke passed: live projection, exact settlement, Focus-owned proper-Range looping, one-pass Panorama rebasing, wrap history isolation, Unfocus restoration, full-video completion, a fixed Shift rate that stays Center-only, and a rate that follows Section weight across the map while the Panorama cycles one rung either side of it.");
+console.log("Transport coherence smoke passed: live projection, exact settlement, Focus-owned proper-Range looping, one-pass Panorama rebasing, wrap history isolation, Unfocus restoration, full-video completion, a fixed Shift rate that stays Center-only, and Textured Playback that follows Effective Weight while the Panorama cycles one rung either side of it.");

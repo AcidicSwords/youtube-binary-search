@@ -34,7 +34,7 @@ function assertLoopContained(session) {
 }
 
 // Shift+Refine owns local binary subdivision by drawing the new
-// Current-to-midpoint traversal, independent of the previous Interval.
+// Current-to-midpoint traversal, independent of the previous Active Span.
 let composed = createSession({ duration: 100, current: 50 });
 composed = goTo(composed, 70, { operator: "directA" }).session;
 const replaced = localRefine(composed, "forward");
@@ -83,8 +83,8 @@ assert.ok(Math.abs(composed.model.activeSpan.departure - beforeDirect) <= EPSILO
 assert.ok(Math.abs(composed.model.activeSpan.arrival - 90) <= EPSILON);
 
 // Section endpoints are Pin operands. Previous/Next Pin is linear for
-// Current Neighborhood, but each Pin hop records its own traversal Interval rather than
-// stretching a Active Span across every crossed Pin.
+// Current Neighborhood, but each Pin hop records its own traversal Active Span rather than
+// stretching an Active Span across every crossed Pin.
 const guide = createGuide("semantic-composition");
 createSectionFromTimes(guide, 20, 40, { label: "First" });
 createSectionFromTimes(guide, 60, 80, { label: "Second" });
@@ -112,7 +112,7 @@ assertLoopContained(pinComposition);
 
 // Step, playback, and Pin traversal are the linear class. Step guards the
 // approached Current Neighborhood midpoint; playback translates the approached endpoint;
-// their Interval ownership remains distinct.
+// their Active Span ownership remains distinct.
 let linear = createSession({ duration: 200, current: 50 });
 linear = goTo(linear, 70, { operator: "timeline" }).session; // 10—70—110
 linear = step(linear, "forward", 5).session;
@@ -128,7 +128,7 @@ linear = completePlayback(linear, {
   departure: 75,
   current: 85,
   parentNeighborhood: playbackOrigin.neighborhood,
-  parentResolutionBasis: playbackOrigin.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackOrigin.neighborhoodBasis,
   returnModel: playbackOrigin
 }).session;
 assert.deepEqual(linear.model.neighborhood, { L: 10, C: 85, R: 120, level: 0 });
@@ -164,4 +164,4 @@ assert.equal(
   "range-start"
 );
 
-console.log("Semantic composition tests passed: Current-to-midpoint Local Refine drawing, one-sided linear endpoint pushes, Interval containment, and truthful Refine limits.");
+console.log("Semantic composition tests passed: Current-to-midpoint Local Refine drawing, one-sided linear endpoint pushes, Active Span containment, and truthful Refine limits.");

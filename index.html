@@ -125,8 +125,8 @@
             <div class="timeline-legend" aria-label="Timeline layers">
               <span id="timeline-key-sections" class="timeline-key key-sections" title="Sections: retained weighted extents"><i aria-hidden="true"></i>Sections</span>
               <span id="timeline-key-range" class="timeline-key key-range" title="Range: navigable boundary"><i aria-hidden="true"></i>Range</span>
-              <span id="timeline-key-resolution" class="timeline-key key-resolution" title="Current Neighborhood: current neighborhood"><i aria-hidden="true"></i>Current Neighborhood</span>
-              <span id="timeline-key-active-span" class="timeline-key key-interval" title="Active Span: ordered movement extent"><i aria-hidden="true"></i>Active Span</span>
+              <span id="timeline-key-neighborhood" class="timeline-key key-neighborhood" title="Current Neighborhood: current neighborhood"><i aria-hidden="true"></i>Current Neighborhood</span>
+              <span id="timeline-key-active-span" class="timeline-key key-active-span" title="Active Span: ordered movement extent"><i aria-hidden="true"></i>Active Span</span>
               <span id="timeline-key-panorama" class="timeline-key key-panorama" title="Panorama Window: frozen relation"><i aria-hidden="true"></i>Panorama Window</span>
               <span id="timeline-key-pins" class="timeline-key key-pins" title="Pins: retained source Addresses"><i aria-hidden="true"></i>Pins</span>
             </div>
@@ -155,8 +155,8 @@
 
             <button id="range-start-handle" class="marker range-handle" type="button" role="slider" aria-label="Range Start" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
             <button id="range-end-handle" class="marker range-handle" type="button" role="slider" aria-label="Range End" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
-            <span id="neighborhood-backward-bound" class="marker resolution-marker" aria-hidden="true"></span>
-            <span id="neighborhood-forward-bound" class="marker resolution-marker" aria-hidden="true"></span>
+            <span id="neighborhood-backward-bound" class="marker neighborhood-marker" aria-hidden="true"></span>
+            <span id="neighborhood-forward-bound" class="marker neighborhood-marker" aria-hidden="true"></span>
             <span id="backward-target-marker" class="marker target-marker" aria-hidden="true"></span>
             <span id="forward-target-marker" class="marker target-marker" aria-hidden="true"></span>
             <span id="current-departure-marker" class="marker current-departure-marker" aria-hidden="true" hidden></span>
@@ -181,7 +181,7 @@
             </button>
 
             <div id="neighborhood-state" class="parameter-state">
-              <span>Current Neighborhood</span><strong id="resolution-label">—</strong>
+              <span>Current Neighborhood</span><strong id="neighborhood-label">—</strong>
             </div>
 
             <details id="step-size-settings" class="tool-disclosure step-size-settings">
@@ -254,12 +254,12 @@
                   <span>Fixed rate</span>
                   <select id="playback-rate" disabled></select>
                 </label>
-                <label class="compact-setting compact-check" for="playback-dynamic">
-                  <span>Follow Section weight</span>
-                  <input id="playback-dynamic" type="checkbox" disabled>
+                <label class="compact-setting compact-check" for="textured-playback">
+                  <span>Textured Playback</span>
+                  <input id="textured-playback" type="checkbox" disabled>
                 </label>
-                <p class="setting-note"><kbd>Space</kbd> plays Center at <span class="unit-mark">1×</span> with the Panorama cycling. <kbd>Shift</kbd> + <kbd>Space</kbd> plays Center alone at the Shift rate: the Panorama cannot hold its ratio at a changed rate, so Tail and Lead suspend for the duration. The fixed list offers exactly the rates this player reports it can play.</p>
-                <p class="setting-note">Following weight reads the map as a playback texture rather than correcting it: every doubling or halving of cumulative weight shifts the rate by one step. Weight <span class="unit-mark">2×</span> plays at <span class="unit-mark">0.75×</span>, weight <span class="unit-mark">4×</span> at <span class="unit-mark">0.5×</span>, weight <span class="unit-mark">0.5×</span> at <span class="unit-mark">1.25×</span>, and ground you never deformed plays at <span class="unit-mark">1×</span>. The Panorama keeps cycling alongside, one step either side of Center, and stands aside only at the ends of the rates this player offers. The rate changes as playback crosses Section boundaries.</p>
+                <p class="setting-note"><strong>Fixed Shift Playback:</strong> Center only at the configured rate. Even a fixed <span class="unit-mark">1×</span> suspends Tail and Lead. The list offers exactly the rates this player reports.</p>
+                <p class="setting-note"><strong>Textured Playback:</strong> Effective Weight selects the requested Center rate. Every doubling or halving shifts it by one offered-rate step; neutral ground requests <span class="unit-mark">1×</span>. Panorama remains available wherever the confirmed Center rate has a complete symmetric Tail/Center/Lead triplet, falls back to Center only at unsupported edges, and returns when compatibility returns.</p>
               </div>
             </details>
 
@@ -284,7 +284,7 @@
                   <span>Cycle rate</span>
                   <select id="panorama-cycle-rate" aria-label="Panorama cycling rate pair" disabled><option value="0.25">0.75× / 1.25×</option></select>
                 </label>
-                <p class="setting-note">Tail and Lead cycle between these offsets around Current. Showing or hiding the Panorama, collapsing a side, and holding a span stay on the Panorama itself, because those act on what you are looking at rather than being remembered settings.</p>
+                <p class="setting-note">Tail and Lead cycle between these offsets around Current. Showing or hiding Panorama, collapsing a side, and freezing its current Window stay on Panorama itself because they act on present observation rather than remembered settings.</p>
               </div>
             </details>
 
@@ -298,13 +298,13 @@
                 <span><kbd>⇧Q</kbd>/<kbd>⇧E</kbd> Local Refine</span>
                 <span><kbd>⇧A</kbd>/<kbd>⇧D</kbd> Pins</span>
                 <span><kbd>R</kbd> Release relation and Timeline operand</span>
-                <span><kbd>X</kbd> Toggle topography for the selected Section; otherwise the whole Timeline</span>
+                <span><kbd>X</kbd> Relax / Restore Weights for the selected Section; otherwise all Weights</span>
                 <span>Weights are edited in the Guide</span>
                 <span><kbd>F</kbd> Focus / Unfocus</span>
                 <span><kbd>Alt</kbd> Carry selected retained object</span>
                 <span><kbd>T</kbd> Retain Pin</span>
-                <span><kbd>Space</kbd> Native play/pause</span>
-                <span><kbd>Shift</kbd>+<kbd>Space</kbd> Play at the Shift rate, Panorama suspended</span>
+                <span><kbd>Space</kbd> Panorama Playback</span>
+                <span><kbd>Shift</kbd>+<kbd>Space</kbd> Fixed or Textured Playback</span>
                 <span><kbd>O</kbd> Operators and State & Settings</span>
                 <span><kbd>⇧T</kbd> Retain Section</span>
                 <span><kbd>I</kbd> Guide</span>
@@ -397,11 +397,11 @@
           <aside id="guide-panel" class="guide-panel panel" aria-label="Guide" aria-hidden="false">
             <div class="guide-header">
               <div>
-                <span class="eyebrow">Retained structure</span>
+                <span class="eyebrow">Structure and Chapters</span>
                 <h2>Guide</h2>
               </div>
               <div class="guide-header-actions">
-                <button id="guide-compose-toggle" class="guide-compose-toggle" type="button" aria-pressed="false" title="Extend: the next Chapter, Pin or Section you choose is added to the Active Span instead of replacing it">Extend</button>
+                <button id="extend-span-toggle" class="extend-span-toggle" type="button" aria-pressed="false" title="Extend Span: add the next Chapter, Pin, or Section to the Active Span instead of replacing it">Extend Span</button>
                 <button id="guide-close" class="guide-close" type="button" aria-label="Collapse Guide" title="Collapse Guide"><span aria-hidden="true">›</span></button>
               </div>
             </div>
@@ -431,7 +431,7 @@
                 </div>
                 <label for="section-source">Source
                   <select id="section-source" disabled>
-                    <option value="interval">Active Span</option>
+                    <option value="active-span">Active Span</option>
                     <option value="panorama-span">Panorama Window</option>
                     <option value="selected-pins">Two selected Pins</option>
                   </select>

@@ -88,13 +88,12 @@ Offset becomes non-operational rather than crossing Center or silently shrinking
 the configured minimum. Collapsed, hidden, or unavailable panes do not stall the
 other side.
 
-Plain Space owns Panorama playback at fixed `1×`. Shift+Space owns playback at
-the configured fixed wish or the dynamic Weight texture. A fixed wish is
-Center-only even when it is `1×`; the dynamic policy keeps its Panorama, because
-the sides sit one rate rung either side of Center and hold that relation at any
-Center the adapter's ladder can surround. Where it cannot — an end of the ladder,
-or a ladder missing a neighbour — Center plays alone without ending the Playback
-transaction.
+Plain Space owns Panorama playback at fixed `1×`. Shift+Space invokes either
+Fixed Shift Playback or Textured Playback. Fixed is Center-only even when its
+configured wish is `1×`. Textured Playback reads Effective Weight and keeps
+Panorama when the offered rates provide a complete symmetric
+Tail–Center–Lead triplet. At an unsupported rate, Center continues alone without
+ending the Playback transaction; Panorama returns when compatibility returns.
 
 ## Temporal Topography
 
@@ -107,18 +106,18 @@ source ruler
 bounded Section relationship tree
 ```
 
-Equal source intervals are not necessarily equal Timeline distances. Exact
-source-time sourceGridLines reveal that difference: closer sourceGridLines indicate
-compression, wider sourceGridLines expansion. A continuous violet/teal atmosphere is
+Equal Source-Time intervals are not necessarily equal Timeline distances. The
+exact Source-Time Grid reveals that difference: closer lines indicate
+compression and wider lines indicate expansion. A continuous violet/teal Weight Gradient is
 centered on each effective Section, strengthens with signed Weight magnitude,
 diffuses over broader extents, and fades past Section bounds. Neutral `1×`
-contributes no atmosphere.
+contributes no Weight Gradient.
 
 A Section's own colour is its identity, and identities may not collide: hues are
 walked by the golden angle, so any number of Sections stay as far apart as they
 can be and the sequence never revisits a hue. A Section's hue derives from its
 identity alone, so it never changes because a neighbour was added, removed,
-reordered or reweighted. Temporal Topography is never drawn in that hue — the atmosphere
+reordered or reweighted. Temporal Topography is never drawn in that hue — the Weight Gradient
 on the map and the tint on a Guide row both use the violet/teal pair, and their
 direction carries the sign — so one channel is identity and the other is Weight,
 and neither has to be read off the other.
@@ -129,8 +128,8 @@ The main layers remain distinct without relying on colour alone:
 - Current Neighborhood is a quiet local gridLine;
 - Active Span is the surviving directional relation;
 - Current is the semantic Address and carries its own label;
-- Cursor appears only when physical observation has left Current;
-- Ripple draws no Address, Context Window, or future marker on the Timeline;
+- Cursor appears when physical observation has left Current, including Ripple;
+- Ripple introduces no dedicated Address, Context Window, or prospect marker;
 - Panorama Window is the frozen Panorama relation;
 - Pins and Section wires are retained topology;
 - operator and direct-manipulation previews are transient.
@@ -147,7 +146,9 @@ one another.
   source position through the effective inverse map.
 - `Shift+click` on bare ground acquires Ripple at the addressed position,
   observes one clipped Context Window, and leaves Current unchanged. Shift on a
-  retained object remains owned by that object.
+  retained object remains owned by that object. Only successful completion
+  publishes the Window endpoints as future prospects; cancellation, retarget,
+  takeover, and source replacement publish nothing.
 - A Pin click acquires that Pin and moves Current to its exact Address. Dragging
   past the threshold moves the Pin instead.
 - A Section click acquires that Section, makes its complete extent the Active
@@ -177,11 +178,11 @@ perceptible by scrolling through it. Drawing every occurrence would confuse
 source order with encounter order, and would turn an invisible recognition
 operator into a history editor.
 
-Scanning and landing are different events. Historical release preserves the
-cursor in the same stream and appends no traversal action. Future release uses
-ordinary Go, consumes that exact future only after success, and makes the moved
-Current available on the backward side. Escape changes no semantic state and
-consumes nothing.
+Scanning and landing are different events. Historical release records the
+ordinary Ghost-Anchor-to-Candidate movement, making that new occurrence the next
+gesture’s newest historical pivot. Future release uses ordinary Go, consumes
+that exact future only after success, and makes the moved Current available on
+the backward side. Escape changes no semantic state and consumes nothing.
 
 With automatic Context on, the recall is heard as well as seen: each candidate
 plays, because a second of motion and sound is what actually places a moment
@@ -221,40 +222,40 @@ order:
 The first row discriminates, the second traverses or changes viewpoint, and the
 third resolves the current relation into absence, retained structure, or active
 scope. Labels and dry-run previews follow physical or matrix-latched Shift, not
-the incidental presence of a Active Span.
+the incidental presence of an Active Span.
 
-### Tag
+### Retain
 
-`T` always means `Retain Pin`: Current is the operand. `Shift+T` means `Tag as
+`T` always means `Retain Pin`: Current is the operand. `Shift+T` means `Retain
 Section`: a positive Active Span is the operand, and the action is disabled
 without one. The shifted action creates a Section; before retention the source
-relation is still called the Active Span. Duplicate tagging selects and
+relation is still called the Active Span. Duplicate retention selects and
 reports the exact existing Pin or Section.
 
 ### Release and Focus
 
 Release clears the Active Span and the Timeline Selection. It
 preserves Current, Current Neighborhood, Range, Focus, Guide Selection, retained topology,
-Weights, playback preferences, and topography-bypass state. Clearing only a
-presentation operand creates no history; clearing the semantic interval is
+Weights, playback preferences, and Weight relaxation. Clearing only a
+presentation operand creates no history; clearing the semantic Active Span is
 Undoable.
 
 Focus makes an acquired Section or Active Span the active Range and drawn
 world. Unfocus restores the containing Range. Focus never edits Weight or the
-topography-bypass scope. While focused, spatial boundary changes that cannot be
+Weight-relaxation scope. While focused, spatial boundary changes that cannot be
 expressed honestly are refused; exact Guide edits remain available.
 
 ### Relax Weights
 
 The compact `X` action lives below the square but inside Operators, before
 history. It is not a tenth matrix cell and does not live in the Timeline header.
-Its contextual label is `Relax Weights`, `Restore Section`, `Relax
-Timeline`, or `Restore Timeline`, with the exact scope shown beside it.
+Its contextual label is `Relax Weights` or `Restore Weights`, with the exact
+Section or complete-map scope shown beside it.
 
 An acquired Timeline Section scopes the action to that Section. With no acquired
-Section, it scopes the complete map. It changes geometry, sourceGridLines, atmosphere,
+Section, it scopes the complete map. It changes geometry, Source-Time Grid, Weight Gradient,
 Step, Refine, adaptive Reach, hit testing, and explicitly Textured Playback
-together, while the stored Weight display remains unchanged. It creates no
+together, while the stored Weighting display remains unchanged. It creates no
 history entry and sends no direct player command.
 
 ## Guide
@@ -266,21 +267,23 @@ acquires the Timeline object. Clicking bare Timeline ground clears that
 acquisition without closing the Guide row.
 
 A plain Guide click replaces the Active Span with the clicked Pin, Section,
-or Chapter extent. Physical Shift or Guide's one-shot `Extend` latch grows the
-existing interval to include it. The Guide and matrix latches are independent;
+or Chapter extent. Physical Shift or Guide's one-shot `Extend Span` latch grows
+the existing Active Span to include it. The Guide and matrix latches are independent;
 using one cannot consume the other.
 
 ### Sections
 
-Each Section row shows title, source extent, duration, Weight, and membership
+Each Section row shows title, source extent, duration, Weighting, and membership
 once. Selecting the row expands exact Start and End Address controls plus Focus,
-Weight, and Group. Rename and Delete remain beside the title. Start and End
+Weighting and Group. Rename and Delete remain beside the title. Start and End
 labels reveal their actual Pins in the Pins tab.
 
-Groups are a flat Section partition. At most one Group is `On Timeline`, and no
-Group drawn is valid. `Active` is independent: any number of Groups may
-contribute Weight while hidden. Hiding the drawn Group removes its Sections and
-endpoint Pins from Timeline but does not deactivate its topography.
+Groups are a flat Section partition. At most one Group uses **Show on Timeline**,
+and showing none is valid. **Use Weights** is independent: any number of Groups
+may contribute Weights while hidden. Hiding the shown Group removes its Sections
+and endpoint Pins from the Timeline but does not change Use Weights.
+The stored attribute remains **Section Weighting** whether or not its Group uses
+Weights; the two Group controls never edit it.
 
 Every Group can be renamed. The last Group cannot be removed. Removing another
 Group moves its Sections to the real heir named in the confirmation and result;
@@ -303,7 +306,7 @@ Passing through or releasing early performs ordinary movement.
 
 Chapters are chapter Addresses offered from pasted text, not retained structure.
 They have no persistence, Weight, topology, or traversal identity. A Chapter click
-navigates or establishes its derived extent; Shift/Extend composes it like any
+navigates or establishes its derived extent; Shift/Extend Span composes it like any
 other extent. `Retain` creates an ordinary Pin or Section carrying the offered
 title. `Show on timeline` adds inert marks only: they cannot be clicked, dragged,
 or clustered.
@@ -346,9 +349,9 @@ observation. Changing one setting does not rewrite another dimension.
 | S | Switch End |
 | R | Release |
 | T / Shift+T | Retain Pin / Retain Section |
-| X | Toggle topography for acquired Section, otherwise complete Timeline |
+| X | Relax / Restore Weights for acquired Section, otherwise complete map |
 | F | Focus / Unfocus |
-| Space / Shift+Space | Panorama playback / Center-only Shift playback |
+| Space / Shift+Space | Panorama playback / Fixed or Textured Playback |
 | Alt + compatible operator | Carry the acquired retained object |
 | , / . | Nudge backward / forward |
 | Shift+wheel | Nudge the object under pointer, otherwise acquired operand or Current |
@@ -370,7 +373,7 @@ reader hotkeys work without another Timeline click.
 Every form control has an accessible name and every button declares its type.
 Operator keys are visible and exposed through `aria-keyshortcuts`. Contextual
 disabled states state the missing operand. `aria-pressed` communicates Shift,
-Panorama, Group, and topography-bypass state.
+Panorama, Group, and Weight-relaxation state.
 
 Fine and coarse pointers share visual marks but use different hit geometry.
 Coarse Pin and Section targets are at least 48 pixels. The visible Pin or Section

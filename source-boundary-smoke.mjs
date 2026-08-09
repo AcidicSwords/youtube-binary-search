@@ -211,9 +211,12 @@ assert.equal(byId.has("ripple-address-marker"), false);
 assert.equal(byId.has("ripple-context-window-fill"), false);
 assert.equal(byId.has("traversal-prospect-layer"), false);
 assert.equal(byId.get("timeline").children.length, timelineChildrenBeforeRipple);
-assert.equal(byId.get("cursor-marker").hidden, true);
+assert.equal(byId.get("cursor-marker").hidden, false,
+  "Ripple uses the ordinary Cursor while observation is displaced from Current.");
 await finishLoad("KKKKKKKKKKK", 45);
 assert.equal(currentText(), "Current 0:45");
 assert.equal(byId.get("timeline").children.length, timelineChildrenBeforeRipple);
+assert.equal(byId.get("cursor-marker").hidden, true,
+  "Source replacement clears the old observation Cursor.");
 
 console.log("Source boundary smoke passed: load generations reject stale identity, and Nudge, Step, Context, Playback, Ripple/prospects, Section/Current/Pin/Range drags, Guide identity and weight relaxation cannot cross sources.");

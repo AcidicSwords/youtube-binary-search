@@ -64,7 +64,7 @@ let session = createSession({ duration: 100, current: 50 });
 const retained = saveExtentAsSection(session, { start: 40, end: 60 }, "Panorama reading", "panorama-span");
 assert.equal(retained.changed, true);
 session = retained.session;
-assert.equal(session.model.activeSpan, null, "Retaining a Panorama span must not manufacture a movement Interval.");
+assert.equal(session.model.activeSpan, null, "Retaining a Panorama span must not manufacture a movement Active Span.");
 assert.equal(session.model.guide.sections.length, 1);
 assert.equal(session.model.guide.pins.length, 2);
 assert.equal(session.model.guide.sections[0].provenance, "panorama-span");

@@ -212,8 +212,8 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
   const byId = new Map(elements.map(element => [element.id, element]));
 
   byId.get("context-duration").value = "5";
-  byId.get("section-source").value = "interval";
-  addOption(byId.get("section-source"), "interval", "Active Span");
+  byId.get("section-source").value = "active-span";
+  addOption(byId.get("section-source"), "active-span", "Active Span");
   addOption(byId.get("section-source"), "panorama-span", "Panorama Window");
   addOption(byId.get("panorama-cycle-rate"), "0.25", "0.75\u00d7 / 1.25\u00d7");
 

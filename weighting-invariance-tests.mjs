@@ -1,4 +1,4 @@
-// Section Weight: what it touches and what it cannot.
+// Section Weighting: what it touches and what it cannot.
 //
 // Weight is a spatial scale. It changes Timeline Space and everything derived
 // from Timeline Space, and it changes nothing in source time. This suite states
@@ -65,7 +65,7 @@ function addresses(model) {
   assert.deepEqual(
     addresses(neutral.session.model),
     addresses(weighted.session.model),
-    "Weight must move no Range, Current, Interval, Pin or Section Address."
+    "Weight must move no Range, Current, Active Span, Pin or Section Address."
   );
   assert.equal(
     neutral.session.model.duration,
@@ -208,7 +208,7 @@ function addresses(model) {
   // distance; that is what compression means. So Nudge stopped working inside
   // every compressed Section, at a threshold of ρ > EPSILON / quantum that no
   // reader could have guessed, while the identical Nudge worked with the
-  // Timeline straightened.
+  // Timeline Weights relaxed.
   const nestedAt = (outer, inner) => {
     let session = createSession({ duration: DURATION });
     session = saveExtentAsSection(session, { start: 20, end: 60 }, { label: "outer" }).session;
