@@ -1956,6 +1956,11 @@ kbd {
   .navigation-deck .action-meta { font-size: .65rem; }
 }
 
+/* Keep both lines of a two-digit hour Address intact across system fonts. */
+@container keys (max-width: 312px) {
+  .navigation-deck .action-meta { font-size-adjust: ch-width .57; }
+}
+
 /* Guide is the only retained-structure surface. */
 .guide-panel {
   display: flex;

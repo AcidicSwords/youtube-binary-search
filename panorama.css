@@ -623,6 +623,7 @@
 }
 @container offset (max-width: 102px) {
   .panorama.is-preview .panorama-side-state span { display: none; }
+  .panorama-side-state { font-size-adjust: ch-width .58; }
 }
 
 
