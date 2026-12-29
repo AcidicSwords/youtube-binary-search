@@ -1,6 +1,7 @@
 // DOM projection layer. It derives presentation from state and does not own semantic transactions.
+import { setProperty, setAttribute } from "./dom.js";
 import { chapterTitle } from "./chapters.js";
-import { formatTime, formatRange, sectionDisplayName } from "./format.js";
+import { formatTime, formatClock, formatRange, sectionDisplayName } from "./format.js";
 // Re-exported so the presentation layer stays the single import site for text
 // formatting, while the kernel takes them from the shared module directly.
 export { formatTime, formatRange };
@@ -8,8 +9,8 @@ import {
   EPSILON,
   clamp,
   contains,
+  sameAddress,
   getTargets,
-  classifyRetainedRefineRelation,
   getActionRanges,
   refineBlockReason,
   NEIGHBORHOOD_BASIS
@@ -18,15 +19,14 @@ import {
   PIN_KIND,
   SECTION_WEIGHTING_VALUES,
   DEFAULT_GROUP_ID,
-  findPinAt,
   getPin,
-  orderedPins,
+  sectionsByPin,
   partitionGuidePins,
   groupIsShown,
-  sectionWeightIsUsed,
   sectionIsVisible,
-  sectionsForPin,
   resolveSection,
+  selectedSectionForSpan,
+  selectedPinExtent,
   groupDeletionPlan,
   previousPin,
   nextPin,
@@ -34,12 +34,12 @@ import {
   clusterPinsByPixels
 } from "./guide.js";
 import {
-  projectionForModel,
   timelineAllocationFactor
 } from "./timeline-projection.js";
 import {
   TRANSPORT_KIND,
-  isTransportActive
+  isTransportActive,
+  playbackPosition
 } from "./transport.js";
 import {
   STEP_DISTANCE_MODE,
@@ -47,6 +47,7 @@ import {
   focusOwnsRangeBoundaries,
   effectiveStepDistance,
   projectPlayback,
+  refineActiveSpanRelation,
   previewTransition
 } from "./session.js";
 import { YOUTUBE_STATE } from "./youtube.js";
@@ -72,30 +73,31 @@ function formatTimelineAllocationFactor(projectedExtent, sourceExtent) {
   if (factor === null || Math.abs(factor - 1) <= TIMELINE_ALLOCATION_TOLERANCE) {
     return null;
   }
-  return `${Number(factor.toFixed(3))}×`;
+  // Keep small allocations distinct and keep a near-neutral value off
+  // 1×. Nine characters fit beside a long clock without moving the track on X.
+  const rounded = Number(factor < 0.1 ? factor.toPrecision(3) : factor.toFixed(3));
+  const text = String(rounded === 1 ? Number(factor.toPrecision(7)) : rounded);
+  return `${text.length > 9 ? factor.toExponential(2) : text}×`;
 }
 
 export function formatDuration(seconds) {
   if (!Number.isFinite(seconds)) return "—";
-  const value = Math.max(0, seconds);
-  const formatSeconds = amount => {
-    if (amount < 1) return amount.toFixed(2);
-    if (amount < 10 && !Number.isInteger(amount)) {
-      return amount.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
-    }
-    return String(Number(amount.toFixed(2)));
-  };
-
-  if (value < 60) return `${formatSeconds(value)}s`;
-  const hours = Math.floor(value / 3600);
-  const minutes = Math.floor((value % 3600) / 60);
-  const remainingSeconds = value - hours * 3600 - minutes * 60;
+  // Round once, on the same scale as formatTime, before carrying minutes.
+  const total = Math.max(0, Math.round(seconds * 100));
+  const hours = Math.floor(total / 360_000);
+  const minutes = Math.floor(total / 6_000) % 60;
+  const remainder = (total % 6_000) / 100;
   const parts = [];
   if (hours) parts.push(`${hours}h`);
   if (minutes) parts.push(`${minutes}m`);
-  if (remainingSeconds > 0.005) parts.push(`${formatSeconds(remainingSeconds)}s`);
-  return parts.join(" ") || "0s";
+  if (remainder || !parts.length) {
+    parts.push(`${remainder < 1 ? remainder.toFixed(2) : remainder}s`);
+  }
+  return parts.join(" ");
 }
+
+export const STEP_LIMIT_MESSAGE =
+  `Increase Step distance. This Step covers at most ${formatDuration(EPSILON)} of source time.`;
 
 // `viewStart` is the coordinate the map is drawn from; it defaults to 0, so an
 // unfocused timeline packs exactly as before. Under Focus the drawn window
@@ -114,9 +116,12 @@ export function packTimelineSectionLanes(entries, options = {}) {
     ? Math.min(requestedControlExtent, drawnSpan)
     : requestedControlExtent;
   const controlHalf = controlExtent / 2;
-  const laneEnds = [];
   for (const entry of entries) {
-    const midpoint = (entry.projected.start + entry.projected.end) / 2;
+    const start = Math.max(viewStart, entry.projected.start);
+    const end = Number.isFinite(timelineExtent)
+      ? Math.min(timelineExtent, entry.projected.end)
+      : entry.projected.end;
+    const midpoint = (start + end) / 2;
     const controlCoordinate = Number.isFinite(timelineExtent)
       ? clamp(
           midpoint,
@@ -124,62 +129,59 @@ export function packTimelineSectionLanes(entries, options = {}) {
           Math.max(viewStart + controlHalf, timelineExtent - controlHalf)
         )
       : midpoint;
-    const visualStart = Math.min(
-      entry.projected.start,
-      controlCoordinate - controlHalf
-    );
-    const visualEnd = Math.max(
-      entry.projected.end,
-      controlCoordinate + controlHalf
-    );
-    let lane = laneEnds.findIndex(end =>
-      visualStart > end + EPSILON
-    );
-    if (lane < 0) lane = laneEnds.length;
-    laneEnds[lane] = Math.max(
-      laneEnds[lane] ?? Number.NEGATIVE_INFINITY,
-      visualEnd
-    );
-    entry.lane = lane;
+    const visualStart = Math.min(start, controlCoordinate - controlHalf);
+    const visualEnd = Math.max(end, controlCoordinate + controlHalf);
     entry.controlCoordinate = controlCoordinate;
+    entry.control = { start: visualStart, end: visualEnd };
+    entry.wire = { start, end };
   }
-  return { entries, laneCount: laneEnds.length };
+  // Keep the held control under the pointer while the other wires pack
+  // around it. Unrelated controls may still share its lane at either end.
+  const held = options.grip && entries.find(entry => entry.section.id === options.grip.id);
+  const ends = Array(held ? options.grip.lanes : 0).fill(-Infinity);
+  for (const entry of entries) {
+    const { start, end } = entry.control;
+    let lane = entry === held ? options.grip.lane : ends.findIndex((last, i) =>
+      start > last && (!held || i !== options.grip.lane
+        || end < held.control.start || start > held.control.end)
+    );
+    if (lane < 0) lane = ends.length;
+    ends[lane] = end;
+    entry.lane = lane;
+  }
+  return { entries, laneCount: ends.length };
 }
 
 export function projectedSectionMidpointFraction(section, projection) {
-  if (!section || !projection?.sourceToTimeline) return 0.5;
-  const start = projection.sourceToTimeline(section.start);
-  const end = projection.sourceToTimeline(section.end);
-  const midpoint = projection.sourceToTimeline(section.midpoint);
-  const width = end - start;
-  if (!(width > EPSILON)) return 0.5;
-  return clamp((midpoint - start) / width, 0, 1);
+  if (!section || !projection) return 0.5;
+  if (!projection.withinView(section.midpoint)) return null;
+  const start = Math.max(projection.viewExtent.start, section.start);
+  const end = Math.min(projection.viewExtent.end, section.end);
+  const width = projection.timelineDistance(start, end);
+  if (!(width > 0)) return 0.5;
+  return clamp(projection.timelineDistance(start, section.midpoint) / width, 0, 1);
 }
 
 export function projectChapterExtent(chapter, projection) {
-  if (!chapter || !projection?.sourceToTimeline || !(projection.viewSpan > 0)) return null;
+  if (!chapter || !(projection?.viewSpan > 0)) return null;
   const sourceStart = Number.isFinite(chapter.start) ? chapter.start : chapter.time;
   const sourceEnd = Number.isFinite(chapter.end) ? chapter.end : sourceStart;
   if (!Number.isFinite(sourceStart) || !Number.isFinite(sourceEnd)) return null;
-  const projectedStart = projection.sourceToTimeline(Math.min(sourceStart, sourceEnd));
-  const projectedEnd = projection.sourceToTimeline(Math.max(sourceStart, sourceEnd));
-  if (projectedEnd < projection.viewStart - EPSILON
-    || projectedStart > projection.viewEnd + EPSILON) return null;
-  const start = clamp(projectedStart, projection.viewStart, projection.viewEnd);
-  const end = clamp(projectedEnd, projection.viewStart, projection.viewEnd);
+  const start = Math.max(projection.viewExtent.start, Math.min(sourceStart, sourceEnd));
+  const end = Math.min(projection.viewExtent.end, Math.max(sourceStart, sourceEnd));
+  if (end < start) return null;
   return {
-    start,
-    end,
-    left: clamp(projection.coordinateToFraction(start), 0, 1),
-    width: Math.max(0, projection.coordinateToFraction(end)
-      - projection.coordinateToFraction(start))
+    start: projection.sourceToTimeline(start),
+    end: projection.sourceToTimeline(end),
+    left: projection.sourceToFraction(start),
+    width: projection.timelineDistance(start, end) / projection.viewSpan
   };
 }
 
 export function partitionGuideSections(groups, sections) {
   const sourceGroups = Array.isArray(groups) && groups.length
     ? groups
-    : [{ id: DEFAULT_GROUP_ID, label: "Map", weightsEnabled: true }];
+    : [{ id: DEFAULT_GROUP_ID, label: "Group 1", weightsEnabled: true }];
   const blocks = sourceGroups.map(group => ({ group, sections: [] }));
   const byId = new Map(blocks.map(block => [block.group.id, block]));
   const fallback = byId.get(DEFAULT_GROUP_ID) || blocks[0];
@@ -189,34 +191,32 @@ export function partitionGuideSections(groups, sections) {
   return blocks;
 }
 
-export function createView({ document, getState, getPlayerTime, minRangeSeconds }) {
+// The map and the three players follow the very same Ghost Candidate.
+// A scan never substitutes its preview for the accepted Session.
+export function presentationModel({ ghostGesture: ghost, session }) {
+  return ghost?.changed ? ghost.previewSession.model : session.model;
+}
+
+export function createView({ document, getState, getPlayerTime, getProjection: timelineProjection, minRangeSeconds }) {
   const elements = Object.fromEntries(
     [...document.querySelectorAll("[id]")].map(node => [node.id, node])
   );
 
-  let previewAction = null;
-  let previewSectionId = null;
-  let previewPinId = null;
-  let renderedPinKey = "";
+  let previewTarget = null;
+  let previewRow;
+  let previewWire;
+  let renderedTimeline = null;
   let renderedClusters = [];
+  let wireMarks = new Map();
+  let markedSection;
+  let markedPins;
+  let markedSelection;
   let pinClusterTrigger = null;
 
   const state = () => getState();
   const model = () => state().session.model;
-  const presentationModel = () => {
-    const accepted = model();
-    const ghost = state().ghostGesture;
-    if (!ghost?.changed) return accepted;
-    return {
-      ...accepted,
-      neighborhood: ghost.previewNeighborhood || accepted.neighborhood,
-      activeSpan: ghost.previewActiveSpan ?? null
-    };
-  };
-  const resolution = () => presentationModel().neighborhood;
   const range = () => model().range;
   const guide = () => model().guide;
-  const interval = () => presentationModel().activeSpan;
   const focusedSectionId = () => (
     model().focus?.kind === "active-span"
       ? null
@@ -240,12 +240,21 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     return section?.label?.trim() || "Section";
   }
 
+  // The open Guide row can differ from the Pin or Section in hand.
+  // Only a Section scopes X. A Pin still owns Carry and Nudge.
+  function timelineSelectionText(section) {
+    const { timelineSelection, guideSelection } = state();
+    const pin = timelineSelection?.kind === "pin" ? getPin(guide(), timelineSelection.id) : null;
+    if (!section && !pin) return guideSelection ? "None" : "";
+    const label = (section || pin).label?.trim();
+    if (label) return `${section ? "Section" : "Pin"} “${label}”`;
+    return section ? sectionDisplayName(section) : `Pin ${formatTime(pin.t)}`;
+  }
+
   function pinLabel(pin) {
     if (pin?.stopKind === "range-boundary") return pin.label;
     if (pin.label?.trim()) return pin.label.trim();
-    const references = sectionsForPin(guide(), pin.id)
-      .map(section => resolveSection(guide(), section))
-      .filter(Boolean);
+    const references = ownersOf(pin);
     // A derived name says what this Pin is, never when it is. The Address is a
     // field of its own, and a title that carries the range repeats it and then
     // truncates -- the one thing a Pin exists to save you from remembering.
@@ -292,21 +301,33 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     return actions;
   }
 
-  function timelineProjection() {
-    if (state().rangeDragProjection) return state().rangeDragProjection;
-    if (state().guideDrag?.moved && state().guideDrag.projection) {
-      return state().guideDrag.projection;
-    }
-    // The view measures with the same effective projection the operators do.
-    // A bypassed map drawn straight while Step still counted stored Weight
-    // would put every landing point somewhere other than where it was drawn.
-    return projectionForModel(model(), {
-      weightRelaxation: state().weightRelaxation ?? null
-    });
+  // Each field retains its own unsubmitted draft while playback redraws
+  // the controls. The next change event belongs to the settings handler.
+  function numberField(id) {
+    const field = elements[id];
+    let editing = false;
+    field.addEventListener("input", () => { editing = true; });
+    field.addEventListener("change", () => { editing = false; });
+    field.addEventListener("blur", () => { editing = false; });
+    return value => {
+      if (!editing && field.value !== String(value)) field.value = String(value);
+    };
   }
 
+  const stepFractions = document.querySelectorAll("[data-step-fraction]");
+  const showInner = numberField("panorama-inner-offset");
+  const showOuter = numberField("panorama-outer-offset");
+  const showNudge = numberField("nudge-distance");
+  const showStep = numberField("step-distance");
+
+  let statusScrolled = false;
+  elements.status.addEventListener("scroll", () => {
+    statusScrolled = elements.status.scrollTop > 0;
+  });
+
   function setStatus(message, isError = false) {
-    elements.status.textContent = message;
+    setProperty(elements.status, "textContent", message);
+    if (statusScrolled) elements.status.scrollTop = 0;
     elements.status.classList.toggle("error", isError);
   }
 
@@ -318,16 +339,16 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   function percent(time) {
     const projection = timelineProjection();
     if (!(projection.viewSpan > 0)) return 0;
-    const raw = clamp(
-      projection.coordinateToFraction(projection.sourceToTimeline(time)) * 100,
-      0,
-      100
-    );
+    const raw = clamp(projection.sourceToFraction(time) * 100, 0, 100);
     return Math.round(raw * 1_000_000) / 1_000_000;
   }
 
   function setMarkerPosition(element, time) {
-    element.style.left = `${percent(time)}%`;
+    const position = percent(time);
+    element.style.left = `${position}%`;
+    if (element === elements["current-marker"]) {
+      setStyleProperty(element, "--label-position", `${position}cqw`);
+    }
   }
 
   function setSegment(element, start, end) {
@@ -345,17 +366,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     }
   }
 
-  function timelineSectionLaneHeight() {
-    return document.defaultView?.matchMedia?.("(pointer: coarse)")?.matches
-      ? COARSE_TIMELINE_SECTION_LANE_HEIGHT
-      : TIMELINE_SECTION_LANE_HEIGHT;
-  }
-
-  function timelinePinClusterGap() {
-    return document.defaultView?.matchMedia?.("(pointer: coarse)")?.matches
-      ? COARSE_TIMELINE_PIN_HIT_SIZE
-      : TIMELINE_PIN_HIT_SIZE;
-  }
+  const pointer = document.defaultView?.matchMedia?.("(pointer: coarse)");
+  pointer?.addEventListener?.("change", renderTimelinePins);
 
   // One exact Address control: a compact field flanked by the shared Nudge
   // increments. Rows compose these; they do not each carry their own chrome.
@@ -377,7 +389,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   // endpoints are Pins -- editing one here edits that Pin -- so the label says
   // so and goes there, rather than leaving the reader to find it by Address in
   // a list ordered by Address.
-  function addressControl(kind, id, label, address, { revealPinId = null } = {}) {
+  function addressControl(kind, id, label, { revealPinId = null } = {}) {
     const field = document.createElement("span");
     field.className = "guide-address";
     let name;
@@ -398,8 +410,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     input.size = 7;
     input.dataset.addressInput = kind;
     input.dataset.addressId = id;
-    input.value = formatTime(address);
-    input.setAttribute("aria-label", `${label} Address; timecode or seconds`);
+    input.setAttribute("aria-label", `${label === "Address" ? label : label + " Address"} in seconds or timecode`);
     field.append(
       name,
       nudgeButton(kind, id, -1, label),
@@ -413,8 +424,9 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const trigger = pinClusterTrigger;
     pinClusterTrigger = null;
     trigger?.setAttribute?.("aria-expanded", "false");
-    elements["pin-cluster-menu"].hidden = true;
-    elements["pin-cluster-menu"].replaceChildren();
+    const menu = elements["pin-cluster-menu"];
+    setProperty(menu, "hidden", true);
+    if (menu.children.length) menu.replaceChildren();
     if (options.restoreFocus && trigger?.isConnected !== false) {
       trigger?.focus?.({ preventScroll: true });
     }
@@ -429,16 +441,15 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     pinClusterTrigger = trigger || null;
     pinClusterTrigger?.setAttribute?.("aria-expanded", "true");
     menu.replaceChildren();
+    let focusTarget;
     for (const pin of cluster.pins) {
       const row = document.createElement("div");
       row.className = "pin-cluster-row";
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("role", "menuitem");
+      if (!focusTarget || options.focusPinId === pin.id) focusTarget = button;
       button.dataset.pinGo = pin.id;
-      if (pinClusterTrigger?.dataset?.clusterIndex !== undefined) {
-        button.dataset.clusterIndex = pinClusterTrigger.dataset.clusterIndex;
-      }
       const label = document.createElement("span");
       label.textContent = pinLabel(pin);
       const time = document.createElement("time");
@@ -458,7 +469,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       // Goes to it. Splitting that into a choose button plus a separate drag
       // handle was a grammar this interface uses nowhere else.
       button.dataset.pinDrag = pin.id;
-      button.title = sectionsForPin(guide(), pin.id).length === 1
+      button.title = ownersOf(pin).length === 1
         ? `${pinLabel(pin)} at ${formatTime(pin.sourceT ?? pin.t)}; click to go, drag to move — pause over another Pin, then release to link`
         : `${pinLabel(pin)} at ${formatTime(pin.sourceT ?? pin.t)}; click to go, drag to move`;
       button.append(label, time);
@@ -473,71 +484,66 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       Math.max(6, width - estimatedWidth - 6)
     )}px`;
     menu.hidden = false;
-    const focusTarget = options.focusPinId
-      ? menu.querySelector?.(`[data-pin-go="${options.focusPinId}"]`)
-      : null;
-    (focusTarget || menu.querySelector?.("button"))
-      ?.focus?.({ preventScroll: true });
+    focusTarget?.focus?.({ preventScroll: true });
+    if (focusTarget && menu.clientHeight) {
+      const top = focusTarget.offsetTop;
+      const bottom = top + focusTarget.offsetHeight;
+      if (top < menu.scrollTop) menu.scrollTop = top;
+      else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+    }
   }
 
   const clusterAt = index => renderedClusters[index] || null;
 
-  function invalidateTimelinePins() {
-    renderedPinKey = "";
+  // X can merge Pins. Carry can reorder whole clusters. Neither changes
+  // which Pin the reader chose, even if two now share an Address.
+  function focusTimelinePin(id, member = true) {
+    const index = renderedClusters.findIndex(group => group.pins.some(pin => pin.id === id));
+    if (index < 0) return;
+    const cluster = clusterAt(index);
+    const trigger = elements["pin-lane"].children[index];
+    if (member && cluster.pins.length > 1) {
+      openPinClusterMenu(cluster, trigger, { focusPinId: id });
+    } else trigger.focus?.({ preventScroll: true });
   }
 
-  // One colour, one meaning. A Section's colour is its identity; topography is
-  // drawn in the topography colours below, and the two never borrow from each
-  // other.
-  //
-  // Identity has one requirement, which a palette of six could not meet: two
-  // Sections must not look alike. The seventh Section repeated the first, and
-  // on a busy map that is worse than no colour at all, because a repeat reads
-  // as a relationship. Walking the colour circle by the golden angle puts any
-  // number of Sections as far apart as they can be — successive values never
-  // land near each other, and the sequence never revisits a hue it has used.
-  //
-  // The hue comes from the Section's own identity and nothing else, so it never
-  // changes because a neighbour was added, deleted, reordered or reweighted.
-  // The angle is walked over the Guide's own order, not over a hash of the id.
-  // Hashing gives an arbitrary hue per Section, and arbitrary hues clump — seven
-  // Sections drew three separate oranges. The golden angle only guarantees
-  // spread when it is applied to a sequence, so the sequence is the position in
-  // `guide.sections`, which is creation order and is never re-sorted: moving a
-  // Section, reweighting it, renaming it or regrouping it all leave its colour
-  // alone. Deleting one is the single edit that reassigns later hues.
+  // Assign hues by creation order. Keep the assignment for the life of this
+  // source, including a Section removed and then brought back with Undo.
   const GOLDEN_ANGLE_DEGREES = 137.507764;
   const UNKNOWN_SECTION_COLOR = "hsl(210 12% 72%)";
+  const sectionHues = new Map();
+  let indexedGuide = null;
+  let sectionIndex;
 
-  let sectionHueKey = "";
-  let sectionHues = new Map();
-
-  function sectionHueMap() {
-    const entries = (guide()?.sections || [])
-      .map(entry => resolveSection(guide(), entry))
-      .filter(Boolean);
-    const key = entries.map(section => section.id).join("|");
-    if (key !== sectionHueKey) {
-      sectionHueKey = key;
-      sectionHues = new Map(entries.map((section, index) => [
-        section.id,
-        (index * GOLDEN_ANGLE_DEGREES) % 360
-      ]));
+  // The Timeline and Guide read the same ordered endpoint relations. Session
+  // edits replace the Guide. Neither watching nor moving Current rebuilds it.
+  function guideIndex() {
+    const source = guide();
+    if (source === indexedGuide) return sectionIndex;
+    if (source.videoId !== indexedGuide?.videoId) sectionHues.clear();
+    for (const { id } of source.sections) {
+      if (!sectionHues.has(id)) {
+        sectionHues.set(id, (25 + sectionHues.size * GOLDEN_ANGLE_DEGREES) % 360);
+      }
     }
-    return sectionHues;
+    const sections = sortedSections(source);
+    const owners = sectionsByPin(source, sections);
+    indexedGuide = source;
+    sectionIndex = { sections, owners, pinPartition: partitionGuidePins(source, owners) };
+    return sectionIndex;
   }
 
+  const ownersOf = pin => guideIndex().owners.get(pin.id) || [];
+
   function sectionColor(sectionId) {
-    const hue = sectionHueMap().get(sectionId);
+    const hue = sectionHues.get(sectionId);
     if (hue === undefined) return UNKNOWN_SECTION_COLOR;
-    // Fixed saturation and lightness keep every Section equally legible against
-    // the dark map, so hue is the only thing that varies and the only thing a
-    // reader has to tell apart.
-    return `hsl(${hue.toFixed(1)} 70% 66%)`;
+    // Equal perceptual lightness keeps even the blue wires visible at rest.
+    return `oklch(79% 0.14 ${hue.toFixed(1)})`;
   }
 
   // Temporal Topography has its own two colours, and they are not identity's. The
-  // atmosphere band and the Guide row tints are built from this one table so a
+  // Weight Gradient and Guide row tints are built from this one table so a
   // compressed Section reads the same wherever it is drawn.
   const WEIGHT_COLORS = {
     neutral: [143, 163, 189],
@@ -548,25 +554,85 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   const rgba = ([red, green, blue], alpha) =>
     `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 
-  function formatRulerTime(seconds) {
-    return formatTime(seconds).replace(/\.000$/, "");
+  // The ruler and the next press invert the same position. A wire grip
+  // may lie outside Range, so its translation reads the full map.
+  function timeFromPointer(clientX, constrainToRange = true) {
+    const { left, width } = elements.timeline.getBoundingClientRect();
+    if (!(width > 0)) return model().neighborhood.C;
+    const source = timelineProjection().fractionToSource((clientX - left) / width);
+    const bounds = range();
+    return constrainToRange && contains(bounds, source, EPSILON)
+      ? clamp(source, bounds.start, bounds.end) : source;
   }
 
-  function renderTimelineRuler(projection) {
+  const pointerTick = document.createElement("span");
+  const pointerTime = document.createElement("time");
+  pointerTick.className = "ruler-address";
+  pointerTick.appendChild(pointerTime);
+  pointerTick.hidden = true;
+  let rulerX = null;
+  let scaleLabels = [];
+
+  // Allow seven pixels per monospace character and clamp either edge
+  // as CSS does. Do this without a layout read on each pointer move.
+  function rulerBounds(x, characters, padding = 0) {
+    const width = characters * 7 + 2 * padding;
+    const left = clamp(x - width / 2, 0, measuredWidth - width);
+    return { left, right: left + width };
+  }
+
+  // Remember the pixel, never the Address. Relax, Restore and Focus can
+  // all change which part of the source is under a stationary hand.
+  function readRuler(clientX) {
+    if (clientX === null && rulerX === null) return;
+    rulerX = clientX;
+    showRulerAddress(clientX === null ? null : timeFromPointer(clientX));
+  }
+
+  // A grip already owns an exact Address. Use it even if a limit stops
+  // the object before the pointer, or Shift changes the gain.
+  function showRulerAddress(source) {
+    const visible = contains(range(), source);
+    setProperty(pointerTick, "hidden", !visible);
+    let bounds;
+    if (visible) {
+      const position = percent(source);
+      const text = formatClock(source);
+      pointerTick.style.left = `${position}%`;
+      setStyleProperty(pointerTick, "--label-position", `${position}cqw`);
+      setProperty(pointerTime, "textContent", text);
+      bounds = rulerBounds(position * measuredWidth / 100, text.length, 5);
+    }
+    for (const { label, left, right } of scaleLabels) {
+      setProperty(label, "hidden", visible && left < bounds.right + 4 && right > bounds.left - 4);
+    }
+  }
+
+  const rangeMarks = document.createElement("span");
+  const rangeEdges = [["start", "Start"], ["end", "End"]].map(([key, name]) => {
+    const mark = document.createElement("span");
+    mark.className = "timeline-range-guide";
+    const label = document.createElement("time");
+    label.className = "timeline-range-label";
+    return { key, name, mark, label };
+  });
+
+  function renderTimelineRuler(projection, width) {
     const ruler = elements["timeline-ruler"];
     if (!ruler) return;
     ruler.replaceChildren();
-    const width = Math.max(320, elements.timeline.clientWidth || 1);
-    const divisions = clamp(Math.floor(width / 112), 4, 10);
+    scaleLabels = [];
+    const divisions = clamp(Math.floor(width / 116), 2, 10);
     for (let index = 0; index <= divisions; index += 1) {
-      const coordinate = projection.fractionToCoordinate(index / divisions);
-      const source = projection.timelineToSource(coordinate);
+      const source = projection.fractionToSource(index / divisions);
       const tick = document.createElement("span");
       tick.className = "timeline-ruler-tick";
       if (index === 0 || index === divisions) tick.classList.add("edge");
+      if (index === divisions) tick.classList.add("end");
       tick.style.left = `${index / divisions * 100}%`;
       const label = document.createElement("time");
-      label.textContent = formatRulerTime(source);
+      label.textContent = formatTime(source);
+      scaleLabels.push({ label, ...rulerBounds(width * index / divisions, label.textContent.length) });
       tick.appendChild(label);
       ruler.appendChild(tick);
       if (index < divisions) {
@@ -577,86 +643,86 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       }
     }
 
-    // A Range boundary is only worth labelling where the ruler does not already
-    // answer it. The ruler spans the drawn extent, so whenever Range reaches
-    // that edge its guide would print the same Address the edge tick prints,
-    // one on top of the other.
-    for (const [role, source] of [
-      ["start", range().start],
-      ["end", range().end]
-    ]) {
-      const drawnEdge = role === "start"
-        ? projection.viewExtent.start
-        : projection.viewExtent.end;
-      if (Math.abs(source - drawnEdge) <= EPSILON) continue;
-      const boundary = document.createElement("span");
-      boundary.className = `timeline-range-guide ${role}`;
-      boundary.style.left = `${percent(source)}%`;
-      const label = document.createElement("time");
-      label.textContent = `${role === "start" ? "Start" : "End"} ${formatRulerTime(source)}`;
-      boundary.appendChild(label);
-      ruler.appendChild(boundary);
-    }
+    ruler.append(rangeMarks, pointerTick);
   }
 
-  function weightInfluence(section, coordinate, projection) {
-    const projected = projection.projectExtent(section);
-    if (!projected) return 0;
-    const midpoint = projection.sourceToTimeline(section.midpoint);
-    const halfSpan = Math.max(
-      (projected.end - projected.start) / 2,
-      projection.fractionToDistance(0.002)
-    );
-    const bleed = Math.max(
-      projection.fractionToDistance(0.018),
-      halfSpan * 0.55
-    );
-    const spanRatio = clamp(
-      (projected.end - projected.start)
-      / Math.max(projection.viewSpan, EPSILON),
-      0,
-      1
-    );
-    // Weight is distributed across the Section's projected footprint. A broad
-    // Section therefore reads as a diffuse field; a narrow one concentrates the
-    // same signed topography around its midpoint.
-    const dilution = clamp(1 / Math.sqrt(1 + spanRatio * 5), 0.38, 1);
-    const distance = Math.abs(coordinate - midpoint);
-    if (distance <= halfSpan) {
-      const centerRelation = 1 - distance / halfSpan;
-      return dilution * (0.42 + 0.58 * centerRelation * centerRelation);
+  // The scale stays still when a Range handle moves. Only interior
+  // boundaries need marks. The edge ticks already name the others.
+  function renderRangeMarks(projection, width) {
+    const marks = [];
+    const labels = [];
+    for (const { key, name, mark, label } of rangeEdges) {
+      const source = range()[key];
+      if (source === projection.viewExtent[key]) continue;
+      const position = percent(source);
+      mark.style.left = `${position}%`;
+      marks.push(mark);
+      labels.push({ position, text: `${name} ${formatTime(source)}`, label });
     }
-    if (distance >= halfSpan + bleed) return 0;
-    const fade = 1 - (distance - halfSpan) / bleed;
-    return dilution * 0.42 * fade * fade * (3 - 2 * fade);
+    const [first, last] = labels;
+    if (last && (last.position - first.position) * width / 100
+      < (first.text.length + last.text.length) * 6.5 + 12) {
+      first.text += ` · ${last.text}`;
+      first.position = (first.position + last.position) / 2;
+      labels.pop();
+    }
+    for (const { position, text, label } of labels) {
+      label.style.left = `${position}%`;
+      setStyleProperty(label, "--label-position", `${position}cqw`);
+      setProperty(label, "textContent", text);
+      marks.push(label);
+    }
+    placeChildren(rangeMarks, marks);
+    readRuler(state().videoLoaded ? rulerX : null);
   }
 
-  function renderTemporalTopography(projection) {
-    const field = elements["topography-layer"];
-    if (!field) return;
-    field.replaceChildren();
-    // Atmosphere and geometry consume the same compiled contributors. Reading
+  // Compile each profile once. Its footprint is bounded by the projected
+  // endpoints, even when another Weight stretches one half of the Section.
+  function weightInfluence(section, projection) {
+    const start = projection.sourceToFraction(section.start);
+    const end = projection.sourceToFraction(section.end);
+    const midpoint = (start + end) / 2;
+    const halfSpan = Math.max((end - start) / 2, 0.002);
+    const bleed = Math.max(0.018, halfSpan * 0.55);
+    const spanRatio = clamp(end - start, 0, 1);
+    const amplitude = Math.log2(section.weighting) / Math.sqrt(1 + spanRatio * 5);
+    return coordinate => {
+      const distance = Math.abs(coordinate - midpoint);
+      if (distance <= halfSpan) {
+        const centerRelation = 1 - distance / halfSpan;
+        return amplitude * (0.42 + 0.58 * centerRelation * centerRelation);
+      }
+      if (distance >= halfSpan + bleed) return 0;
+      const fade = 1 - (distance - halfSpan) / bleed;
+      return amplitude * 0.42 * fade * fade * (3 - 2 * fade);
+    };
+  }
+
+  function renderTemporalTopography(projection, width, previous) {
+    const topographyLayer = elements["topography-layer"];
+    if (!topographyLayer) return;
+    let [weightGradient, sourceTimeGrid] = topographyLayer.children;
+    if (!weightGradient) {
+      weightGradient = document.createElement("span");
+      sourceTimeGrid = document.createElement("span");
+      sourceTimeGrid.className = "source-time-grid";
+      topographyLayer.append(weightGradient, sourceTimeGrid);
+    }
+    // Weight Gradient and geometry consume the same compiled contributors. Reading
     // raw Guide weights here would leave colour behind after geometry had been
-    // straightened and would make the map contradict itself.
-    const sections = projection.weightContributors;
-    const atmosphere = document.createElement("span");
-    atmosphere.className = "weight-gradient";
+    // relaxed and would make the map contradict itself.
+    const profiles = projection.weightContributors.map(section => weightInfluence(section, projection));
+    weightGradient.className = "weight-gradient";
     const samples = 80;
+    const minimumContrast = 0.04;
     const stops = [];
     let compression = false;
     let expansion = false;
     for (let index = 0; index <= samples; index += 1) {
       const ratio = index / samples;
-      const coordinate = projection.fractionToCoordinate(ratio);
-      const signedDensity = sections.reduce(
-        (sum, section) =>
-          sum
-          + Math.log2(section.weighting)
-          * weightInfluence(section, coordinate, projection),
-        0
-      );
-      const compressed = signedDensity < -EPSILON;
-      const expanded = signedDensity > EPSILON;
+      const signedDensity = profiles.reduce((sum, influence) => sum + influence(ratio), 0);
+      const compressed = signedDensity < -minimumContrast;
+      const expanded = signedDensity > minimumContrast;
       compression ||= compressed;
       expansion ||= expanded;
       const strength = compressed
@@ -671,30 +737,29 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           : rgba(WEIGHT_COLORS.neutral, 0);
       stops.push(`${color} ${ratio * 100}%`);
     }
-    if (compression) atmosphere.classList.add("has-compression");
-    if (expansion) atmosphere.classList.add("has-expansion");
-    atmosphere.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
+    if (compression) weightGradient.classList.add("has-compression");
+    if (expansion) weightGradient.classList.add("has-expansion");
+    weightGradient.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
 
-    const sourceGridLines = document.createElement("span");
-    sourceGridLines.className = "source-time-grid";
-    const sourceGridLineCount = clamp(
-      Math.round(Math.max(1, elements.timeline.clientWidth || 1) / 13),
-      48,
-      112
-    );
-    // SourceGridLines mark equal source increments, so uneven spacing reads directly
-    // as compression or expansion. They span whatever source extent is drawn.
-    const sourceGridRange = projection.viewExtent.end - projection.viewExtent.start;
-    for (let index = 1; index < sourceGridLineCount; index += 1) {
-      const gridLine = document.createElement("i");
-      const source = projection.viewExtent.start + sourceGridRange * index / sourceGridLineCount;
-      gridLine.style.left = `${
-        clamp(projection.coordinateToFraction(projection.sourceToTimeline(source)), 0, 1)
-        * 100
-      }%`;
-      sourceGridLines.appendChild(gridLine);
+    // Every line travels from the previous position of the same source
+    // instant. Entering lines begin just beyond the visible map.
+    const { start, end } = projection.viewExtent;
+    const count = clamp(Math.round(width / 65), 5, 22) * 5;
+    const key = `${state().sourceGeneration}:${start}:${end}:${count}`;
+    const rebuild = sourceTimeGrid.dataset.samples !== key;
+    const from = rebuild && previous && previous.width === width
+      && previous.generation === state().sourceGeneration && previous.projection.viewSpan > 0
+      ? previous.projection : null;
+    if (rebuild) {
+      sourceTimeGrid.dataset.samples = key;
+      sourceTimeGrid.replaceChildren(...Array.from({ length: count - 1 }, () => document.createElement("i")));
     }
-    field.append(atmosphere, sourceGridLines);
+    for (let index = 1; index < count; index += 1) {
+      const source = start + (end - start) * index / count;
+      const line = sourceTimeGrid.children[index - 1];
+      if (from) setStyleProperty(line, "--origin", `${clamp(from.sourceToFraction(source), -0.04, 1.04) * 100}%`);
+      setStyleProperty(line, "--position", `${projection.sourceToFraction(source) * 100}%`);
+    }
   }
 
   // Chapters drawn on the map, and nothing more than drawn. A Chapter is a candidate
@@ -704,13 +769,12 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
   // pointer handler reads: hit-testing, drag acquisition and Pin clustering
   // all work from those, and inheriting one of them would make a Chapter
   // traversable by a rendering decision rather than by the user retaining it.
-  // Returns whether anything was drawn, so the lanes below can make room.
   function renderTimelineChapters(projection) {
     const lane = elements["chapter-lane"];
-    if (!lane) return false;
+    if (!lane) return;
     lane.replaceChildren();
     const chapters = state().chaptersShownOnTimeline ? state().chapters || [] : [];
-    if (!chapters.length) return false;
+    if (!chapters.length) return;
     // A chapter title may only occupy the map up to where the next one begins.
     // Capping each at a fixed width let neighbours closer than that cap overlap
     // into one unreadable run of words, which is worse than showing fewer names.
@@ -735,43 +799,73 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       name.style.maxWidth = `${Math.max(0, room * 100)}%`;
       lane.appendChild(name);
     }
-    return lane.children.length > 0;
   }
 
-  function renderTimelineSections(projection, sectionLaneHeight) {
+  // A change of scale or Address moves a wire. Its controls and relations
+  // belong to the Section and survive for as long as it stays on the map.
+  function createWire(id) {
+    const body = document.createElement("button");
+    body.type = "button";
+    body.className = "timeline-section-body";
+    body.dataset.sectionGo = id;
+    const color = sectionColor(id);
+    setStyleProperty(body, "--section-color", color);
+    const span = document.createElement("span");
+    span.className = "timeline-section-span";
+    span.setAttribute("aria-hidden", "true");
+    body.appendChild(span);
+    const midpoint = document.createElement("i");
+    midpoint.className = "timeline-section-midpoint";
+    const lines = {};
+    for (const role of ["start", "midpoint", "end"]) {
+      const line = document.createElement("span");
+      line.className = `timeline-section-relation ${role}`;
+      setStyleProperty(line, "--section-color", color);
+      lines[role] = line;
+    }
+    return { body, span, midpoint, lines, marks: [body, span, ...Object.values(lines)] };
+  }
+
+  function placeChildren(parent, children, keepOrder = false) {
+    if (parent.children.length !== children.length
+      || children.some((node, index) =>
+        keepOrder ? node.parentElement !== parent : parent.children[index] !== node)) {
+      parent.replaceChildren(...children);
+    }
+  }
+
+  let sectionScroll = 0;
+  let wireGrip;
+  function renderTimelineSections(projection, sectionLaneHeight, timelineWidth, drag) {
     const sectionLane = elements["section-lane"];
     if (!sectionLane) return;
-    sectionLane.replaceChildren();
-    renderTimelineRuler(projection);
-    renderTemporalTopography(projection);
-    const timelineWidth = Math.max(1, elements.timeline.clientWidth || 1);
+    const connections = elements["section-relations"];
+    const relations = [];
+    const wires = new Map();
+    const bodies = [];
 
-    const entries = sortedSections(guide())
-      .filter(section => sectionIsVisible(guide(), section))
+    const entries = guideIndex().sections
+      .filter(section => sectionIsVisible(guide(), section) && projection.overlapsView(section))
       .map(section => ({
         section,
-        projected: projection.projectExtent(section)
+        projected: {
+          start: projection.sourceToFraction(section.start),
+          end: projection.sourceToFraction(section.end)
+        }
       }))
-      .filter(entry =>
-        entry.projected
-        && entry.projected.end - entry.projected.start > EPSILON
-        // Only what the map actually draws. Outside Focus this excludes
-        // nothing; inside it, unfocused Sections would otherwise pile up
-        // against the edges at coordinates the viewer cannot reach.
-        && entry.projected.end > projection.viewStart - EPSILON
-        && entry.projected.start < projection.viewEnd + EPSILON
-      )
       .sort((first, second) =>
         first.projected.start - second.projected.start
         || first.projected.end - second.projected.end
       );
 
+    const id = drag?.kind === "section" ? drag.id : drag?.sectionId;
+    const held = id && wireMarks.get(id);
+    if (!held) wireGrip = null;
+    else if (!wireGrip) wireGrip = { id, lane: held.lane, lanes: held.lanes };
     const packedSections = packTimelineSectionLanes(entries, {
-      timelineExtent: projection.viewEnd,
-      viewStart: projection.viewStart,
-      controlExtent: projection.fractionToDistance(
-        TIMELINE_SECTION_HIT_WIDTH / timelineWidth
-      )
+      grip: wireGrip,
+      timelineExtent: 1,
+      controlExtent: Math.max(TIMELINE_SECTION_HIT_WIDTH, sectionLaneHeight) / timelineWidth
     });
     // The relationship band is bounded. Overlap creates lanes without limit, and
     // an unbounded band moved the whole workspace down by a lane per overlap --
@@ -786,6 +880,9 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const bandLanes = Math.min(laneCount, TIMELINE_SECTION_MAX_LANES);
     const sectionBandHeight = Math.max(30, 8 + bandLanes * sectionLaneHeight);
     const overflowing = laneCount > TIMELINE_SECTION_MAX_LANES;
+    const opening = overflowing && !sectionLane.classList.contains("is-overflowing");
+    const focusedWire = !state().guideDrag && document.activeElement;
+    let restored = clamp(sectionScroll, 0, (laneCount - bandLanes) * sectionLaneHeight);
     sectionLane.classList.toggle("is-overflowing", overflowing);
     setStyleProperty(
       elements.timeline,
@@ -795,217 +892,230 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const pinTop = 17;
     const trackTop = 44;
     const rulerTop = trackTop + 58;
-    const chapterBand = renderTimelineChapters(projection) ? 15 : 0;
-    const sectionTop = rulerTop + 38 + chapterBand;
+    const chapterBand = elements["chapter-lane"]?.children.length ? 15 : 0;
+    const sectionTop = rulerTop + 42 + chapterBand;
     const timelineHeight = sectionTop + sectionBandHeight + 4;
     setStyleProperty(elements.timeline, "--track-top", `${trackTop}px`);
     setStyleProperty(elements.timeline, "--ruler-top", `${rulerTop}px`);
     setStyleProperty(elements.timeline, "--pin-top", `${pinTop}px`);
-    setStyleProperty(elements.timeline, "--chapter-top", `${rulerTop + 34}px`);
+    setStyleProperty(elements.timeline, "--chapter-top", `${rulerTop + 38}px`);
     setStyleProperty(elements.timeline, "--section-top", `${sectionTop}px`);
     setStyleProperty(elements.timeline, "--timeline-height", `${timelineHeight}px`);
 
-    for (const entry of packedSections.entries) {
-      const { section, projected, lane } = entry;
-      const color = sectionColor(section.id);
-      const selected = state().timelineSelection?.kind === "section"
-        && state().timelineSelection.id === section.id;
-      const leftFraction = clamp(projection.coordinateToFraction(projected.start), 0, 1);
-      const rightFraction = clamp(projection.coordinateToFraction(projected.end), 0, 1);
-      const left = leftFraction * 100;
-      const width = (rightFraction - leftFraction) * 100;
-      const span = document.createElement("span");
-      span.className = "timeline-section-span";
-      if (selected) span.classList.add("retained-selected");
-      setStyleProperty(span, "--section-color", color);
-      span.setAttribute("aria-hidden", "true");
-      const midpointNode = document.createElement("i");
-      midpointNode.className = "timeline-section-midpoint";
-      setStyleProperty(
-        midpointNode,
-        "--section-midpoint",
-        `${projectedSectionMidpointFraction(section, projection) * 100}%`
-      );
-      span.appendChild(midpointNode);
-
-      const body = document.createElement("button");
-      body.type = "button";
-      body.className = "timeline-section-body";
-      body.dataset.sectionGo = section.id;
-      body.style.left = `${left}%`;
-      body.style.width = `${width}%`;
-      setStyleProperty(body, "--section-color", color);
-      setStyleProperty(body, "--section-offset", `${lane * sectionLaneHeight}px`);
-      if (selected) body.classList.add("retained-selected");
-      // The wire itself is the acquisition surface. Pressing near its Start or
-      // End drags that endpoint Pin; pressing its middle translates the whole
-      // Section. No extra node chrome is drawn over the map.
-      body.setAttribute(
-        "aria-label",
-        `${sectionLabel(section)}, ${formatRange(section)}; click to work from this extent, drag its ends to move an endpoint Pin or its middle to translate it`
-      );
-      body.title = `${sectionLabel(section)} · click to work from this extent · drag the ends or the middle`;
-      // The visible wire belongs to its control. Keeping one geometry owner
-      // prevents a click on what looks like a Section from falling through to Go.
-      body.appendChild(span);
-
-      const sectionY = sectionTop + lane * sectionLaneHeight + 10;
-      const midpointCoordinate = projection.sourceToTimeline(section.midpoint);
-      const relationPoints = [
-        ["start", projected.start, pinTop + 7],
-        ["midpoint", midpointCoordinate, trackTop + 30],
-        ["end", projected.end, pinTop + 7]
-      ];
-      for (const [role, coordinate, relationTop] of relationPoints) {
-        const relation = document.createElement("span");
-        relation.className = `timeline-section-relation ${role}`;
-        if (selected) relation.classList.add("retained-selected");
-        relation.style.left = `${
-          clamp(projection.coordinateToFraction(coordinate), 0, 1) * 100
-        }%`;
-        relation.style.top = `${relationTop}px`;
-        relation.style.height = `${Math.max(0, sectionY - relationTop)}px`;
-        setStyleProperty(relation, "--section-color", color);
-        relation.setAttribute("aria-hidden", "true");
-        sectionLane.appendChild(relation);
+    for (const { section, wire, control, lane } of packedSections.entries) {
+      const controlWidth = control.end - control.start;
+      if (!(controlWidth > 0)) continue;
+      const nodes = wireMarks.get(section.id) || createWire(section.id);
+      const { body, span, midpoint, lines } = nodes;
+      nodes.lane = lane;
+      nodes.lanes = laneCount;
+      body.classList.toggle("is-dragging", nodes === held);
+      if (nodes === held) {
+        setProperty(body.dataset, "grip", drag.kind === "section" ? "midpoint" : section.startPinId === drag.id ? "start" : "end");
+      } else if (body.dataset.grip) delete body.dataset.grip;
+      wires.set(section.id, nodes);
+      bodies.push(body);
+      // Repacking can move the focused wire to another lane without
+      // moving DOM focus. Reveal just that lane, without scrolling the page.
+      if (body === focusedWire && overflowing) {
+        const y = lane * sectionLaneHeight;
+        restored = clamp(restored, y - (bandLanes - 1) * sectionLaneHeight, y);
       }
-      sectionLane.appendChild(body);
+      // The Timeline is the width reference even when the lane has a scrollbar.
+      const unit = overflowing ? "cqw" : "%";
+      body.style.left = `${control.start * 100}${unit}`;
+      body.style.width = `${controlWidth * 100}${unit}`;
+      body.style.top = `${4 + lane * sectionLaneHeight}px`;
+      body.classList.toggle("continues-before", section.start < projection.viewExtent.start);
+      body.classList.toggle("continues-after", section.end > projection.viewExtent.end);
 
+      // The control remains easy to hit even when its true footprint is tiny.
+      span.style.left = `${(wire.start - control.start) / controlWidth * 100}%`;
+      span.style.width = `${(wire.end - wire.start) / controlWidth * 100}%`;
+      const fraction = projectedSectionMidpointFraction(section, projection);
+      if (fraction !== null) {
+        setStyleProperty(midpoint, "--section-midpoint", `${fraction * 100}%`);
+        if (!span.children.length) span.appendChild(midpoint);
+      } else if (span.children.length) {
+        span.replaceChildren();
+      }
+      const name = sectionLabel(section);
+      if (nodes.name !== name || nodes.start !== section.start || nodes.end !== section.end) {
+        nodes.name = name;
+        nodes.start = section.start;
+        nodes.end = section.end;
+        body.setAttribute("aria-label",
+          `${name}, ${formatRange(section)}; click to work from this extent, drag its ends to move an endpoint Pin or its middle to translate it`);
+        setProperty(body, "title", `${name} · click to work from this extent · drag the ends or the middle`);
+      }
+      const offset = 4 + (lane + 0.5) * sectionLaneHeight;
+      for (const [role, address, top] of [
+        ["start", section.start, pinTop + 7],
+        ["midpoint", section.midpoint, trackTop + 30],
+        ["end", section.end, pinTop + 7]
+      ]) {
+        if (!projection.withinView(address)) continue;
+        const relation = lines[role];
+        relation.style.left = `${percent(address)}%`;
+        relation.style.top = `${top}px`;
+        relations.push({ relation, offset, top });
+      }
     }
+
+    wireMarks = wires;
+    // Keep the controls mounted as wires cross. Restore source order
+    // for keyboard navigation as soon as the gesture settles.
+    placeChildren(sectionLane, bodies, drag);
+    placeChildren(connections, relations.map(item => item.relation), drag);
+
+    // Only the controls scroll. Their connections reach up into the fixed map.
+    function alignConnections(scroll) {
+      sectionScroll = scroll;
+      for (const { relation, offset, top } of relations) {
+        const y = offset - scroll;
+        setProperty(relation, "hidden", y < 0 || y > sectionBandHeight);
+        if (!relation.hidden) relation.style.height = `${sectionTop + y - top}px`;
+      }
+    }
+    sectionLane.onscroll = overflowing ? () => alignConnections(sectionLane.scrollTop) : null;
+    // A browser can restore the previous scroll position when overflow
+    // returns. Set even zero on that first layout, including a new source.
+    if (opening || sectionScroll !== restored) sectionLane.scrollTop = restored;
+    alignConnections(restored);
   }
 
+  // Acquisition and alignment change the emphasis, never the geometry.
+  // Keep the wire, its hit area and its connecting lines together.
+  function markTimelineSelection() {
+    const { timelineSelection, selectedPinIds } = state();
+    if (markedSelection === timelineSelection && markedPins === selectedPinIds) return;
+    markedSelection = timelineSelection;
+    markedPins = selectedPinIds;
+    const section = timelineSelection?.kind === "section"
+      ? wireMarks.get(timelineSelection.id) : null;
+    if (markedSection !== section) {
+      for (const node of markedSection?.marks || []) node.classList.remove("retained-selected");
+      for (const node of section?.marks || []) node.classList.add("retained-selected");
+      markedSection = section;
+    }
+    renderedClusters.forEach(({ pins }, index) => {
+      const button = elements["pin-lane"].children[index];
+      button.classList.toggle("extent-selected", pins.some(pin => selectedPinIds.includes(pin.id)));
+      button.classList.toggle("retained-selected", timelineSelection?.kind === "pin"
+        && pins.some(pin => pin.id === timelineSelection.id));
+    });
+  }
+
+  // The four layers use the same width. Ask layout once after a resize,
+  // never between writes to the ruler, grid, Pins and wires.
+  let measuredWidth;
   function renderTimelinePins() {
-    const width = Math.max(1, elements.timeline.clientWidth || 1);
-    const sectionLaneHeight = timelineSectionLaneHeight();
-    const pinClusterGap = timelinePinClusterGap();
-    setStyleProperty(elements.timeline, "--pin-hit-size", `${pinClusterGap}px`);
+    measuredWidth ||= elements.timeline.clientWidth;
+    const width = Math.max(1, measuredWidth || 1);
+    const coarse = pointer?.matches;
+    const sectionLaneHeight = coarse ? COARSE_TIMELINE_SECTION_LANE_HEIGHT : TIMELINE_SECTION_LANE_HEIGHT;
+    const pinClusterGap = coarse ? COARSE_TIMELINE_PIN_HIT_SIZE : TIMELINE_PIN_HIT_SIZE;
     const activeRange = range();
     const projection = timelineProjection();
-    const pins = orderedPins(guide())
+    const { guideDrag, chaptersShownOnTimeline, chapters, sourceGeneration } = state();
+    const previous = renderedTimeline;
+    const next = {
+      projection, width, sectionLaneHeight, pinClusterGap, source: guide(), generation: sourceGeneration,
+      start: activeRange.start, end: activeRange.end,
+      drag: guideDrag?.moved ? guideDrag : null,
+      snap: guideDrag?.snapTargetPinId, armed: guideDrag?.snapArmed,
+      chapters: chaptersShownOnTimeline ? chapters : null
+    };
+    if (previous && Object.keys(next).every(key => previous[key] === next[key])) {
+      markTimelineSelection();
+      return;
+    }
+    renderedTimeline = next;
+    // A retained drag keeps the opening projection. Move the objects
+    // against that fixed grid until release commits the new Weight field.
+    const reproject = previous?.projection !== projection || previous.width !== width;
+    const chaptersChanged = previous?.chapters !== next.chapters;
+    if (reproject) {
+      renderTemporalTopography(projection, width, previous);
+      renderTimelineRuler(projection, width);
+    }
+    if (reproject || previous.start !== next.start || previous.end !== next.end) {
+      renderRangeMarks(projection, width);
+    }
+    if (reproject || chaptersChanged) renderTimelineChapters(projection);
+    markedPins = markedSelection = null;
+    const restore = rememberControl(elements.timeline);
+    setStyleProperty(elements.timeline, "--pin-hit-size", `${pinClusterGap}px`);
+    const pins = guideIndex().pinPartition.visible
       .filter(pin => contains(activeRange, pin.t))
       .map(pin => ({
         ...pin,
         sourceT: pin.t,
-        // Clustering happens in drawn-map units, so coordinates are expressed
-        // relative to the drawn window rather than to the whole map.
-        t: projection.sourceToTimeline(pin.t) - projection.viewStart
+        t: projection.sourceToFraction(pin.t)
       }));
-    const sectionKey = sortedSections(guide())
-      .map(section =>
-        `${section.id}:${section.start}:${section.end}:${section.weighting}:${section.label}`
-        + `:${sectionIsVisible(guide(), section) ? "v" : "h"}`
-        + `:${sectionWeightIsUsed(guide(), section) ? "a" : "i"}`
-      )
-      .join(",");
-    const selectedKey = [
-      state().timelineSelection?.kind,
-      state().timelineSelection?.id,
-      ...(state().selectedPinIds || [])
-    ].join(":");
-    const pinKey = pins
-      .map(pin =>
-        `${pin.id}:${pin.t}:${pin.label}:${pin.kind}:${sectionsForPin(guide(), pin.id).length}`
-      )
-      .join(",");
-    const intervalKey = interval()
-      ? `${interval().start}:${interval().end}`
-      : "none";
-    const snapKey = `${state().guideDrag?.snapTargetPinId || "none"}:${
-      state().guideDrag?.snapArmed === true ? "armed" : "candidate"
-    }`;
-    const chapterKey = state().chaptersShownOnTimeline
-      ? (state().chapters || []).map(chapter =>
-          `${chapter.time}:${chapter.end}:${chapter.label || ""}`
-        ).join(",")
-      : "off";
-    const key = `${activeRange.start}|${activeRange.end}|${width}|${sectionLaneHeight}|${pinClusterGap}|${projection.viewStart}:${projection.viewEnd}|${sectionKey}|${selectedKey}|${intervalKey}|${snapKey}|${pinKey}|${chapterKey}`;
-    if (key === renderedPinKey) return;
-    renderedPinKey = key;
     const clusterDrag = state().guideDrag?.origin === "cluster-menu";
     if (!clusterDrag) closePinClusterMenu();
-    elements["pin-lane"].replaceChildren();
-    renderTimelineSections(projection, sectionLaneHeight);
-    renderedClusters = clusterPinsByPixels(
-      pins,
-      projection.viewSpan,
-      width,
-      pinClusterGap
-    );
+    const lane = elements["pin-lane"];
+    const before = renderedClusters;
+    if (reproject || chaptersChanged || previous.source !== next.source
+      || previous.drag !== next.drag || previous.sectionLaneHeight !== sectionLaneHeight) {
+      renderTimelineSections(projection, sectionLaneHeight, width, next.drag);
+    }
+    // During capture the moving Pin stays visible at its own Address,
+    // including the instant it meets another Pin. Regroup on release.
+    const held = next.drag?.kind === "pin" && pins.find(pin => pin.id === next.drag.id);
+    renderedClusters = clusterPinsByPixels(held ? pins.filter(pin => pin !== held) : pins, 1, width, pinClusterGap);
+    if (held) {
+      renderedClusters.push({ pins: [held], x: held.t * width });
+      renderedClusters.sort((a, b) => a.x - b.x);
+    }
 
-    renderedClusters.forEach((cluster, index) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "timeline-pin";
-      button.style.left = `${(cluster.x / width) * 100}%`;
-      if (cluster.pins.length === 1) {
-        const pin = cluster.pins[0];
-        button.dataset.pinGo = pin.id;
-        const endpointSections = sectionsForPin(guide(), pin.id)
-          .map(section => resolveSection(guide(), section))
-          .filter(Boolean);
-        const references = endpointSections.length;
-        setStyleProperty(button, "--pin-weight", String(Math.min(3, references)));
-        if (endpointSections.length) {
-          button.classList.add("section-endpoint-pin");
-          // A Pin can end more than one Section, and only one colour fits on it.
-          // It takes the earliest-starting Section rather than whichever the
-          // lookup happened to return first, so a shared endpoint is drawn the
-          // same way from either side of the map and does not change colour when
-          // an unrelated Section is added.
-          const owner = endpointSections.reduce((first, candidate) =>
-            candidate.start < first.start ? candidate : first
-          );
-          setStyleProperty(button, "--endpoint-color", sectionColor(owner.id));
+    // Moving an Address need not replace its control. Reuse only while
+    // the exact same Pins still share this position in the ordered lane.
+    const buttons = renderedClusters.map(({ pins, x }, index) => {
+      const previous = before[index]?.pins;
+      const stable = previous?.length === pins.length
+        && pins.every((pin, i) => pin.id === previous[i].id);
+      const button = stable ? lane.children[index] : document.createElement("button");
+      const shared = pins.length > 1;
+      if (!stable) {
+        button.type = "button";
+        button.className = "timeline-pin";
+        if (shared) {
+          button.classList.add("cluster");
+          button.dataset.clusterIndex = String(index);
+          button.setAttribute("aria-haspopup", "menu");
+          button.setAttribute("aria-expanded", "false");
+          const count = document.createElement("span");
+          count.className = "timeline-pin-count";
+          count.textContent = String(pins.length);
+          button.appendChild(count);
+          button.setAttribute("aria-label", `Choose among ${pins.length} nearby Pins`);
+        } else {
+          button.dataset.pinGo = pins[0].id;
         }
-        if (state().selectedPinIds?.includes(pin.id)) {
-          button.classList.add("extent-selected");
-        }
-        if (
-          state().timelineSelection?.kind === "pin"
-          && state().timelineSelection.id === pin.id
-        ) button.classList.add("retained-selected");
-        if (pin.id === state().guideDrag?.snapTargetPinId) {
-          button.classList.add("snap-target");
-          if (state().guideDrag?.snapArmed) button.classList.add("snap-armed");
-        }
-        const description = `${pinLabel(pin)} at ${formatTime(pin.sourceT)}; click to move Current here, drag to move the Pin${references === 1 ? ", pause over another Pin and release to link" : ""}`;
-        button.setAttribute("aria-label", description);
-        button.title = description;
-      } else {
-        button.classList.add("cluster");
-        if (
-          state().timelineSelection?.kind === "pin"
-          && cluster.pins.some(pin => pin.id === state().timelineSelection.id)
-        ) button.classList.add("retained-selected");
-        if (
-          cluster.pins.some(pin => state().selectedPinIds?.includes(pin.id))
-        ) button.classList.add("extent-selected");
-        if (
-          cluster.pins.some(pin => pin.id === state().guideDrag?.snapTargetPinId)
-        ) {
-          button.classList.add("snap-target");
-          if (state().guideDrag?.snapArmed) button.classList.add("snap-armed");
-        }
-        const references = cluster.pins.reduce(
-          (total, pin) => total + sectionsForPin(guide(), pin.id).length,
-          0
-        );
-        setStyleProperty(button, "--pin-weight", String(Math.min(3, references)));
-        button.dataset.clusterIndex = String(index);
-        button.setAttribute("aria-haspopup", "menu");
-        button.setAttribute("aria-expanded", "false");
-        const count = document.createElement("span");
-        count.className = "timeline-pin-count";
-        count.textContent = String(cluster.pins.length);
-        button.appendChild(count);
-        const description = `Choose among ${cluster.pins.length} nearby Pins`;
-        button.setAttribute("aria-label", description);
-        button.title = cluster.pins
-          .map(pin => `${pinLabel(pin)} — ${formatTime(pin.sourceT ?? pin.t)}`)
-          .join("\n");
       }
-      elements["pin-lane"].appendChild(button);
+      button.style.left = `${(x / width) * 100}%`;
+      const snap = pins.some(pin => pin.id === next.snap);
+      button.classList.toggle("is-dragging", pins[0] === held);
+      button.classList.toggle("snap-target", snap);
+      button.classList.toggle("snap-armed", snap && next.armed);
+      const references = pins.reduce((n, pin) => n + ownersOf(pin).length, 0);
+      setStyleProperty(button, "--pin-weight", String(Math.min(3, references)));
+      if (shared) {
+        setProperty(button, "title", pins.map(pin => `${pinLabel(pin)} — ${formatTime(pin.sourceT)}`).join("\n"));
+      } else {
+        const pin = pins[0];
+        // Shared endpoints take the earliest Section in Guide order.
+        button.classList.toggle("section-endpoint-pin", references > 0);
+        if (references) setStyleProperty(button, "--endpoint-color", sectionColor(ownersOf(pin)[0].id));
+        const description = `${pinLabel(pin)} at ${formatTime(pin.sourceT)}; click to move Current here, drag to move the Pin${references === 1 ? ", pause over another Pin and release to link" : ""}`;
+        setAttribute(button, "aria-label", description);
+        setProperty(button, "title", description);
+      }
+      return button;
     });
+    placeChildren(lane, buttons);
     if (clusterDrag) {
       const moved = getPin(guide(), state().guideDrag.id);
       const menuButton = elements["pin-cluster-menu"].querySelector?.(
@@ -1016,65 +1126,77 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         : null;
       if (moved && time) time.textContent = formatTime(moved.t);
     }
+    markTimelineSelection();
+    restore?.();
   }
 
-  // Guide rendering replaces whole lists, which detaches whatever the reader is
-  // holding. An increment control that repeats while held is gone after the
-  // first rebuild its own edit causes: the hold ends, the keyboard loses its
-  // place, and a screen reader loses the row it was on. Identity survives the
-  // rebuild even though the node does not, so focus is restored by naming the
-  // control rather than by keeping the element.
-  function focusSignature(element) {
-    if (!element || element === document.body) return null;
-    const data = element.dataset || {};
-    for (const key of [
-      "nudgeTarget",
-      "addressInput",
-      "sectionWeighting",
-      "sectionGroup",
-      "sectionGo",
-      "pinGo",
-      "chapterGo",
-      "groupToggle",
-      "renameGroup",
-      "deleteGroup"
-    ]) {
-      if (data[key] === undefined) continue;
-      return [
-        key,
-        data[key],
-        data.addressId || "",
-        data.nudgeDirection || "",
-        data.groupState || ""
-      ].join("|");
+  // Guide and Timeline can both name the same Pin or Section. Restore the
+  // same control on the same surface, even if its position changed.
+  function rememberControl(surface) {
+    const held = document.activeElement;
+    if (!held?.dataset || !surface.contains?.(held) || held.id) return null;
+    const data = held.dataset;
+    // A cluster is a consequence of scale. A focused Pin still owns
+    // Enter and Space if a change of scale moves it into or out of one.
+    if (surface === elements.timeline && (data.pinGo || data.clusterIndex !== undefined)) {
+      const id = data.pinGo ?? clusterAt(data.clusterIndex)?.pins[0]?.id;
+      return () => {
+        if (document.activeElement === held || state().guideDrag) return;
+        focusTimelinePin(id, Boolean(data.pinGo));
+      };
     }
-    return element.id ? `id|${element.id}` : null;
-  }
-
-  function findBySignature(signature) {
-    if (!signature) return null;
-    const [key, value, addressId, direction, groupState] = signature.split("|");
-    if (key === "id") return document.getElementById(value) || null;
+    const key = [
+      "nudgeTarget", "addressInput", "revealPin", "sectionWeighting",
+      "sectionGroup", "sectionGo", "pinGo", "chapterGo", "groupToggle",
+      "renameGroup", "deleteGroup", "focusControl", "renameSection", "deleteSection",
+      "renamePin", "deletePin", "unlinkSectionEndpoint"
+    ].find(name => data[name] !== undefined);
+    if (!key) return null;
     const attribute = key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
-    const candidates = document.querySelectorAll?.(`[data-${attribute}]`) || [];
-    for (const candidate of candidates) {
-      const data = candidate.dataset || {};
-      if (data[key] !== value) continue;
-      if (addressId && (data.addressId || "") !== addressId) continue;
-      if (direction && (data.nudgeDirection || "") !== direction) continue;
-      if (groupState && (data.groupState || "") !== groupState) continue;
-      return candidate;
-    }
-    return null;
+    return () => {
+      // replaceChildren can reattach the same node after blurring it.
+      if (held === document.activeElement) return;
+      const controls = surface.querySelectorAll?.(`[data-${attribute}]`) || [];
+      for (const control of controls) {
+        if ([key, "nudgeId", "addressId", "nudgeDirection", "groupState"].every(
+          name => control.dataset[name] === data[name]
+        )) {
+          control.focus?.({ preventScroll: true });
+          return;
+        }
+      }
+    };
   }
 
   function renderGuide() {
-    const held = focusSignature(document.activeElement);
+    const restore = rememberControl(elements["guide-panel"]);
     renderGuideLists();
-    if (!held) return;
-    if (focusSignature(document.activeElement) === held) return;
-    const restored = findBySignature(held);
-    restored?.focus?.({ preventScroll: true });
+    restore?.();
+  }
+
+  // Reveal the expanded row once, within its own scroll surface. Playback
+  // ticks and later repaints must not pull the list away from the reader.
+  let revealedSelection;
+  function revealGuideSelection() {
+    const { guideSelection, guideDrag, guideTab } = state();
+    if (!guideSelection || guideDrag || guideSelection === revealedSelection
+      || elements["guide-panel"].inert || guideTab !== `${guideSelection.kind}s`) return;
+    const panel = elements[`guide-${guideTab}-panel`];
+    const row = panel?.querySelector?.(".guide-item.retained-selected");
+    if (!row || !panel.clientHeight) return;
+    // An observation can repaint before the newly selected row has mounted.
+    if (row.dataset[`${guideSelection.kind}PreviewId`] !== guideSelection.id) return;
+    revealedSelection = guideSelection;
+    const bounds = panel.getBoundingClientRect();
+    // A short viewport may fit only part of the editor. Keep the field
+    // being operated on in sight in that case.
+    let item = row.getBoundingClientRect();
+    if (item.height + 12 > bounds.height && row.contains(document.activeElement)) {
+      item = document.activeElement.getBoundingClientRect();
+    }
+    const top = item.top - bounds.top - 6;
+    const bottom = item.bottom - bounds.bottom + 6;
+    panel.scrollTop += top < 0 || item.height + 12 > bounds.height ? top : Math.max(0, bottom);
   }
 
   // A render may not re-enter itself.
@@ -1106,11 +1228,222 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     }
   }
 
+  function sectionTime(section) {
+    return [formatRange(section), formatDuration(section.end - section.start),
+      `${section.weighting}×`].join(" · ");
+  }
+
+  function pinTime(pin, references) {
+    const suffix = references ? ` · anchors ${references} Section${references === 1 ? "" : "s"}` : "";
+    return formatTime(pin.t) + suffix;
+  }
+
+  // Guide identity owns the rows. Navigation only changes their marks
+  // and the one open editor. Relax Weights changes the profile geometry.
+  let rows;
+  function sameGuideOrder({ sections, pinPartition: { visible, hidden } }) {
+    const pins = visible.concat(hidden);
+    return rows.sections.length === sections.length && rows.pins.length === pins.length
+      && rows.sections.every((row, i) => row.section.id === sections[i].id)
+      && rows.pins.every((row, i) => row.pin.id === pins[i].id);
+  }
+
   function rebuildGuideLists() {
-    const pinPartition = partitionGuidePins(guide());
-    const pins = [...pinPartition.visible, ...pinPartition.hidden];
-    const sections = sortedSections(guide());
+    const { videoLoaded, guideSelection, selectedPinIds, guideDrag, nudgeGesture, chapters, chaptersShownOnTimeline } = state();
+    // A drag holds the list still until release. Nudge can keep the same
+    // rows and buttons even after settlement, unless it changes their order.
+    const nudging = nudgeGesture && nudgeGesture.target.kind !== "current";
+    let moving = guideDrag?.moved;
+    if (!moving && nudging && rows && rows.source !== guide() && sameGuideOrder(guideIndex())) {
+      rows.source = guide();
+      moving = true;
+    }
+    if (!rows || rows.loaded !== videoLoaded || (!moving && rows.source !== guide())) {
+      rows = buildGuideRows();
+    }
+    const sections = moving && new Map(guideIndex().sections.map(section => [section.id, section]));
+    const pins = moving && new Map(guide().pins.map(pin => [pin.id, pin]));
     const focusedId = focusedSectionId();
+    const projection = timelineProjection();
+    const aligned = new Set(selectedPinIds);
+    let editor = null;
+    for (const row of rows.sections) {
+      const { item, fill } = row;
+      const section = (moving && sections.get(row.section.id)) || row.section;
+      const moved = section.start !== row.section.start || section.end !== row.section.end;
+      const selected = guideSelection?.kind === "section" && guideSelection.id === section.id;
+      if (moved) {
+        row.section = section;
+        row.time.textContent = sectionTime(section);
+      }
+      const endpoint = aligned.has(section.startPinId) || aligned.has(section.endPinId);
+      item.classList.toggle("focused", section.id === focusedId);
+      item.classList.toggle("extent-selected", endpoint && !selected);
+      item.classList.toggle("retained-selected", selected);
+      if (selected) editor = row;
+      if (moved || projection !== rows.projection) {
+        // Profiles locate Sections on the full map, including during Focus.
+        const start = projection.sourceToTimeline(section.start);
+        const width = projection.timelineDistance(section.start, section.end);
+        fill.style.left = `${100 * start / projection.timelineExtent}%`;
+        fill.style.width = `${100 * width / projection.timelineExtent}%`;
+      }
+    }
+    for (const row of rows.pins) {
+      const { item } = row;
+      const pin = (moving && pins.get(row.pin.id)) || row.pin;
+      const selected = guideSelection?.kind === "pin" && guideSelection.id === pin.id;
+      if (pin.t !== row.pin.t) {
+        row.pin = pin;
+        row.time.textContent = pinTime(pin, ownersOf(pin).length);
+      }
+      const target = guideDrag?.snapTargetPinId;
+      item.classList.toggle("extent-selected", aligned.has(pin.id));
+      item.classList.toggle("retained-selected", selected);
+      item.classList.toggle("snap-target", pin.id === target);
+      item.classList.toggle("snap-armed", pin.id === target && guideDrag.snapArmed === true);
+      item.classList.toggle("snap-source", Boolean(target) && pin.id === guideDrag.id);
+      if (selected) editor = row;
+    }
+    const openEditor = editor !== rows.editor || focusedId !== rows.focusedId;
+    if (openEditor) {
+      if (rows.editor) rows.editor.item.replaceChildren(rows.editor.header);
+      if (editor?.section) appendSectionEditor(editor, focusedId);
+      if (editor?.pin) appendPinEditor(editor);
+      rows.editor = editor;
+      rows.focusedId = focusedId;
+    }
+    if (editor && (openEditor || moving)) updateEditorAddresses(editor);
+    rows.projection = projection;
+    if (rows.chapters !== chapters || rows.shown !== chaptersShownOnTimeline) {
+      renderChapters();
+      rows.chapters = chapters;
+      rows.shown = chaptersShownOnTimeline;
+    }
+    const composing = state().shiftLayers?.guide === true;
+    setAttribute(elements["extend-span-toggle"], "aria-pressed", composing);
+    elements["extend-span-toggle"].classList.toggle("active", composing);
+    renderTimelinePins();
+  }
+
+  function appendSectionEditor({ item, section }, focusedId) {
+    const actions = document.createElement("div");
+    actions.className = "guide-item-actions";
+    const focus = document.createElement("button");
+    focus.type = "button";
+    focus.className = "guide-action guide-action-focus";
+    focus.dataset.focusControl = section.id;
+    if (section.id === focusedId) {
+      focus.dataset.unfocus = "true";
+      focus.textContent = "Unfocus";
+    } else {
+      focus.dataset.focusSection = section.id;
+      focus.textContent = "Focus";
+    }
+    const weightControl = document.createElement("label");
+    weightControl.className = "guide-section-weighting";
+    const weightLabel = document.createElement("span");
+    weightLabel.textContent = "Weighting";
+    const weightSelect = document.createElement("select");
+    weightSelect.dataset.sectionWeighting = section.id;
+    weightSelect.setAttribute(
+      "aria-label",
+      `Weighting for ${sectionLabel(section)}`
+    );
+    for (const optionWeight of SECTION_WEIGHTING_VALUES) {
+      const option = document.createElement("option");
+      option.value = String(optionWeight);
+      option.textContent = `${optionWeight}×`;
+      weightSelect.appendChild(option);
+    }
+    weightSelect.value = String(section.weighting);
+    weightControl.append(weightLabel, weightSelect);
+    // A Section's Group sits with its Weighting: both say how this Section
+    // takes part in the map, and both are chosen from a fixed set.
+    actions.append(focus, weightControl);
+    if (guide().groups.length > 1) {
+      const groupControl = document.createElement("label");
+      groupControl.className = "guide-section-group";
+      const groupLabel = document.createElement("span");
+      groupLabel.textContent = "Group";
+      const groupSelect = document.createElement("select");
+      groupSelect.dataset.sectionGroup = section.id;
+      for (const group of guide().groups) {
+        const option = document.createElement("option");
+        option.value = group.id;
+        option.textContent = groupDisplayName(group);
+        groupSelect.appendChild(option);
+      }
+      groupSelect.value = section.groupId || DEFAULT_GROUP_ID;
+      groupControl.append(groupLabel, groupSelect);
+      actions.appendChild(groupControl);
+    }
+
+    const addresses = document.createElement("div");
+    addresses.className = "guide-addresses";
+    addresses.append(
+      addressControl("section-start", section.id, "Start", {
+        revealPinId: section.startPin?.id
+      }),
+      addressControl("section-end", section.id, "End", {
+        revealPinId: section.endPin?.id
+      })
+    );
+    item.append(actions, addresses);
+  }
+
+  function appendPinEditor({ item, pin }) {
+    const shared = ownersOf(pin);
+    // Unlink acts on a shared Pin. Name each Section it holds separately.
+    if (shared.length > 1) {
+      const unlinks = document.createElement("div");
+      unlinks.className = "guide-item-actions pin-unlink-actions";
+      for (const section of shared) {
+        const role = section.startPin?.id === pin.id ? "start" : "end";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "guide-action guide-action-link";
+        button.dataset.sectionEndpoint = role;
+        button.dataset.unlinkSectionEndpoint = section.id;
+        unlinks.appendChild(button);
+      }
+      item.append(unlinks);
+    }
+    const addresses = document.createElement("div");
+    addresses.className = "guide-addresses";
+    addresses.append(addressControl("pin", pin.id, "Address"));
+    item.append(addresses);
+  }
+
+  // Keep the held button and the other Address field in place. Unnamed
+  // Sections also use their current extent to identify an Unlink or Group.
+  function updateEditorAddresses({ item, pin, section }) {
+    for (const input of item.querySelectorAll("[data-address-input]")) {
+      const address = pin ? pin.t
+        : input.dataset.addressInput === "section-start" ? section.start : section.end;
+      const title = `${address} seconds`;
+      if (input.title === title) continue;
+      input.title = title;
+      input.value = input.defaultValue = formatTime(address, 3);
+    }
+    if (section) {
+      setAttribute(item.querySelector("[data-section-group]"), "aria-label", `Group for ${sectionDisplayName(section)}`);
+    } else {
+      const buttons = item.querySelectorAll("[data-unlink-section-endpoint]");
+      if (!buttons.length) return;
+      const names = new Map(ownersOf(pin).map(owner => [owner.id, sectionDisplayName(owner)]));
+      for (const button of buttons) {
+        const name = names.get(button.dataset.unlinkSectionEndpoint);
+        setProperty(button, "textContent", `Unlink ${name}`);
+        setProperty(button, "title", `Give ${name} its own ${button.dataset.sectionEndpoint} Pin at this Address; drag it onto another Pin to link again`);
+      }
+    }
+  }
+
+  function buildGuideRows() {
+    const result = { source: guide(), loaded: state().videoLoaded, sections: [], pins: [] };
+    const { sections, owners, pinPartition } = guideIndex();
+    const pins = guide().pins;
     const counts = {
       pins: String(pins.length),
       sections: String(sections.length)
@@ -1131,26 +1464,18 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     if (!state().videoLoaded) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = "Load a video to see its Sections.";
+      empty.textContent = "A Section keeps a passage between two Pins. Load a video to open its Guide.";
       elements["sections-list"].appendChild(empty);
     } else {
       const groupContainers = renderGroupBlocks(sections);
       for (const section of sections) {
-        const startReferences = sectionsForPin(guide(), section.startPin.id).length;
-        const endReferences = sectionsForPin(guide(), section.endPin.id).length;
-        const selected = state().guideSelection?.kind === "section"
-          && state().guideSelection.id === section.id;
-        const endpointSelected = state().selectedPinIds?.some(id =>
-          id === section.startPin.id || id === section.endPin.id
-        );
+        const startReferences = owners.get(section.startPinId).length;
+        const endReferences = owners.get(section.endPinId).length;
         const item = document.createElement("article");
         item.className = "guide-item section-item";
         item.dataset.sectionPreviewId = section.id;
-        if (section.id === focusedId) item.classList.add("focused");
         if (section.weighting < 1 - EPSILON) item.classList.add("compressed");
         else if (section.weighting > 1 + EPSILON) item.classList.add("expanded");
-        if (selected) item.classList.add("retained-selected");
-        if (endpointSelected && !selected) item.classList.add("extent-selected");
         setStyleProperty(item, "--section-color", sectionColor(section.id));
 
         const main = document.createElement("button");
@@ -1160,31 +1485,19 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         const title = document.createElement("span");
         title.className = "guide-item-title";
         title.textContent = sectionLabel(section);
+        title.title = title.textContent;
         const time = document.createElement("span");
         time.className = "guide-item-time";
-        // Extent first: it is what a Section is. Then how much of it, then how
-        // much map it takes. The weight word is dropped because the factor
-        // already states both its direction and its size.
-        time.textContent = [
-          formatRange(section),
-          formatDuration(section.end - section.start),
-          `${section.weighting}×`
-        ].join(" · ");
+        time.textContent = sectionTime(section);
         const profile = document.createElement("span");
         profile.className = "guide-section-profile";
-        profile.title = `${sectionLabel(section)} across the complete timeline; drag it on the Timeline to translate it`;
+        profile.title = `${sectionLabel(section)} on the full weighted Timeline`;
         profile.setAttribute("aria-hidden", "true");
-        setStyleProperty(profile, "--profile-start", `${percent(section.start)}%`);
-        setStyleProperty(
-          profile,
-          "--profile-width",
-          `${Math.max(0, percent(section.end) - percent(section.start))}%`
-        );
         setStyleProperty(profile, "--start-weight", String(Math.min(3, startReferences)));
         setStyleProperty(profile, "--end-weight", String(Math.min(3, endReferences)));
-        profile.appendChild(Object.assign(document.createElement("span"), {
-          className: "guide-section-profile-fill"
-        }));
+        const fill = document.createElement("span");
+        fill.className = "guide-section-profile-fill";
+        profile.appendChild(fill);
         main.append(title, time, profile);
         const header = document.createElement("div");
         header.className = "guide-item-header";
@@ -1193,77 +1506,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           guideTitleActions("section", section.id, sectionLabel(section))
         );
 
-        const actions = document.createElement("div");
-        actions.className = "guide-item-actions";
-        const focus = document.createElement("button");
-        focus.type = "button";
-        focus.className = "guide-action guide-action-focus";
-        if (section.id === focusedId) {
-          focus.dataset.unfocus = "true";
-          focus.textContent = "Unfocus";
-        } else {
-          focus.dataset.focusSection = section.id;
-          focus.textContent = "Focus";
-        }
-        const weightControl = document.createElement("label");
-        weightControl.className = "guide-section-weighting";
-        const weightLabel = document.createElement("span");
-        weightLabel.textContent = "Weight";
-        const weightSelect = document.createElement("select");
-        weightSelect.dataset.sectionWeighting = section.id;
-        weightSelect.setAttribute(
-          "aria-label",
-          `${sectionLabel(section)} timeline weight`
-        );
-        for (const optionWeight of SECTION_WEIGHTING_VALUES) {
-          const option = document.createElement("option");
-          option.value = String(optionWeight);
-          option.textContent = `${optionWeight}×`;
-          weightSelect.appendChild(option);
-        }
-        weightSelect.value = String(section.weighting);
-        weightControl.append(weightLabel, weightSelect);
-        // A Section's Group sits with its Weight: both say how this Section
-        // takes part in the map, and both are chosen from a fixed set.
-        const groupControl = document.createElement("label");
-        groupControl.className = "guide-weight";
-        const groupLabel = document.createElement("span");
-        groupLabel.textContent = "Group";
-        const groupSelect = document.createElement("select");
-        groupSelect.dataset.sectionGroup = section.id;
-        for (const group of guide().groups || []) {
-          const option = document.createElement("option");
-          option.value = group.id;
-          option.textContent = groupDisplayName(group);
-          groupSelect.appendChild(option);
-        }
-        groupSelect.value = section.groupId || "group-default";
-        groupControl.append(groupLabel, groupSelect);
-        actions.append(focus, weightControl, groupControl);
-
-        // Exact topology and numeric editing on one line. Guide no longer
-        // duplicates the Timeline's spatial drag system, and it no longer
-        // repeats the same extent as three separate stacked editors.
-        const addresses = document.createElement("div");
-        addresses.className = "guide-addresses";
-        // Duration is already stated on the row's own line; repeating it beside
-        // the End field made the same fact appear twice in one card.
-        addresses.append(
-          addressControl("section-start", section.id, "Start", section.start, {
-            revealPinId: section.startPin?.id
-          }),
-          addressControl("section-end", section.id, "End", section.end, {
-            revealPinId: section.endPin?.id
-          })
-        );
-
         item.append(header);
-        // One rule for every Guide row: a row is expanded exactly when it is
-        // the selected object. Participating in the Active Span, being
-        // focused, or being a snap target are conditions worth showing, and
-        // they are shown as highlights — they do not open rows on their own,
-        // because rows that open themselves make selection unreadable.
-        if (selected) item.append(actions, addresses);
+        result.sections.push({ section, item, header, fill, time });
         const destination = groupContainers.get(section.groupId)
           || groupContainers.get(DEFAULT_GROUP_ID)
           || elements["sections-list"];
@@ -1276,15 +1520,13 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       const empty = document.createElement("p");
       empty.className = "empty-state";
       empty.textContent = state().videoLoaded
-        ? "No Pins for this video."
-        : "Load a video to see its Pins.";
+        ? "Press T to retain Current as a Pin."
+        : "A Pin keeps one moment. Load a video to see its Pins.";
       elements["pins-list"].appendChild(empty);
     } else {
       const appendPin = pin => {
-        const references = sectionsForPin(guide(), pin.id).length;
-        const selected = state().guideSelection?.kind === "pin"
-          && state().guideSelection.id === pin.id;
-        const extentSelected = state().selectedPinIds?.includes(pin.id);
+        const shared = owners.get(pin.id);
+        const references = shared.length;
         const item = document.createElement("article");
         item.className = "guide-item pin-item";
         // Hovering a Pin row shows where it is, exactly as hovering a Section
@@ -1292,15 +1534,6 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         // without clicking it is a list, not a guide.
         item.dataset.pinPreviewId = pin.id;
         setStyleProperty(item, "--reference-weight", String(Math.min(3, references)));
-        if (extentSelected) item.classList.add("extent-selected");
-        if (selected) item.classList.add("retained-selected");
-        if (pin.id === state().guideDrag?.snapTargetPinId) {
-          item.classList.add("snap-target");
-          if (state().guideDrag?.snapArmed) item.classList.add("snap-armed");
-        }
-        if (pin.id === state().guideDrag?.id && state().guideDrag?.snapTargetPinId) {
-          item.classList.add("snap-source");
-        }
         const main = document.createElement("button");
         main.type = "button";
         main.className = "guide-item-main";
@@ -1308,17 +1541,10 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         const title = document.createElement("span");
         title.className = "guide-item-title";
         title.textContent = pinLabel(pin);
+        title.title = title.textContent;
         const time = document.createElement("span");
         time.className = "guide-item-time";
-        // Address first, because that is what a Pin is for. The kind is already
-        // in the title, and "unshared" is the ordinary case: only a Pin that
-        // actually anchors Sections has something extra to declare.
-        time.textContent = [
-          formatTime(pin.t),
-          references
-            ? `anchors ${references} Section${references === 1 ? "" : "s"}`
-            : null
-        ].filter(Boolean).join(" · ");
+        time.textContent = pinTime(pin, references);
         main.append(title, time);
         const header = document.createElement("div");
         header.className = "guide-item-header";
@@ -1327,56 +1553,17 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
           guideTitleActions(
             "pin",
             pin.id,
-            pinLabel(pin),
+            title.textContent,
             references
               ? {
-                  deleteTitle: `Delete ${pinLabel(pin)} and dissolve ${references} referencing Section${references === 1 ? "" : "s"} after confirmation`
+                  deleteTitle: `Delete ${title.textContent} and dissolve ${references} referencing Section${references === 1 ? "" : "s"} after confirmation`
                 }
               : {}
           )
         );
 
-        // A Pin has one Address and no extent, so a miniature track showing
-        // where that single point sits is the Temporal Topography redrawn at
-        // useless scale. Position is read and moved on the map; the Guide holds
-        // the exact Address.
-        const addresses = document.createElement("div");
-        addresses.className = "guide-addresses";
-        addresses.append(addressControl("pin", pin.id, "Address", pin.t));
         item.append(header);
-        // Unlink is a Pin operation: it takes one Section off a shared Pin and
-        // gives it its own at the same Address. It used to sit in the Section
-        // row, which meant reading a Section to learn something about a Pin,
-        // and made the shared Pin -- the only object the operation is about --
-        // the one thing not in view. Here the Pin names every Section it holds,
-        // so which one is being taken off is stated rather than inferred.
-        const shared = references > 1
-          ? sectionsForPin(guide(), pin.id)
-            .map(section => resolveSection(guide(), section))
-            .filter(Boolean)
-          : [];
-        if (shared.length) {
-          const unlinks = document.createElement("div");
-          unlinks.className = "guide-item-actions pin-unlink-actions";
-          for (const section of shared) {
-            const role = section.startPin?.id === pin.id ? "start" : "end";
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "guide-action guide-action-link";
-            button.dataset.sectionEndpoint = role;
-            button.dataset.unlinkSectionEndpoint = section.id;
-            // Named by Address, not by the bare title: a Pin holding two
-            // unnamed Sections would otherwise offer two buttons reading
-            // "Unlink Section", which identifies neither. A Guide row states
-            // the Address in a field of its own and so keeps its title bare;
-            // this button has no such field.
-            button.textContent = `Unlink ${sectionDisplayName(section)}`;
-            button.title = `Give ${sectionDisplayName(section)} its own ${role} Pin at this Address; drag it onto another Pin to link again`;
-            unlinks.appendChild(button);
-          }
-          if (selected) item.append(unlinks);
-        }
-        if (selected) item.append(addresses);
+        result.pins.push({ pin, item, header, time });
         elements["pins-list"].appendChild(item);
       };
       const partitions = [
@@ -1401,12 +1588,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       }
     }
 
-    const composing = state().shiftLayers?.guide === true;
-    elements["guide-compose-toggle"].setAttribute("aria-pressed", String(composing));
-    elements["guide-compose-toggle"].classList.toggle("active", composing);
-    renderChapters();
-    invalidateTimelinePins();
-    renderTimelinePins();
+    return result;
   }
 
   function pinDivider(title, meta) {
@@ -1422,12 +1604,10 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     return row;
   }
 
-  // "Map" is the default Group's own name, never a fallback for the rest: two
-  // rows reading "Map" would name the same thing twice and make the Section's
-  // Group control unusable. A Group is created with a name and cannot be left
-  // without one, so this only guards a Guide written before that was true.
+  // Persisted Group labels are shown exactly, including an older user label of
+  // "Map". The fallback applies only to malformed structure with no label.
   function groupDisplayName(group) {
-    if (group.id === DEFAULT_GROUP_ID) return group.label?.trim() || "Map";
+    if (group.id === DEFAULT_GROUP_ID) return group.label?.trim() || "Group 1";
     return group.label?.trim() || "Group";
   }
 
@@ -1444,13 +1624,14 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       block.dataset.groupId = group.id;
       const visible = groupIsShown(guide(), group);
       block.classList.toggle("is-hidden", !visible);
-      block.classList.toggle("is-inactive", !group.weightsEnabled);
+      block.classList.toggle("weights-disabled", !group.weightsEnabled);
 
       const row = document.createElement("div");
       row.className = "guide-group-row";
       const name = document.createElement("span");
       name.className = "guide-group-name";
       name.textContent = groupDisplayName(group);
+      name.title = name.textContent;
       const meta = document.createElement("span");
       meta.className = "guide-group-meta";
       meta.textContent = `${members.length} Section${members.length === 1 ? "" : "s"}`;
@@ -1471,6 +1652,7 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
         box.dataset.groupToggle = group.id;
         box.dataset.groupState = key;
         box.title = title;
+        box.setAttribute("aria-label", `${text} · ${name.textContent}`);
         const caption = document.createElement("span");
         caption.textContent = text;
         label.append(box, caption);
@@ -1518,7 +1700,9 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       if (!members.length) {
         const empty = document.createElement("p");
         empty.className = "guide-group-empty";
-        empty.textContent = "No Sections";
+        empty.textContent = visible && !sections.length
+          ? "Move between two moments, then press Shift + T to retain the Active Span as a Section."
+          : "No Sections";
         container.appendChild(empty);
       }
       block.append(row, container);
@@ -1599,24 +1783,26 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     }
   }
 
-  function renderActionPreview(previewResult, structural, kind = previewAction) {
+  function renderActionPreview(previewResult, structural, kind) {
     const predicted = previewResult?.changed
       ? previewResult.session.model
       : null;
     const previewNeighborhood = predicted?.neighborhood || null;
-    const removedInterval = kind === "release" ? interval() : null;
+    const removedActiveSpan = kind === "release" ? structural?.release : null;
     const structuralExtent = structural?.[kind] || null;
-    const previewInterval = predicted?.activeSpan || removedInterval || structuralExtent;
+    // A Step back to the fixed departure can legitimately leave no span.
+    // Only non-navigation operators preview a separate, structural operand.
+    const previewActiveSpan = predicted ? predicted.activeSpan || removedActiveSpan : structuralExtent;
     const structuralPoint = structuralExtent
-      && Math.abs(structuralExtent.end - structuralExtent.start) <= EPSILON
+      && structuralExtent.end === structuralExtent.start
       ? structuralExtent.start
       : null;
-    const previewExtent = structuralPoint === null ? previewInterval : null;
+    const previewExtent = structuralPoint === null ? previewActiveSpan : null;
 
-    elements["action-preview-fill"].hidden = !previewExtent;
+    setProperty(elements["action-preview-fill"], "hidden", !previewExtent);
     if (previewExtent) {
-      elements["action-preview-fill"].dataset.kind = kind;
-      if (removedInterval) elements["action-preview-fill"].dataset.effect = "remove";
+      setProperty(elements["action-preview-fill"].dataset, "kind", kind);
+      if (removedActiveSpan) setProperty(elements["action-preview-fill"].dataset, "effect", "remove");
       else elements["action-preview-fill"].removeAttribute("data-effect");
       setSegment(
         elements["action-preview-fill"],
@@ -1635,77 +1821,138 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     // extent and the destination are all that remain; the rest was noise the
     // moment the movement was invoked, so it is gone rather than hidden.
     const previewCurrent = previewNeighborhood?.C ?? structuralPoint;
-    elements["preview-current-marker"].hidden = previewCurrent === null;
+    setProperty(elements["preview-current-marker"], "hidden", previewCurrent === null);
     if (previewCurrent === null) return;
     setMarkerPosition(elements["preview-current-marker"], previewCurrent);
   }
 
-  function renderSectionPreview() {
-    const section = resolveSection(guide(), previewSectionId);
-    elements["section-preview-fill"].hidden = !section;
-    if (section) setSegment(elements["section-preview-fill"], section.start, section.end);
+  // Pointing at the Guide or at the map identifies one object on both.
+  // This emphasis never acquires an operand or moves either scroll position.
+  function renderRetainedPreview() {
+    const fill = elements["section-preview-fill"];
     const marker = elements["pin-preview-marker"];
-    if (!marker) return;
-    const pin = previewPinId ? getPin(guide(), previewPinId) : null;
-    marker.hidden = !pin;
-    if (pin) setMarkerPosition(marker, pin.t);
+    const { guideDrag, videoLoaded } = state();
+    const held = guideDrag?.moved ? guideDrag : null;
+    if (held || !videoLoaded || previewTarget?.isConnected === false
+      || previewTarget?.closest?.("[hidden]")) previewTarget = null;
+    const data = previewTarget?.dataset;
+    const pinId = data?.pinPreviewId || data?.pinGo || data?.pinDrag;
+    // Capture transfers to the Timeline. Keep the grabbed wire and its
+    // extent in sight even after the pointer leaves the original control.
+    const sectionId = (held?.kind === "section" ? held.id : held?.sectionId)
+      || data?.sectionPreviewId || data?.sectionGo;
+    const section = sectionId && resolveSection(guide(), sectionId);
+    const pin = pinId && getPin(guide(), pinId);
+    setProperty(fill, "hidden", !section || !timelineProjection().overlapsView(section));
+    if (!fill.hidden) setSegment(fill, section.start, section.end);
+    setProperty(marker, "hidden", !pin || !timelineProjection().withinView(pin.t));
+    if (!marker.hidden) setMarkerPosition(marker, pin.t);
+
+    const row = section ? rows?.sections.find(entry => entry.section.id === sectionId)?.item
+      : pin ? rows?.pins.find(entry => entry.pin.id === pinId)?.item : null;
+    if (row !== previewRow) {
+      previewRow?.classList.remove("linked-preview");
+      row?.classList.add("linked-preview");
+      previewRow = row;
+    }
+    const wire = section && wireMarks.get(sectionId);
+    if (wire !== previewWire) {
+      for (const node of previewWire?.marks || []) node.classList.remove("linked-preview");
+      for (const node of wire?.marks || []) node.classList.add("linked-preview");
+      previewWire = wire;
+    }
   }
 
-  function setActionMeta(buttonId, metaId, label, meta) {
-    elements[metaId].textContent = meta;
-    elements[buttonId].setAttribute("aria-label", `${label}: ${meta}`);
+  function setDisabled(id, disabled) {
+    setProperty(elements[id], "disabled", Boolean(disabled));
   }
 
-  function renderTransport() {
-    const currentNeighborhood = resolution();
+  function setText(id, value) {
+    const element = elements[id];
+    if (element.textContent !== value) element.textContent = value;
+  }
+
+  // One destination per line. Long names and the full consequence remain
+  // available to a keyboard or screen-reader user and in the pointer tip.
+  function setActionMeta(buttonId, metaId, label, meta, detail = meta) {
+    setText(metaId, meta);
+    const button = elements[buttonId];
+    const description = `${label} · ${detail.replaceAll("\n", " ")}`;
+    if (button.title === description) return;
+    button.title = description;
+    button.setAttribute("aria-label", description);
+  }
+
+  let lastPlayback = null;
+  function samePlaybackPass(transport) {
+    return lastPlayback && transport.kind === TRANSPORT_KIND.PLAYBACK
+      && lastPlayback.startedAt === transport.startedAt
+      && lastPlayback.cycles === transport.cycles;
+  }
+
+  // Read the player once. Only voluntary Playback can become a new Current
+  // and Active Span. Its projection answers "what if I acted now?" without
+  // advancing Session, history, the Trace, or the solid Current marker.
+  function observeTransport(sample) {
+    const presented = presentationModel(state());
     const activeRange = range();
-    const semanticCurrent = currentNeighborhood?.C ?? 0;
-    const physical = getPlayerTime();
-    const moving = isTransportActive(state().transport)
+    const semanticCurrent = presented.neighborhood?.C ?? 0;
+    const transport = state().transport;
+    // A redraw between ticks (e.g. Relax Weights or a hover) reprojects
+    // the same observation. An independent read would put Cursor ahead
+    // of both pictures. Activation still samples the players afresh.
+    const time = sample?.time ?? (samePlaybackPass(transport) ? lastPlayback.cursor : getPlayerTime());
+    const physical = playbackPosition(transport, time);
+    const moving = isTransportActive(transport)
       || state().playerState === YOUTUBE_STATE.PLAYING;
     const physicallyDisplaced = state().videoLoaded
       && Number.isFinite(physical)
       && Math.abs(physical - semanticCurrent) > 0.05;
-    const rippleIsInvisible = Boolean(state().rippleObservation);
-    const cursor = state().videoLoaded && (moving || physicallyDisplaced)
+    // A Current drag already shows the same candidate at the marker.
+    const showCursor = (moving || physicallyDisplaced)
+      && physical !== null && state().videoLoaded && !state().currentDrag?.moved;
+    const cursor = showCursor
       ? clamp(physical, activeRange.start, activeRange.end)
       : semanticCurrent;
 
-    // Cursor reports observation that has left Current. While it has not, this
-    // readout would print a second copy of Current, so it reports nothing --
-    // the same rule the Cursor marker follows on the map.
-    elements["cursor-time"].textContent = !rippleIsInvisible && (physicallyDisplaced || moving)
-      ? formatTime(cursor)
-      : "—";
-    const transport = state().transport;
-    const playbackProjection = transport.kind === TRANSPORT_KIND.PLAYBACK
+    const playing = showCursor && state().playerState === YOUTUBE_STATE.PLAYING
+      && transport.kind === TRANSPORT_KIND.PLAYBACK;
+    lastPlayback = playing
+      ? { cursor, startedAt: transport.startedAt, cycles: transport.cycles }
+      : null;
+    const playback = transport.kind === TRANSPORT_KIND.PLAYBACK
       ? projectPlayback(model(), {
-          current: cursor,
-          departure: transport.departure,
-          parentNeighborhood: transport.parentNeighborhood,
-          parentResolutionBasis: transport.parentResolutionBasis,
-          returnModel: transport.returnModel,
-          cycles: transport.cycles || 0,
-          operator: transport.operator
+          ...transport, current: physical ?? transport.entry, projection: timelineProjection()
         })
       : null;
-    const livePlayback = Boolean(playbackProjection?.changed);
-    const projectedModel = livePlayback
-      ? playbackProjection.model
-      : presentationModel();
+    return {
+      cursor,
+      showCursor,
+      presented,
+      livePlayback: Boolean(playback?.changed),
+      projectedModel: playback?.changed ? playback.model : presented
+    };
+  }
+
+  function renderTransport(sample) {
+    if (transportIs(TRANSPORT_KIND.PLAYBACK)) return render(sample);
+    drawTransport(observeTransport(sample));
+  }
+
+  function drawTransport(observation, targets) {
+    const { cursor, showCursor, livePlayback, projectedModel } = observation;
+    setText("cursor-time", showCursor ? formatClock(cursor) : "—");
     const projectedNeighborhood = canonicalNeighborhoodDirections(
       projectedModel?.neighborhood
     );
-    elements["timeline-key-active-span"].dataset.active = String(
-      Boolean(projectedModel?.activeSpan)
-    );
+    setProperty(elements["timeline-key-active-span"].dataset, "active", String(Boolean(projectedModel?.activeSpan)));
     for (const id of [
       "neighborhood-fill",
       "active-span-fill",
       "neighborhood-backward-bound",
       "neighborhood-forward-bound"
     ]) {
-      elements[id].dataset.live = String(livePlayback);
+      setProperty(elements[id].dataset, "live", String(livePlayback));
     }
     if (state().videoLoaded && projectedNeighborhood) {
       setSegment(
@@ -1715,37 +1962,31 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       );
       setMarkerPosition(elements["neighborhood-backward-bound"], projectedNeighborhood.backward);
       setMarkerPosition(elements["neighborhood-forward-bound"], projectedNeighborhood.forward);
-      elements["active-span-fill"].hidden = !projectedModel.activeSpan;
+      setProperty(elements["active-span-fill"], "hidden", !projectedModel.activeSpan);
       if (projectedModel.activeSpan) {
-        elements["active-span-fill"].dataset.direction = projectedModel.activeSpan.direction;
+        setProperty(elements["active-span-fill"].dataset, "direction", projectedModel.activeSpan.direction);
         // A recalled relation is faint: it is real geometry and an ordinary
         // Active Span, but it belongs to a gesture still being held.
-        elements["active-span-fill"].dataset.medium =
-          projectedModel.activeSpan.medium || "direct";
+        setProperty(elements["active-span-fill"].dataset, "medium", projectedModel.activeSpan.medium || "direct");
         setSegment(
           elements["active-span-fill"],
           projectedModel.activeSpan.start,
           projectedModel.activeSpan.end
         );
       }
-      // A Step target answers "where would a Step land". While a Step is
-      // actually being performed — held on a control or key, or dragged out on
-      // Current — that question is being answered by the movement itself
-      // several times a second, and two recomputed markers streaking across the
-      // map read as artifacts rather than as information. They stand down for
-      // the gesture exactly as they already do during live playback.
-      const performingStep = state().stepGestureActive === true
-        || state().currentDrag?.moved === true;
-      if (livePlayback || performingStep) {
-        elements["backward-target-marker"].hidden = true;
-        elements["forward-target-marker"].hidden = true;
+      // Show the next Refine targets at rest. During a held Step, a drag
+      // or live traversal, the moving relation occupies this space.
+      const { stepGestureActive, directFrame, currentDrag } = state();
+      if (livePlayback || stepGestureActive || directFrame || currentDrag?.moved) {
+        setProperty(elements["backward-target-marker"], "hidden", true);
+        setProperty(elements["forward-target-marker"], "hidden", true);
       } else {
-        const projectedTargets = getTargets(
+        const projectedTargets = targets || getTargets(
           projectedModel.neighborhood,
           timelineProjection().metric
         );
-        elements["backward-target-marker"].hidden = projectedTargets.backward === null;
-        elements["forward-target-marker"].hidden = projectedTargets.forward === null;
+        setProperty(elements["backward-target-marker"], "hidden", projectedTargets.backward === null);
+        setProperty(elements["forward-target-marker"], "hidden", projectedTargets.forward === null);
         if (projectedTargets.backward !== null) {
           setMarkerPosition(elements["backward-target-marker"], projectedTargets.backward);
         }
@@ -1760,62 +2001,56 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       const transportKind = currentState.transport.kind;
       const contextObservation = transportKind === TRANSPORT_KIND.CONTEXT;
       const ordinaryPlayback = transportKind === TRANSPORT_KIND.PLAYBACK;
-      const centerRunning = [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(currentState.playerState);
-      // The parent owns one centered control, never the iframe-sized surface.
-      // YouTube's controls therefore remain pointer-accessible in every state.
-      const surfaceOwnsPointer = currentState.videoLoaded && (!ordinaryPlayback || !centerRunning);
-      surface.hidden = !surfaceOwnsPointer;
-      const activation = currentState.panorama?.activation || null;
-      const preparing = Boolean(activation && !activation.ready);
-      surface.disabled = !currentState.videoLoaded || preparing;
-      const label = contextObservation
-        ? "Stop Context and Play from Current"
-        : ordinaryPlayback
-          ? "Pause Panorama"
-          : "Play Panorama";
-      surface.setAttribute("aria-label", preparing ? "Preparing Panorama" : label);
-      surface.setAttribute("aria-pressed", String(ordinaryPlayback));
-      if (elements["center-transport-label"]) {
-        elements["center-transport-label"].textContent = preparing ? "Preparing Panorama" : label;
-      }
-      if (elements["center-transport-icon"]) {
-        elements["center-transport-icon"].textContent = (
-          contextObservation || ordinaryPlayback
-        ) ? "■" : "▶";
-      }
+      const preparing = !ordinaryPlayback && currentState.panorama?.activation?.ready === false;
+      const label = preparing ? "Preparing Panorama"
+        : contextObservation ? "Stop Context and Play from Current"
+        : ordinaryPlayback ? "Pause"
+        : currentState.panoramaEnabled ? "Play Panorama" : "Play";
+      // One centered target acquires all three phases on the same gesture.
+      // After confirmation the picture itself belongs to ordinary playback.
+      const running = currentState.playerState === YOUTUBE_STATE.PLAYING
+        || currentState.playerState === YOUTUBE_STATE.BUFFERING;
+      setProperty(surface, "hidden", !currentState.videoLoaded || (ordinaryPlayback && running));
+      setProperty(surface, "disabled", !currentState.videoLoaded || preparing);
+      setAttribute(surface, "aria-label", label);
+      setAttribute(surface, "aria-pressed", ordinaryPlayback);
+      setProperty(surface, "title", `${label} · Space`);
+      setText("center-transport-label", label);
+      elements["center-transport-icon"].classList.toggle("stop", contextObservation || ordinaryPlayback);
     }
 
-    if (state().videoLoaded && currentNeighborhood) {
-      // A Current drag seeks the player to the candidate, so the Cursor would
-      // track the Current marker exactly and draw a second marker underneath
-      // it. Cursor reports observation that has left Current; during the drag
-      // it has not, so there is nothing for it to report.
-      const showCursor = (moving || physicallyDisplaced)
-        && !state().currentDrag?.moved
-        && !rippleIsInvisible;
-      elements["cursor-marker"].hidden = !showCursor;
-      if (showCursor) setMarkerPosition(elements["cursor-marker"], cursor);
-    } else {
-      elements["cursor-marker"].hidden = true;
-    }
+    setProperty(elements["cursor-marker"], "hidden", !showCursor);
+    if (showCursor) setMarkerPosition(elements["cursor-marker"], cursor);
   }
 
-  function render() {
+  function render(sample) {
     const currentState = state();
+    // Update the visible arrival on each repeat. Announce the sequence once.
+    setAttribute(elements.status, "aria-busy", Boolean(currentState.pendingStep));
     const loaded = currentState.videoLoaded;
+    if (currentState.ghostGesture || currentState.stepGestureActive || currentState.directFrame) {
+      readRuler(null);
+    }
+    elements["reader-column"].classList.toggle("awaiting-video", !loaded);
+    elements["reader-column"].classList.toggle("awaiting-duration", currentState.metadataWait === "duration");
     // The matrix shows its own armed layer, and the physical modifier, which
     // is global by nature. A layer armed in the Guide is the Guide's.
     const shiftLayer = currentState.shiftLayers?.matrix === true
       || currentState.shiftKeyHeld;
     const activeRange = range();
-    const currentNeighborhood = resolution();
-    const currentSpan = interval();
+    const observation = observeTransport(sample);
+    const { projectedModel, presented, livePlayback } = observation;
+    const currentNeighborhood = projectedModel.neighborhood;
+    const currentSpan = projectedModel.activeSpan;
     const projection = timelineProjection();
-    const panoramaState = currentState.panorama;
-    const panoramaWindow = panoramaState?.span?.frozen && panoramaState.span.available
-      ? { start: panoramaState.span.start, end: panoramaState.span.end }
-      : null;
-    const semanticCurrent = currentNeighborhood?.C ?? 0;
+    const span = currentState.panorama?.span;
+    const panoramaWindow = span?.available && (span.frozen
+      || transportIs(TRANSPORT_KIND.PLAYBACK) && observation.showCursor) ? span : null;
+    // The open Window shows the moving comparison. Only Freeze gives
+    // Retain a stable relation.
+    const frozenWindow = panoramaWindow?.frozen ? panoramaWindow : null;
+    const semanticCurrent = presented.neighborhood?.C ?? 0;
+    const actionCurrent = currentNeighborhood?.C ?? 0;
     const acceptedCurrent = model().neighborhood?.C ?? 0;
     const ghostCandidateActive = currentState.ghostGesture?.changed === true;
     const configuredReach = model().stepDistance;
@@ -1824,59 +2059,49 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       activeRange,
       projection
     );
-    const targets = currentNeighborhood
-      ? getTargets(currentNeighborhood, projection.metric)
-      : { backward: null, forward: null };
     const actionModel = currentNeighborhood
       ? getActionRanges(
           currentNeighborhood,
           activeRange,
           currentSpan,
-          semanticCurrent,
+          actionCurrent,
           effectiveReach,
           projection.metric
         )
       : null;
-    const previous = currentNeighborhood
-      ? previousPin(guide(), semanticCurrent, activeRange, projection)
+    const targets = actionModel?.targets || { backward: null, forward: null };
+    const previous = currentNeighborhood && shiftLayer
+      ? previousPin(guide(), actionCurrent, activeRange, projection)
       : null;
-    const next = currentNeighborhood
-      ? nextPin(guide(), semanticCurrent, activeRange, projection)
+    const next = currentNeighborhood && shiftLayer
+      ? nextPin(guide(), actionCurrent, activeRange, projection)
       : null;
-    const switchFrame = currentSpan?.departureNeighborhood?.neighborhood;
-    const selectedForPreview = currentState.timelineSelection?.kind === "section"
-      ? resolveSection(guide(), currentState.timelineSelection.id)
-      : null;
+    const selectedSection = selectedSectionForSpan(guide(), currentState.timelineSelection, currentSpan);
     const positiveActiveSpan = currentSpan
       && currentSpan.end - currentSpan.start > EPSILON
       ? currentSpan
       : null;
     const structuralPresentation = currentNeighborhood ? {
-      previousPin: previous ? { start: previous.t, end: semanticCurrent } : null,
-      nextPin: next ? { start: semanticCurrent, end: next.t } : null,
-      stepBackward: shiftLayer && previous
-        ? { start: previous.t, end: semanticCurrent }
-        : null,
-      stepForward: shiftLayer && next
-        ? { start: semanticCurrent, end: next.t }
-        : null,
-      switchActiveEnd: switchFrame
-        ? { start: switchFrame.L, end: switchFrame.R }
-        : currentSpan,
       release: currentSpan,
       retain: shiftLayer
         ? positiveActiveSpan
-        : { start: semanticCurrent, end: semanticCurrent },
-      focus: currentSpan || selectedForPreview
+        : { start: actionCurrent, end: actionCurrent },
+      focus: model().focus?.returnRange || selectedSection || currentSpan
     } : null;
+    // The side and its label offer one Address. Shift belongs to the
+    // matrix, so it cannot turn the pictured destination into a Pin.
+    const previewSide = previewTarget?.dataset?.previewSide;
+    const sideAddress = previewSide && currentState.panorama?.[previewSide]?.stepAddress;
+    const previewAction = previewSide && !Number.isFinite(sideAddress)
+      ? null : previewTarget?.dataset?.previewAction;
     let resolvedPreviewAction = previewAction;
     if (shiftLayer && previewAction === "refineBackward") {
       resolvedPreviewAction = "localRefineBackward";
     } else if (shiftLayer && previewAction === "refineForward") {
       resolvedPreviewAction = "localRefineForward";
-    } else if (shiftLayer && previewAction === "stepBackward") {
+    } else if (!previewSide && shiftLayer && previewAction === "stepBackward") {
       resolvedPreviewAction = "pinBackward";
-    } else if (shiftLayer && previewAction === "stepForward") {
+    } else if (!previewSide && shiftLayer && previewAction === "stepForward") {
       resolvedPreviewAction = "pinForward";
     }
     const previewDirection = resolvedPreviewAction?.endsWith("Backward")
@@ -1891,13 +2116,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
       ? currentState.currentDrag
       : null;
     const dragProjection = activeCurrentDrag?.projection || projection;
-    const dragDistance = activeCurrentDrag
-      ? Math.abs(
-          dragProjection.sourceToTimeline(activeCurrentDrag.candidate)
-          - dragProjection.sourceToTimeline(activeCurrentDrag.originSource)
-        )
-      : 0;
-    const dragAction = activeCurrentDrag && dragDistance > EPSILON
+    const dragAction = activeCurrentDrag
+      && Math.abs(activeCurrentDrag.candidate - activeCurrentDrag.originSource) > EPSILON
       ? (
           activeCurrentDrag.candidate < activeCurrentDrag.originSource
             ? "stepBackward"
@@ -1915,13 +2135,17 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const armedPreviewAction = performingStepGesture ? null : resolvedPreviewAction;
     const previewResult = dragAction
       ? previewTransition(currentState.session, dragAction, {
-          seconds: dragDistance,
+          address: activeCurrentDrag.candidate,
           projection: dragProjection
         })
       : armedPreviewAction
-        ? previewTransition(currentState.session, armedPreviewAction, {
+        ? previewTransition({ ...currentState.session, model: projectedModel }, armedPreviewAction, {
             seconds: effectiveReach[previewDirection],
+            address: sideAddress,
             destination: previewPin?.t,
+            pendingStep: currentState.pendingStep?.carryRetained === Boolean(
+              currentState.timelineSelection && currentState.carryModifier
+            ) ? currentState.pendingStep : null,
             projection
           })
         : null;
@@ -1930,451 +2154,425 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const focused = focusedProjection();
     const focusOwnsBoundaries = focusOwnsRangeBoundaries(model());
 
-    elements["timeline-key-sections"].dataset.active = String(
-      Boolean(sortedSections(guide()).length)
-    );
-    elements["timeline-key-range"].dataset.active = String(loaded);
-    elements["timeline-key-resolution"].dataset.active = String(Boolean(currentNeighborhood));
-    elements["timeline-key-active-span"].dataset.active = String(Boolean(currentSpan));
-    elements["timeline-key-panorama"].dataset.active = String(Boolean(panoramaWindow));
-    elements["timeline-key-pins"].dataset.active = String(
-      Boolean(orderedPins(guide()).length)
-    );
+    setProperty(elements["timeline-key-sections"].dataset, "active", String(Boolean(guide().sections.length)));
+    setProperty(elements["timeline-key-range"].dataset, "active", String(loaded));
+    setProperty(elements["timeline-key-neighborhood"].dataset, "active", String(Boolean(currentNeighborhood)));
+    setProperty(elements["timeline-key-panorama"].dataset, "active", String(Boolean(panoramaWindow)));
+    setProperty(elements["timeline-key-pins"].dataset, "active", String(Boolean(guideIndex().pinPartition.visible.length)));
     const overallTimelineAllocationFactor = formatTimelineAllocationFactor(
       projection.timelineExtent,
       model().duration
     );
-    elements["duration-time"].textContent = overallTimelineAllocationFactor
+    setText("duration-time", overallTimelineAllocationFactor
       ? `${formatTime(model().duration)} · ${overallTimelineAllocationFactor} Timeline allocation`
-      : formatTime(model().duration);
-    elements["range-label"].textContent = loaded ? formatRange(activeRange) : "—";
-    const resolutionTimelineExtent = currentNeighborhood
+      : formatTime(model().duration));
+    setText("range-label", loaded ? formatRange(activeRange) : "—");
+    const neighborhoodTimelineExtent = currentNeighborhood
       ? projection.timelineDistance(currentNeighborhood.L, currentNeighborhood.R)
       : null;
-    const resolutionSourceDuration = currentNeighborhood
+    const neighborhoodSourceDuration = currentNeighborhood
       ? currentNeighborhood.R - currentNeighborhood.L
       : null;
     const neighborhoodTimelineAllocationFactor = formatTimelineAllocationFactor(
-      resolutionTimelineExtent,
-      resolutionSourceDuration
+      neighborhoodTimelineExtent,
+      neighborhoodSourceDuration
     );
-    elements["resolution-label"].textContent = currentNeighborhood
+    setText("neighborhood-label", currentNeighborhood
       ? `${
-          formatDuration(resolutionSourceDuration)
+          formatDuration(neighborhoodSourceDuration)
         }${
           neighborhoodTimelineAllocationFactor
             ? ` · ${neighborhoodTimelineAllocationFactor} Timeline allocation`
             : ""
         } · ${
-          currentState.session.model.neighborhoodBasis === NEIGHBORHOOD_BASIS.MOVEMENT
+          projectedModel.neighborhoodBasis === NEIGHBORHOOD_BASIS.MOVEMENT
             ? "Movement scale"
             : "Range scale"
         }`
-      : "—";
-    elements["pin-current-position"].textContent = currentNeighborhood
+      : "—");
+    setText("pin-current-position", currentNeighborhood
       ? `${ghostCandidateActive ? "Ghost Candidate" : "Current"} ${formatTime(semanticCurrent)}`
-      : "Current —";
-    elements["context-setting-value"].textContent = currentState.contextDuration > 0
+      : "Current —");
+    setText("context-setting-value", currentState.contextDuration > 0
       ? `${currentState.contextDuration} s centered on Current`
-      : "Off";
+      : "Off");
 
     // One bounded cycling relation: 0 < inner < outer.
     const panoramaCycle = currentState.panoramaCycle || { inner: 0.25, outer: 2.5, rate: 0.25 };
-    elements["panorama-inner-offset"].value = String(panoramaCycle.inner);
-    elements["panorama-outer-offset"].value = String(panoramaCycle.outer);
-    elements["panorama-inner-offset"].max = String(panoramaCycle.outer);
-    elements["panorama-outer-offset"].min = String(panoramaCycle.inner);
+    showInner(panoramaCycle.inner);
+    showOuter(panoramaCycle.outer);
+    setProperty(elements["panorama-inner-offset"], "max", String(panoramaCycle.outer));
+    setProperty(elements["panorama-outer-offset"], "min", String(panoramaCycle.inner));
     if (elements["panorama-setting-value"]) {
       const configuredPair = panoramaSideRates(panoramaCycle.rate);
       const pair = elements["panorama-cycle-rate"]?.selectedOptions?.[0]?.textContent
         || `${configuredPair.tailRate}× / ${configuredPair.leadRate}×`;
-      elements["panorama-setting-value"].textContent =
-        `${panoramaCycle.inner}–${panoramaCycle.outer} s · ${pair}`;
+      setText("panorama-setting-value", `${panoramaCycle.inner}–${panoramaCycle.outer} s · ${pair}`);
     }
     // The stored quantum stays exact; only its presentation is rounded.
-    elements["nudge-distance"].value = String(
-      Number((currentState.nudgeDistance ?? 1 / 24).toFixed(3))
-    );
-    elements["step-distance"].value = String(configuredReach.forward);
+    showNudge(Number((currentState.nudgeDistance ?? 1 / 24).toFixed(3)));
+    showStep(configuredReach.forward);
     const adaptiveStep = configuredReach.mode === STEP_DISTANCE_MODE.ADAPTIVE;
     // Adaptive Reach derives a live map distance from the weighted Range, so it
     // is reported as the source time the next forward Step would actually
     // cross rather than as its raw map size.
-    const adaptiveSourceSpan = loaded && currentNeighborhood
+    const adaptiveSourceSpan = adaptiveStep && loaded && currentNeighborhood
       ? Math.abs(
           projection.stepTarget(
-            semanticCurrent,
+            actionCurrent,
             effectiveReach.forward,
             "forward",
             activeRange
-          ) - semanticCurrent
+          ) - actionCurrent
         )
       : null;
-    elements["step-size-summary"].textContent = adaptiveStep
+    setText("step-size-summary", adaptiveStep
       ? `1/${Math.round(1 / configuredReach.fraction)} Range${
           adaptiveSourceSpan === null ? "" : ` · ${formatDuration(adaptiveSourceSpan)}`
         }`
-      : `${Number(Number(configuredReach.forward).toFixed(3))} units · manual`;
-    elements["step-mode-fixed"].setAttribute("aria-pressed", String(!adaptiveStep));
-    elements["step-mode-adaptive"].setAttribute("aria-pressed", String(adaptiveStep));
-    elements["step-distance"].disabled = adaptiveStep || !loaded;
-    for (const control of document.querySelectorAll("[data-step-fraction]")) {
+      : `${Number(Number(configuredReach.forward).toFixed(3))} units · manual`);
+    setAttribute(elements["step-mode-fixed"], "aria-pressed", !adaptiveStep);
+    setAttribute(elements["step-mode-adaptive"], "aria-pressed", adaptiveStep);
+    setDisabled("step-distance", adaptiveStep || !loaded);
+    for (const control of stepFractions) {
       const selected = Math.abs(
         Number(control.dataset.stepFraction) - configuredReach.fraction
       ) <= Number.EPSILON;
-      control.setAttribute("aria-pressed", String(selected));
-      control.disabled = false;
+      setAttribute(control, "aria-pressed", selected);
     }
 
-    const bypass = projection.weightRelaxation;
-    const weightRelaxationTarget = selectedForPreview;
+    // Release can change the next X target while leaving the map relaxed.
+    // The Timeline reports what is in force, the control what happens next.
+    const relaxation = projection.weightRelaxation;
+    const relaxedSection = relaxation?.kind === "section"
+      && resolveSection(guide(), relaxation.sectionId);
+    setText("timeline-scope", relaxation ? "Relaxed Weights" : "Range");
+    const scope = relaxedSection ? `Relaxed Weights for ${sectionDisplayName(relaxedSection)}`
+      : relaxation ? "Relaxed Weights for the complete map" : "";
+    if (elements["timeline-scope"].title !== scope) elements["timeline-scope"].title = scope;
+    const weightRelaxationTarget = selectedSectionForSpan(guide(), currentState.timelineSelection);
     const weightRelaxationScopeKind = weightRelaxationTarget ? "section" : "all";
     const weightRelaxationScopeActive = weightRelaxationTarget
-      ? bypass?.kind === "section" && bypass.sectionId === weightRelaxationTarget.id
-      : bypass?.kind === "all";
+      ? relaxation?.kind === "section" && relaxation.sectionId === weightRelaxationTarget.id
+      : relaxation?.kind === "all";
     const weightRelaxationLabel = weightRelaxationScopeActive
-      ? weightRelaxationTarget ? "Restore Section" : "Restore Timeline"
-      : weightRelaxationTarget ? "Relax Weights" : "Relax Weights";
+      ? "Restore Weights"
+      : "Relax Weights";
     const weightRelaxationMeta = weightRelaxationTarget
       ? sectionDisplayName(weightRelaxationTarget)
       : "Complete map";
+    // The Guide occupies the same rail as the X control.
+    const operand = timelineSelectionText(weightRelaxationTarget);
+    setText("guide-context-label", operand ? "Timeline Selection" : "Structure and Chapters");
+    setText("guide-timeline-selection", operand);
+    setProperty(elements["guide-context"], "title", operand
+      ? `Timeline Selection · ${operand}\nX · ${weightRelaxationLabel} · ${weightRelaxationMeta}`
+      : "");
     if (elements["weight-relaxation-toggle"]) {
-      elements["weight-relaxation-toggle"].setAttribute(
-        "aria-pressed",
-        String(weightRelaxationScopeActive)
-      );
-      elements["weight-relaxation-toggle"].setAttribute(
-        "aria-label",
-        `${weightRelaxationLabel}: ${weightRelaxationMeta}`
-      );
-      elements["weight-relaxation-toggle"].dataset.scope = weightRelaxationScopeKind;
-      elements["weight-relaxation-toggle"].dataset.activeScope = bypass?.kind || "none";
-      elements["weight-relaxation-toggle-label"].textContent = weightRelaxationLabel;
-      elements["weight-relaxation-toggle-meta"].textContent = weightRelaxationMeta;
+      setAttribute(elements["weight-relaxation-toggle"], "aria-pressed", weightRelaxationScopeActive);
+      setAttribute(elements["weight-relaxation-toggle"], "aria-label", `${weightRelaxationLabel}: ${weightRelaxationMeta}`);
+      setProperty(elements["weight-relaxation-toggle"].dataset, "scope", weightRelaxationScopeKind);
+      setProperty(elements["weight-relaxation-toggle"].dataset, "activeScope", relaxation?.kind || "none");
+      setText("weight-relaxation-toggle-label", weightRelaxationLabel);
+      setText("weight-relaxation-toggle-meta", weightRelaxationMeta);
     }
-    elements["shift-layer-toggle"].setAttribute("aria-pressed", String(shiftLayer));
-    elements["shift-layer-state"].textContent = shiftLayer ? "On" : "Off";
-    elements["refine-backward-label"].textContent = shiftLayer
+    setAttribute(elements["shift-layer-toggle"], "aria-pressed", shiftLayer);
+    setText("shift-layer-state", shiftLayer ? "On" : "Off");
+    setText("refine-backward-label", shiftLayer
       ? "Local Refine Backward"
-      : "Refine Backward";
-    elements["refine-forward-label"].textContent = shiftLayer
+      : "Refine Backward");
+    setText("refine-forward-label", shiftLayer
       ? "Local Refine Forward"
-      : "Refine Forward";
-    elements["step-backward-label"].textContent = shiftLayer
+      : "Refine Forward");
+    setText("step-backward-label", shiftLayer
       ? "Previous Pin"
-      : "Step Backward";
-    elements["step-forward-label"].textContent = shiftLayer
+      : "Step Backward");
+    setText("step-forward-label", shiftLayer
       ? "Next Pin"
-      : "Step Forward";
+      : "Step Forward");
     elements["refine-backward"].classList.toggle("shifted-action", shiftLayer);
     elements["refine-forward"].classList.toggle("shifted-action", shiftLayer);
     elements["step-backward"].classList.toggle("shifted-action", shiftLayer);
     elements["step-forward"].classList.toggle("shifted-action", shiftLayer);
 
-    let sectionKind = elements["section-source"].value || "interval";
-    const selectedPins = (currentState.selectedPinIds || [])
-      .map(id => getPin(guide(), id))
-      .filter(Boolean)
-      .sort((first, second) => first.t - second.t);
-    const selectedPinExtent = selectedPins.length === 2
-      ? { start: selectedPins[0].t, end: selectedPins[1].t }
-      : null;
-    let sectionExtent = sectionKind === "panorama-span"
-      ? panoramaWindow
+    // An explicit operand survives a temporary loss of its Window or Pins.
+    // Disable Retain while unavailable. Substitution would save a different passage.
+    const sectionKind = elements["section-source"].value || "active-span";
+    const pair = selectedPinExtent(guide(), currentState.selectedPinIds);
+    // T and Shift+T never submit a draft or use a different source.
+    setProperty(elements["section-shortcut"], "hidden",
+      sectionKind !== "active-span" || Boolean(elements["section-label"].value.trim()));
+    setProperty(elements["pin-shortcut"], "hidden", Boolean(elements["pin-label"].value.trim()));
+    const sectionExtent = sectionKind === "panorama-span"
+      ? frozenWindow
       : sectionKind === "selected-pins"
-        ? selectedPinExtent
+        ? pair
         : currentSpan;
     const sourceOptions = [...elements["section-source"].options];
     const panoramaOption = sourceOptions.find(option => option.value === "panorama-span");
-    if (panoramaOption) panoramaOption.disabled = !panoramaWindow;
+    if (panoramaOption) setProperty(panoramaOption, "disabled", !frozenWindow);
     const selectedPinsOption = sourceOptions.find(option => option.value === "selected-pins");
-    if (selectedPinsOption) selectedPinsOption.disabled = !selectedPinExtent;
-    if (sectionKind === "panorama-span" && !panoramaWindow && currentSpan) {
-      elements["section-source"].value = "interval";
-      sectionKind = "interval";
-      sectionExtent = currentSpan;
-    }
-    if (sectionKind === "selected-pins" && !selectedPinExtent && currentSpan) {
-      elements["section-source"].value = "interval";
-      sectionKind = "interval";
-      sectionExtent = currentSpan;
-    }
-    elements["section-window"].textContent = sectionExtent
+    if (selectedPinsOption) setProperty(selectedPinsOption, "disabled", !pair);
+    // Guide forms name the operand an immediate Retain would save. Keep
+    // the accepted readout separate so a tick cannot masquerade as a commit.
+    const pinPosition = !livePlayback ? "Current" : observation.showCursor ? "Cursor" : "Range Start";
+    const previewSpan = livePlayback && sectionKind === "active-span";
+    setProperty(elements["pin-current-position"], "hidden", livePlayback);
+    setProperty(elements["pin-at-cursor"], "hidden", !livePlayback);
+    setProperty(elements["section-window"], "hidden", previewSpan);
+    setProperty(elements["section-at-cursor"], "hidden", !previewSpan);
+    if (livePlayback) setText("pin-at-cursor", `${pinPosition} ${formatTime(actionCurrent)}`);
+    if (previewSpan) setText("section-at-cursor", `Live Active Span ${formatRange(currentSpan)}`);
+    const acceptedExtent = sectionKind === "active-span" ? presented.activeSpan : sectionExtent;
+    setText("section-window", acceptedExtent
       ? `${
           sectionKind === "panorama-span"
             ? "Panorama"
             : sectionKind === "selected-pins"
               ? "Selected Pins"
               : "Active Span"
-        } ${formatRange(sectionExtent)}`
+        } ${formatRange(acceptedExtent)}`
       : `No ${
           sectionKind === "panorama-span"
             ? "Panorama Window"
             : sectionKind === "selected-pins"
               ? "two selected Pins"
               : "Active Span"
-        }`;
+        }`);
 
-    elements["focused-section"].hidden = !focused;
-    if (focused) {
-      elements["focused-section-title"].textContent = focused.label?.trim()
-        || (focusedSectionId() ? sectionLabel(focused) : "Active Span");
-      elements["focused-section-range"].textContent = formatRange(focused);
-    } else {
-      elements["focused-section-title"].textContent = "—";
-      elements["focused-section-range"].textContent = "—";
-    }
+    const hideFocus = !focused;
+    if (elements["focused-section"].hidden !== hideFocus) revealedSelection = null;
+    setProperty(elements["focused-section"], "hidden", hideFocus);
+    const focusTitle = focused
+      ? focused.label?.trim() || (focusedSectionId() ? sectionLabel(focused) : "Active Span")
+      : "";
+    setText("focused-section-title", focusTitle || "—");
+    setProperty(elements["focused-section-title"], "title", focusTitle);
+    setText("focused-section-range", focused ? formatRange(focused) : "—");
 
     const interactionLocked = !loaded || ghostCandidateActive;
     for (const id of [
-      "go-range-start", "range-start-here", "range-midpoint",
-      "go-range-end", "range-end-here", "full-video-range",
       "panorama-inner-offset", "panorama-outer-offset", "panorama-cycle-rate",
-      "nudge-distance", "context-duration", "playback-rate", "playback-dynamic",
+      "nudge-distance", "context-duration", "textured-playback",
       "weight-relaxation-toggle",
       "section-source", "section-label", "pin-label",
       "chapter-source", "chapter-parse", "chapter-clear"
     ]) {
-      if (elements[id]) elements[id].disabled = interactionLocked;
+      if (elements[id]) setDisabled(id, interactionLocked);
     }
     // The fixed Shift rate is not what Shift uses while the rate follows
     // weight. Saying so by disabling it is more honest than leaving a live
     // control nothing reads; the stored choice is untouched underneath and
     // returns as soon as the box is cleared.
     if (elements["playback-rate"]) {
-      elements["playback-rate"].disabled = interactionLocked
-        || state().texturedPlaybackEnabled === true;
+      setDisabled("playback-rate", interactionLocked
+        || state().texturedPlaybackEnabled === true);
     }
 
-    elements["save-section"].disabled = interactionLocked || !sectionExtent;
+    setDisabled("save-section", interactionLocked || !sectionExtent);
     const workingFocus = model().focus?.kind === "active-span";
     const workingAlreadyOwnsRange = workingFocus
       && currentSpan
-      && Math.abs(activeRange.start - currentSpan.start) <= EPSILON
-      && Math.abs(activeRange.end - currentSpan.end) <= EPSILON;
-    elements["focus-active-span"].textContent = workingFocus
-      ? "Refocus Working"
-      : "Focus Active Span";
-    elements["focus-active-span"].disabled = interactionLocked
-      || sectionKind !== "interval"
+      && sameAddress(activeRange.start, currentSpan.start)
+      && sameAddress(activeRange.end, currentSpan.end);
+    setText("focus-active-span", workingFocus
+      ? "Refocus Active Span"
+      : "Focus Active Span");
+    setDisabled("focus-active-span", interactionLocked
+      || sectionKind !== "active-span"
       || !currentSpan
-      || workingAlreadyOwnsRange;
-    elements["unfocus"].disabled = interactionLocked || !focused;
-    elements["refine-backward"].disabled = interactionLocked || targets.backward === null;
-    elements["refine-forward"].disabled = interactionLocked || targets.forward === null;
-    elements.reopen.disabled = interactionLocked || !actionModel?.reopen;
-    elements["return-action"].disabled = !loaded || !currentState.session.history.length;
-    elements["redo-action"].disabled = !loaded || !(currentState.session.future || []).length;
-    elements["switch-end"].disabled = interactionLocked || !currentSpan;
-    elements["step-backward"].disabled = interactionLocked
-      || (shiftLayer ? !previous : !actionModel?.stepBackward);
-    elements["step-forward"].disabled = interactionLocked
-      || (shiftLayer ? !next : !actionModel?.stepForward);
-    elements.release.disabled = interactionLocked || !currentSpan;
-    const selectedSection = currentState.timelineSelection?.kind === "section"
-      ? resolveSection(guide(), currentState.timelineSelection.id)
-      : null;
-    // Plain Tag always has Current. Shifted Tag requires the positive Working
-    // Interval it retains; the label and availability follow Shift, not the
-    // incidental existence of an Interval.
-    elements.retain.disabled = interactionLocked
-      || (shiftLayer && !positiveActiveSpan);
-    elements["focus-toggle"].disabled = interactionLocked || !(
+      || workingAlreadyOwnsRange);
+    setDisabled("unfocus", interactionLocked || !focused);
+    setDisabled("refine-backward", interactionLocked || targets.backward === null);
+    setDisabled("refine-forward", interactionLocked || targets.forward === null);
+    setDisabled("reopen", interactionLocked || !actionModel?.reopen);
+    const pendingUndo = livePlayback
+      ? currentState.transport.label || "Playback"
+      : currentState.nudgeGesture?.changed ? currentState.nudgeGesture.label : null;
+    setDisabled("return-action", !loaded || !(pendingUndo || currentState.session.history.length));
+    setDisabled("redo-action", !loaded || Boolean(pendingUndo) || !currentState.session.future.length);
+    setDisabled("switch-end", interactionLocked || !currentSpan);
+    setDisabled("step-backward", interactionLocked
+      || (shiftLayer ? !previous : !actionModel?.stepBackward));
+    setDisabled("step-forward", interactionLocked
+      || (shiftLayer ? !next : !actionModel?.stepForward));
+    setDisabled("release", interactionLocked || !(currentSpan || currentState.timelineSelection));
+    // Plain Retain always has Current. Shifted Retain requires the positive
+    // Active Span it preserves; label and availability follow Shift, not the
+    // incidental existence of another structural extent.
+    setDisabled("retain", interactionLocked
+      || (shiftLayer && !positiveActiveSpan));
+    setDisabled("focus-toggle", interactionLocked || !(
       focused
       || currentSpan
       || selectedSection
-    );
-    elements["shift-layer-toggle"].disabled = interactionLocked;
+    ));
+    setDisabled("shift-layer-toggle", interactionLocked);
 
-    const currentPin = currentNeighborhood ? findPinAt(guide(), semanticCurrent) : null;
-    const alreadyPinned = currentPin?.kind === PIN_KIND.EXPLICIT;
-    elements["pin-current"].disabled = interactionLocked || (alreadyPinned && !elements["pin-label"].value.trim());
-    elements["focus-toggle-label"].textContent = focused ? "Unfocus" : "Focus";
+    // Retain on a duplicate acquires the existing Pin on every route.
+    setDisabled("pin-current", interactionLocked);
+    setText("focus-toggle-label", focused ? "Unfocus" : "Focus");
 
     const atFullVideo = loaded
-      && Math.abs(activeRange.start) <= EPSILON
-      && Math.abs(activeRange.end - model().duration) <= EPSILON
+      && sameAddress(activeRange.start, 0)
+      && sameAddress(activeRange.end, model().duration)
       && !focused;
-    elements["full-video-range"].disabled = interactionLocked
+    setDisabled("full-video-range", interactionLocked
       || focusOwnsBoundaries
-      || atFullVideo;
-    elements["range-start-here"].disabled = interactionLocked
-      || focusOwnsBoundaries
-      || !currentNeighborhood
-      || semanticCurrent <= activeRange.start + EPSILON
-      || semanticCurrent >= activeRange.end - minRangeSeconds;
-    elements["range-end-here"].disabled = interactionLocked
+      || atFullVideo);
+    setDisabled("range-start-here", interactionLocked
       || focusOwnsBoundaries
       || !currentNeighborhood
-      || semanticCurrent >= activeRange.end - EPSILON
-      || semanticCurrent <= activeRange.start + minRangeSeconds;
-    elements["range-midpoint"].disabled = interactionLocked
+      || sameAddress(actionCurrent, activeRange.start)
+      || actionCurrent > activeRange.end - minRangeSeconds);
+    setDisabled("range-end-here", interactionLocked
+      || focusOwnsBoundaries
       || !currentNeighborhood
-      || projection.timelineDistance(
-        semanticCurrent,
-        projection.timelineMidpoint(activeRange.start, activeRange.end)
-      ) <= EPSILON;
-    elements["go-range-start"].disabled = interactionLocked
-      || Math.abs(semanticCurrent - activeRange.start) <= EPSILON;
-    elements["go-range-end"].disabled = interactionLocked
-      || Math.abs(semanticCurrent - activeRange.end) <= EPSILON;
+      || sameAddress(actionCurrent, activeRange.end)
+      || actionCurrent < activeRange.start + minRangeSeconds);
+    setDisabled("range-midpoint", interactionLocked
+      || !currentNeighborhood
+      || sameAddress(actionCurrent, projection.timelineMidpoint(activeRange.start, activeRange.end)));
+    setDisabled("go-range-start", interactionLocked
+      || sameAddress(actionCurrent, activeRange.start));
+    setDisabled("go-range-end", interactionLocked
+      || sameAddress(actionCurrent, activeRange.end));
 
-    elements["return-meta"].textContent = currentState.session.history.length
-      ? currentState.session.history.at(-1).label
-      : "Nothing to undo";
-    elements["redo-meta"].textContent = (currentState.session.future || []).length
+    // The next Undo may first settle a gesture. Keep the actual stack depth
+    // inspectable independently of the operation the button predicts.
+    setProperty(elements["return-action"].dataset, "depth", String(currentState.session.history.length));
+    setText("return-meta", pendingUndo
+      || currentState.session.history.at(-1)?.label || "Nothing to undo");
+    setText("redo-meta", !pendingUndo && currentState.session.future.length
       ? currentState.session.future.at(-1).label
-      : "Nothing to redo";
+      : "Nothing to redo");
     const destinationFrame = currentSpan?.departureNeighborhood;
-    const destinationNeighborhood = canonicalNeighborhoodDirections(
-      destinationFrame?.neighborhood
-    );
-    const destinationScale = destinationNeighborhood
-      ? formatDuration(destinationNeighborhood.forward - destinationNeighborhood.backward)
+    const destinationNeighborhood = canonicalNeighborhoodDirections(destinationFrame?.neighborhood);
+    const destinationExtent = destinationNeighborhood
+      ? destinationNeighborhood.forward - destinationNeighborhood.backward
       : null;
+    const scale = destinationExtent === null ? null : formatDuration(destinationExtent);
+    const shortScale = scale?.length > 9 ? formatTime(destinationExtent) : scale;
+    const switchTarget = currentSpan ? `to ${formatTime(currentSpan.departure)}` : "No Active Span";
     setActionMeta(
-      "switch-end",
-      "switch-end-meta",
-      "Switch End",
-      currentSpan
-        ? `to ${formatTime(currentSpan.departure)}${destinationScale ? ` · ${destinationScale} ${destinationFrame.neighborhoodBasis === NEIGHBORHOOD_BASIS.RANGE ? "Range" : "movement"} scale` : ""}`
-        : "No Active Span"
+      "switch-end", "switch-end-meta", "Switch End",
+      scale ? `${switchTarget}\n${shortScale} scale` : switchTarget,
+      scale ? `${switchTarget} · ${scale} ${destinationFrame.neighborhoodBasis === NEIGHBORHOOD_BASIS.RANGE ? "Range" : "movement"} scale` : switchTarget
     );
-    const backwardBlock = currentNeighborhood
-      ? refineBlockReason(currentNeighborhood, activeRange, "backward", projection.metric)
-      : null;
-    const forwardBlock = currentNeighborhood
-      ? refineBlockReason(currentNeighborhood, activeRange, "forward", projection.metric)
-      : null;
-    setActionMeta(
-      "refine-backward",
-      "backward-meta",
-      "Refine Backward",
-      targets.backward === null
-        ? backwardBlock === "refinement-limit" ? "refinement limit" : "Range start"
-        : shiftLayer
-          ? `draw Current-to-midpoint Interval · to ${formatTime(targets.backward)}`
-          : `${classifyRetainedRefineRelation(currentSpan, semanticCurrent, targets.backward) === "full" ? "full movement" : "retain anchor"} · to ${formatTime(targets.backward)}`
-    );
-    setActionMeta(
-      "refine-forward",
-      "forward-meta",
-      "Refine Forward",
-      targets.forward === null
-        ? forwardBlock === "refinement-limit" ? "refinement limit" : "Range end"
-        : shiftLayer
-          ? `draw Current-to-midpoint Interval · to ${formatTime(targets.forward)}`
-          : `${classifyRetainedRefineRelation(currentSpan, semanticCurrent, targets.forward) === "full" ? "full movement" : "retain anchor"} · to ${formatTime(targets.forward)}`
-    );
-    const rangeSourceSpan = activeRange.end - activeRange.start;
-    const rangeTimelineAllocationFactor = formatTimelineAllocationFactor(
-      projection.timelineDistance(activeRange.start, activeRange.end),
-      rangeSourceSpan
-    );
-    elements["reopen-meta"].textContent = actionModel?.reopen
-      ? `${formatDuration(rangeSourceSpan)} Range${
-          rangeTimelineAllocationFactor
-            ? ` · ${rangeTimelineAllocationFactor} Timeline allocation`
-            : ""
-        }`
-      : "Range-level resolution";
-    // Step Distance is a distance on the map, and inside a weighted Section a
-    // given map distance covers less or more source time. Every readout that
-    // announces a movement states the source time that movement actually
-    // crosses, so "10s · to 0:43" can never appear beside a Current of 0:38.
-    // The configured setting keeps its own number: it is a map distance, and a
-    // map distance is stated in the source time it equals at neutral Weight.
-    const stepSourceSpan = destination => formatDuration(
-      Math.abs(destination - semanticCurrent)
-    );
-    elements["step-backward-meta"].textContent = actionModel?.stepBackward
-      ? shiftLayer
-        ? previous
-          ? `${formatTime(previous.t)} · ${pinLabel(previous)}`
-          : "No Pin backward"
-        : `${stepSourceSpan(actionModel.stepBackward.destination)} · to ${formatTime(actionModel.stepBackward.destination)}`
-      : shiftLayer && previous
-        ? `${formatTime(previous.t)} · ${pinLabel(previous)}`
-        : "Range start";
-    elements["step-forward-meta"].textContent = actionModel?.stepForward
-      ? shiftLayer
-        ? next
-          ? `${formatTime(next.t)} · ${pinLabel(next)}`
-          : "No Pin forward"
-        : `${stepSourceSpan(actionModel.stepForward.destination)} · to ${formatTime(actionModel.stepForward.destination)}`
-      : shiftLayer && next
-        ? `${formatTime(next.t)} · ${pinLabel(next)}`
-        : "Range end";
-    elements["release-meta"].textContent = currentSpan
-      ? "Active Span"
-      : "No Active Span";
+
+    for (const direction of ["backward", "forward"]) {
+      const backward = direction === "backward";
+      const target = targets[direction];
+      const boundary = backward ? "Range start" : "Range end";
+      const refineId = `refine-${direction}`;
+      const label = elements[`${refineId}-label`].textContent;
+      if (target === null) {
+        const blocked = currentNeighborhood
+          && refineBlockReason(currentNeighborhood, activeRange, direction, projection.metric);
+        setActionMeta(refineId, `${direction}-meta`, label,
+          !loaded ? "—" : blocked === "refinement-limit" ? "Refinement limit" : boundary);
+      } else {
+        const { departure, relation } = refineActiveSpanRelation(projectedModel, target, shiftLayer);
+        const to = `to ${formatTime(target)}`;
+        const from = formatTime(departure);
+        const consequence = relation === "retain"
+          ? `keep the other end at ${from}`
+          : `start a new Active Span at ${from}`;
+        setActionMeta(refineId, `${direction}-meta`, label,
+          `${to}\n${relation === "retain" ? "keep" : "from"} ${from}`, `${to} · ${consequence}`);
+      }
+
+      const stepId = `step-${direction}`;
+      const stepLabel = elements[`${stepId}-label`].textContent;
+      const pin = backward ? previous : next;
+      const step = backward ? actionModel?.stepBackward : actionModel?.stepForward;
+      // Step size is measured on the map. Here the second line says exactly
+      // how much source time this particular movement crosses.
+      const destination = shiftLayer ? pin?.t : step?.destination;
+      const limited = !shiftLayer && actionModel?.stepBlocked[direction] === "step-limit";
+      const stepMeta = !loaded ? "—" : limited ? `≤ ${formatDuration(EPSILON)}` : destination == null ? boundary
+        : `to ${formatTime(destination)}\n${shiftLayer
+          ? pinLabel(pin) : formatDuration(Math.abs(destination - actionCurrent))}`;
+      setActionMeta(stepId, `${stepId}-meta`, stepLabel, stepMeta, limited ? STEP_LIMIT_MESSAGE : stepMeta);
+    }
+    const rangeDuration = formatDuration(activeRange.end - activeRange.start);
+    setActionMeta("reopen", "reopen-meta", "Reopen",
+      !loaded ? "—" : actionModel?.reopen ? `Full Range\n${rangeDuration}` : "Already open");
+    const releaseMeta = currentSpan ? "Active Span"
+      : currentState.timelineSelection ? "Selection" : "No Active Span";
+    setActionMeta("release", "release-meta", "Release", releaseMeta,
+      currentSpan && currentState.timelineSelection ? "Active Span and Timeline Selection" : releaseMeta);
+
     const retainLabel = shiftLayer ? "Retain Section" : "Retain Pin";
     const retainMeta = shiftLayer
       ? positiveActiveSpan
         ? `${formatRange(positiveActiveSpan)} → Section`
         : "No Active Span"
-      : `Current ${formatTime(semanticCurrent)} → Pin`;
-    elements["retain-label"].textContent = retainLabel;
-    elements["retain-meta"].textContent = retainMeta;
-    elements.retain.setAttribute("aria-label", `${retainLabel}: ${retainMeta}`);
-    elements["focus-toggle-meta"].textContent = focused
-      ? `restore ${formatRange(model().focus.returnRange)}`
-      : currentSpan
-        ? "Active Span"
-        : selectedSection
-          ? formatRange(selectedSection)
-          : "No target";
+      : `${pinPosition} ${formatTime(actionCurrent)} → Pin`;
+    setText("retain-label", retainLabel);
+    const twoEnds = extent => `${formatTime(extent.start)}–\n${formatTime(extent.end)}`;
+    setActionMeta("retain", "retain-meta", retainLabel,
+      !loaded ? "—" : shiftLayer
+        ? positiveActiveSpan ? twoEnds(positiveActiveSpan) : "No Active Span"
+        : `${formatTime(actionCurrent)}\n${pinPosition}`,
+      retainMeta);
+    const focusMeta = focused ? twoEnds(model().focus.returnRange)
+      : selectedSection ? "Selected Section"
+      : currentSpan ? "Active Span" : "No target";
+    setActionMeta("focus-toggle", "focus-toggle-meta", focused ? "Unfocus" : "Focus",
+      focusMeta, focused ? `restore ${formatRange(model().focus.returnRange)}`
+        : selectedSection ? sectionDisplayName(selectedSection)
+        : currentSpan ? `Active Span ${formatRange(currentSpan)}` : focusMeta);
 
     if (!loaded || !currentNeighborhood) {
       for (const id of [
         "range-start-handle", "range-end-handle", "neighborhood-backward-bound",
         "neighborhood-forward-bound", "backward-target-marker", "forward-target-marker", "current-marker", "cursor-marker",
         "current-departure-marker"
-      ]) elements[id].hidden = true;
-      elements["active-span-fill"].hidden = true;
-      elements["panorama-window-fill"].hidden = true;
-      elements["section-preview-fill"].hidden = true;
-      elements["action-preview-fill"].hidden = true;
-      elements["preview-current-marker"].hidden = true;
+      ]) setProperty(elements[id], "hidden", true);
+      setProperty(elements["active-span-fill"], "hidden", true);
+      setProperty(elements["panorama-window-fill"], "hidden", true);
+      setProperty(elements["section-preview-fill"], "hidden", true);
+      setProperty(elements["action-preview-fill"], "hidden", true);
+      setProperty(elements["preview-current-marker"], "hidden", true);
       renderTimelinePins();
-      renderTransport();
+      drawTransport(observation, targets);
       return;
     }
 
     for (const id of [
       "neighborhood-backward-bound", "neighborhood-forward-bound", "current-marker"
-    ]) elements[id].hidden = false;
+    ]) setProperty(elements[id], "hidden", false);
     for (const id of ["range-start-handle", "range-end-handle"]) {
-      elements[id].hidden = focusOwnsBoundaries;
-      elements[id].disabled = focusOwnsBoundaries;
+      setProperty(elements[id], "hidden", focusOwnsBoundaries);
+      setDisabled(id, focusOwnsBoundaries);
     }
     setSegment(elements["range-fill"], activeRange.start, activeRange.end);
     setMarkerPosition(elements["range-start-handle"], activeRange.start);
     setMarkerPosition(elements["range-end-handle"], activeRange.end);
 
-    // Dragging Current commits a Step: the marker follows the candidate
+    // Dragging Current commits a Step. The marker follows the candidate
     // Address, the departure it extends or shortens from stays as a faint
     // marker, the previewed Interval and neighbourhood show the Step that
     // will land, and Session Current remains unchanged until release.
     const currentDrag = state().currentDrag;
     const dragging = Boolean(currentDrag?.moved);
+    const held = currentState.guideDrag?.moved && currentState.guideDrag;
+    elements.timeline.classList.toggle("is-grabbing", Boolean(held && !held.sectionId));
+    elements.timeline.classList.toggle("is-resizing", Boolean(dragging || held?.sectionId));
     const candidate = dragging ? currentDrag.candidate : semanticCurrent;
-    elements["current-marker"].dataset.acceptedAddress = String(acceptedCurrent);
-    elements["current-marker"].dataset.ghostCandidate = ghostCandidateActive
+    setProperty(elements["current-marker"].dataset, "acceptedAddress", String(acceptedCurrent));
+    setProperty(elements["current-marker"].dataset, "ghostCandidate", ghostCandidateActive
       ? String(candidate)
-      : "";
+      : "");
     setMarkerPosition(elements["current-marker"], candidate);
     elements["current-marker"].classList.toggle("is-dragging", dragging);
     elements["current-marker"].classList.toggle(
       "is-precision",
       dragging && currentDrag.precision === true
     );
-    elements["current-marker"].setAttribute(
-      "aria-valuenow",
-      String(candidate)
-    );
-    elements["current-marker"].setAttribute(
-      "aria-valuetext",
+    setAttribute(elements["current-marker"], "aria-valuenow", candidate);
+    setAttribute(elements["current-marker"], "aria-valuetext",
       `${formatTime(candidate)}; ${
         ghostCandidateActive ? "Ghost Candidate" : `Current${dragging ? " candidate" : ""}`
       }`
@@ -2383,7 +2581,8 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     if (!currentMarkerTime.parentElement) {
       elements["current-marker"].appendChild(currentMarkerTime);
     }
-    currentMarkerTime.textContent = formatTime(candidate);
+    const markerTime = dragging ? formatClock(candidate) : formatTime(candidate);
+    if (currentMarkerTime.textContent !== markerTime) currentMarkerTime.textContent = markerTime;
     // The departure marker has two owners now. A Current drag shows where the
     // gesture started; a Ghost gesture shows the Anchor -- the moment the reader
     // was at when they began looking back, which is the fixed end of the
@@ -2393,30 +2592,35 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     const departureAddress = Number.isFinite(ghostAnchor)
       ? ghostAnchor
       : dragging ? currentDrag.originSource : null;
-    elements["current-departure-marker"].hidden = departureAddress === null;
+    setProperty(elements["current-departure-marker"], "hidden", departureAddress === null);
     if (departureAddress !== null) {
       setMarkerPosition(elements["current-departure-marker"], departureAddress);
-      elements["current-departure-marker"].dataset.owner =
-        Number.isFinite(ghostAnchor) ? "ghost" : "drag";
+      setProperty(elements["current-departure-marker"].dataset, "owner", Number.isFinite(ghostAnchor) ? "ghost" : "drag");
     }
-    elements["current-marker"].dataset.ghostActive =
-      Number.isFinite(ghostAnchor) ? "true" : "false";
+    setProperty(elements["current-marker"].dataset, "ghostActive", Number.isFinite(ghostAnchor) ? "true" : "false");
 
-    elements["range-start-handle"].setAttribute("aria-valuemin", "0");
-    elements["range-start-handle"].setAttribute("aria-valuemax", String(Math.max(0, activeRange.end - minRangeSeconds)));
-    elements["range-start-handle"].setAttribute("aria-valuenow", String(activeRange.start));
-    elements["range-start-handle"].setAttribute("aria-valuetext", `${formatTime(activeRange.start)}; Range begins`);
-    elements["range-end-handle"].setAttribute("aria-valuemin", String(Math.min(model().duration, activeRange.start + minRangeSeconds)));
-    elements["range-end-handle"].setAttribute("aria-valuemax", String(model().duration));
-    elements["range-end-handle"].setAttribute("aria-valuenow", String(activeRange.end));
-    elements["range-end-handle"].setAttribute("aria-valuetext", `${formatTime(activeRange.end)}; Range ends`);
+    setAttribute(elements["range-start-handle"], "aria-valuemin", "0");
+    setAttribute(elements["range-start-handle"], "aria-valuemax", Math.max(0, activeRange.end - minRangeSeconds));
+    setAttribute(elements["range-start-handle"], "aria-valuenow", activeRange.start);
+    setAttribute(elements["range-start-handle"], "aria-valuetext", `${formatTime(activeRange.start)}; Range begins`);
+    setAttribute(elements["range-end-handle"], "aria-valuemin", Math.min(model().duration, activeRange.start + minRangeSeconds));
+    setAttribute(elements["range-end-handle"], "aria-valuemax", model().duration);
+    setAttribute(elements["range-end-handle"], "aria-valuenow", activeRange.end);
+    setAttribute(elements["range-end-handle"], "aria-valuetext", `${formatTime(activeRange.end)}; Range ends`);
 
-    elements["panorama-window-fill"].hidden = !panoramaWindow;
-    if (panoramaWindow) setSegment(elements["panorama-window-fill"], panoramaWindow.start, panoramaWindow.end);
-    renderSectionPreview();
+    const windowFill = elements["panorama-window-fill"];
+    setProperty(windowFill, "hidden", !panoramaWindow);
+    if (panoramaWindow) {
+      setProperty(windowFill.dataset, "frozen", String(panoramaWindow.frozen));
+      setSegment(windowFill, panoramaWindow.start, panoramaWindow.end);
+    }
     renderActionPreview(previewResult, structuralPresentation, previewKind);
     renderTimelinePins();
-    renderTransport();
+    if (held) showRulerAddress(held.lastSource ?? held.originSource);
+    else if (rulerX === null && !pointerTick.hidden) showRulerAddress(null);
+    renderRetainedPreview();
+    drawTransport(observation, targets);
+    revealGuideSelection();
   }
 
   return {
@@ -2425,16 +2629,33 @@ export function createView({ document, getState, getPlayerTime, minRangeSeconds 
     formatDuration,
     formatRange,
     setStatus,
+    timeFromPointer,
+    readRuler,
     render,
     renderGuide,
+    revealGuideSelection,
     renderTransport,
-    renderTimelinePins,
-    invalidateTimelinePins,
+    resizeTimeline() {
+      measuredWidth = 0;
+      renderTimelinePins();
+    },
     closePinClusterMenu,
     openPinClusterMenu,
+    focusTimelinePin,
     clusterAt,
-    setPreviewAction(value) { previewAction = value; },
-    setPreviewSection(value) { previewSectionId = value; },
-    setPreviewPin(value) { previewPinId = value; }
+    preview(target, leaving) {
+      if ((leaving && leaving !== previewTarget) || previewTarget === target) return;
+      const action = previewTarget?.dataset?.previewAction || target?.dataset?.previewAction;
+      previewTarget = target;
+      if (action) render();
+      else renderRetainedPreview();
+    },
+    clearPreview() {
+      if (!previewTarget) return;
+      previewTarget = null;
+      elements["action-preview-fill"].hidden = true;
+      elements["preview-current-marker"].hidden = true;
+      renderRetainedPreview();
+    }
   };
 }

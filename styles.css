@@ -1,29 +1,29 @@
 :root {
   color-scheme: dark;
-  --bg: #0b0e13;
-  --surface: #11161e;
+  --bg: #0a0e14;
+  --surface: #111720;
   --surface-2: #171e28;
   --surface-3: #202936;
-  --line: #2b3645;
-  --line-strong: #415067;
+  --line: #303d50;
+  --line-strong: #4a607d;
   --text: #f2f5f8;
-  --muted: #9ba8b7;
-  --faint: #778699;
+  --muted: #a8b6c9;
+  --faint: #91a2b9;
   --accent: #79a8ff;
   --accent-strong: #a6c5ff;
   --accent-soft: rgba(121, 168, 255, 0.14);
   --pin: #f6c86e;
   --range-rgb: 137 151 171;
-  --resolution-rgb: 121 168 255;
-  --interval-rgb: 246 200 110;
-  --panorama-rgb: 159 217 184;
+  --neighborhood-rgb: 121 168 255;
+  --active-span-rgb: 246 200 110;
+  --panorama-rgb: 117 222 192;
   --preview-rgb: 188 154 255;
   --section-preview-rgb: 247 178 103;
   --danger: #ff9b9b;
   --success: #9fd9b8;
   --shadow: 0 18px 45px rgba(0, 0, 0, 0.3);
-  --radius: 14px;
-  --radius-small: 9px;
+  --radius: 12px;
+  --radius-small: 8px;
   --control-height: 40px;
   --compact-control-height: 32px;
   --touch: 48px;
@@ -75,18 +75,21 @@ button {
   transition: border-color 120ms ease, background 120ms ease, transform 80ms ease, opacity 120ms ease;
 }
 
-button:hover:not(:disabled),
+button:hover:not(:disabled, .marker, .timeline-pin, .timeline-section-body),
 summary:hover {
   border-color: var(--line-strong);
   background: var(--surface-3);
 }
 
-button:active:not(:disabled) { transform: translateY(1px); }
+button:active:not(:disabled, .marker, .timeline-pin, .timeline-section-body) {
+  transform: translateY(1px);
+}
 button:disabled { cursor: default; opacity: 0.42; }
 
 button:focus-visible,
 summary:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -107,11 +110,18 @@ select {
 }
 
 input { padding: 0 0.72rem; }
+::placeholder { color: var(--faint); opacity: 1; }
 select { padding: 0 1.8rem 0 0.62rem; }
 
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(1.05rem, 1.5vw, 1.35rem); letter-spacing: -0.025em; }
 h2 { font-size: 1rem; }
+h2[tabindex="-1"]:focus-visible {
+  outline: none;
+  text-decoration: underline var(--accent) 2px;
+  text-underline-offset: .22em;
+  text-decoration-skip-ink: none;
+}
 h3 { font-size: 0.92rem; }
 p { color: var(--muted); line-height: 1.45; }
 
@@ -146,7 +156,8 @@ kbd {
   width: 100%;
   max-width: none;
   margin: 0 auto;
-  padding: clamp(8px, 1vw, 16px);
+  --page-inset: clamp(8px, 1vw, 16px);
+  padding: var(--page-inset);
 }
 
 .load-bar {
@@ -159,14 +170,25 @@ kbd {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: rgba(17, 22, 30, 0.92);
-  backdrop-filter: blur(12px);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
 }
 
-.brand-block p {
-  margin-top: 0.18rem;
-  font-size: 0.78rem;
+.brand-block {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 9px;
 }
+
+#load-video {
+  padding-inline: 16px;
+  font-weight: 650;
+  color: #0c1b30;
+  background: var(--accent-strong);
+  border-color: transparent;
+}
+
+#load-video:hover { background: #c4d9ff; }
 
 .load-actions {
   display: flex;
@@ -178,7 +200,7 @@ kbd {
 .url-row {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(260px, 36vw) auto;
+  grid-template-columns: minmax(0, 36vw) auto;
   gap: 7px;
 }
 
@@ -207,6 +229,8 @@ kbd {
 }
 
 .workspace { display: block; }
+.reader-tools { display: contents; }
+
 .reader-column {
   min-width: 0;
   display: grid;
@@ -224,8 +248,81 @@ kbd {
 }
 
 .player-panel {
-  container-type: inline-size;
+  position: relative;
+  container: viewer / inline-size;
   overflow: hidden;
+}
+
+.reader-start { display: none; }
+
+.awaiting-video .player-panel {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-self: stretch;
+}
+
+.awaiting-video .timeline-panel { display: none; }
+
+/* Keep the Center host measurable while YouTube starts. */
+.awaiting-video .panorama {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.awaiting-video .reader-start {
+  display: grid;
+  min-height: min(55vh, 32rem);
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: clamp(32px, 6cqw, 72px) 20px;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 42%, #16243b, transparent 70%), #0d131d;
+}
+
+.awaiting-duration .reader-start,
+.awaiting-duration .center-bar,
+.awaiting-duration .center-panorama-controls { display: none; }
+
+.awaiting-duration .panorama {
+  position: static;
+  visibility: visible;
+}
+
+.awaiting-duration .panorama-pane-center { display: block; }
+
+.reader-start img {
+  width: min(100%, 34rem);
+  height: auto;
+  margin-bottom: 6px;
+}
+
+.reader-start h2 {
+  font-size: clamp(1.25rem, 3.2cqw, 1.8rem);
+  letter-spacing: -0.025em;
+}
+
+.reader-start p {
+  max-width: 50ch;
+  font-size: clamp(.85rem, 2cqw, 1rem);
+  line-height: 1.6;
+  text-wrap: balance;
+}
+
+.start-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 20px;
+  margin-top: 12px;
+  font-size: .82rem;
+}
+
+.start-keys kbd {
+  margin-right: 3px;
+  color: var(--accent-strong);
+  font-size: .78rem;
 }
 
 .player-wrap {
@@ -235,10 +332,16 @@ kbd {
   background: #000;
 }
 
-.player-wrap > div,
+.player-wrap > div:not(.center-transport-overlay),
 .player-wrap iframe {
+  display: block;
   width: 100% !important;
   height: 100% !important;
+}
+
+.center-player-wrap iframe:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .center-transport-overlay {
@@ -271,7 +374,6 @@ kbd {
   width: 100%;
   aspect-ratio: 1;
   place-items: center;
-  padding-left: 0.12em;
   border: 1px solid rgba(255, 255, 255, 0.48);
   border-radius: 50%;
   color: #fff;
@@ -280,6 +382,22 @@ kbd {
   font-size: clamp(1.15rem, 2.2vw, 1.7rem);
   line-height: 1;
   transition: transform 100ms ease, background 100ms ease;
+}
+
+.center-transport-icon::before {
+  content: "";
+  width: .68em;
+  height: .82em;
+  margin-left: .12em;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.center-transport-icon.stop::before {
+  height: .68em;
+  margin-left: 0;
+  border-radius: 2px;
+  clip-path: none;
 }
 
 .center-transport-surface:hover:not(:disabled) .center-transport-icon,
@@ -305,15 +423,38 @@ kbd {
 .center-transport-surface:disabled .center-transport-icon { opacity: 0.48; }
 
 .status {
-  min-height: 30px;
-  padding: 6px 10px;
+  /* Reserve the message area. The target under a stationary pointer must
+     not move when a prediction, an error or a long Section name arrives. */
+  height: calc(2lh + 9px);
+  align-content: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  line-height: 1.4;
+  padding: 4px 10px;
   border-top: 1px solid var(--line);
-  color: var(--muted);
-  background: #0b1017;
-  font-size: 0.75rem;
+  color: #bbc9da;
+  background: #0d141e;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .status.error { color: var(--danger); }
+
+@container (min-width: 820px) {
+  .status { height: calc(1lh + 13px); padding-block: 6px; }
+}
+
+@container (max-width: 490px) {
+  .status { height: calc(3lh + 13px); }
+  .start-keys {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 10px 14px;
+    font-size: .74rem;
+    text-align: left;
+  }
+}
 
 .panel {
   min-width: 0;
@@ -346,41 +487,56 @@ kbd {
 
 /* Timeline is a full-width spatial instrument, not a peer card stretched by another panel. */
 .timeline-panel {
+  container: map / inline-size;
   padding: 10px 12px 8px;
 }
 
+/* Reserve the same space for Range and Relaxed Weights, and for Duration
+   with or without its allocation. X must not rewrap the legend or move the
+   track under the pointer. Cursor stays at the right edge. */
 .timeline-heading {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 7.5rem minmax(0, 1fr) 26rem;
+  column-gap: 10px;
   align-items: center;
   margin-bottom: 5px;
 }
 
+.timeline-heading > div:first-child { min-width: 0; }
+
+#timeline-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#timeline-scope[title]:not([title=""]) { color: var(--accent-strong); }
+
 .timeline-legend {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
   align-items: center;
   justify-content: center;
-  gap: 4px 11px;
-  padding-inline: 12px;
+  gap: 3px clamp(10px, 1.6cqw, 24px);
+  min-width: 0;
 }
 
 .timeline-key {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 0.61rem;
-  font-weight: 650;
+  gap: 6px;
+  color: #d0dae7;
+  font-size: .73rem;
+  line-height: 1.35;
+  font-weight: 580;
   white-space: nowrap;
-  transition: color 120ms ease, opacity 120ms ease;
+  transition: color 120ms ease;
 }
 
 .timeline-key[data-active="false"] {
   color: var(--faint);
-  opacity: 0.4;
 }
+.timeline-key[data-active="false"] i { opacity: .46; }
 
 .timeline-key i {
   width: 15px;
@@ -389,19 +545,16 @@ kbd {
   background: #52637a;
 }
 
-/* The key shows the scale the wires are drawn on: compressed, neutral,
-   expanded. It used to show three of the six identity hues, which named nothing
-   a reader could look for. */
 /* Sections are told apart by hue, so the key shows that hue varies rather than
    naming any one of them. These are four consecutive golden-angle steps: the
    sample is the sequence the map actually walks. */
 .timeline-key.key-sections i {
   background: linear-gradient(
     90deg,
-    hsl(20 70% 66%),
-    hsl(157 70% 66%),
-    hsl(295 70% 66%),
-    hsl(72 70% 66%)
+    oklch(79% 0.14 25),
+    oklch(79% 0.14 162.5),
+    oklch(79% 0.14 300),
+    oklch(79% 0.14 77.5)
   );
 }
 
@@ -410,24 +563,24 @@ kbd {
   background: rgba(101, 126, 164, 0.38);
 }
 
-.timeline-key.key-resolution i { background: rgba(121, 168, 255, 0.76); }
-.timeline-key.key-interval i { background: rgba(246, 200, 110, 0.88); }
+.timeline-key.key-neighborhood i { background: rgba(121, 168, 255, 0.76); }
+.timeline-key.key-active-span i { background: rgba(246, 200, 110, 0.88); }
 
 .timeline-key.key-panorama i {
-  border: 1px solid rgba(159, 217, 184, 0.82);
-  background: rgba(159, 217, 184, 0.12);
+  border: 1px solid rgb(var(--panorama-rgb) / .95);
+  background: rgb(var(--panorama-rgb) / .14);
 }
 
 .timeline-key.key-pins i {
   width: 7px;
   height: 7px;
-  border-radius: 50% 50% 50% 0;
+  margin-inline: 4px;
   background: var(--pin);
-  rotate: -45deg;
 }
 
 .timeline-header {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
   gap: 16px;
 }
@@ -440,7 +593,7 @@ kbd {
 
 .timeline-header small {
   color: var(--faint);
-  font-size: 0.58rem;
+  font-size: 0.63rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -448,16 +601,48 @@ kbd {
 
 .timeline-header strong {
   color: var(--muted);
-  font: 600 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 .755rem ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.timeline-header span:first-child strong { color: #fff; }
-.timeline-header span:nth-child(2) strong { color: var(--accent-strong); }
+.timeline-header span:first-child strong {
+  min-width: 11ch;
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-header span:nth-child(2) strong {
+  color: #d5dfeb;
+  text-wrap: balance;
+}
+
+@container map (min-width: 76rem) {
+  .timeline-legend { grid-template-columns: repeat(6, max-content); }
+}
+@container map (max-width: 57rem) {
+  .timeline-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 5px;
+  }
+  .timeline-legend {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: repeat(6, max-content);
+    justify-content: space-between;
+  }
+}
+@container map (max-width: 41rem) {
+  .timeline-legend {
+    grid-template-columns: repeat(3, max-content);
+    justify-content: start;
+    column-gap: 14px;
+  }
+}
 
 .timeline {
   position: relative;
+  container-type: inline-size;
   height: var(--timeline-height, 224px);
-  margin: 0 6px;
+  /* Panel padding and this margin reserve half a 56px Pin target at each edge. */
+  margin: 0 16px;
   touch-action: pan-y pinch-zoom;
   cursor: crosshair;
 }
@@ -467,7 +652,9 @@ kbd {
   inset: var(--track-top, 104px) 0 auto;
   height: 30px;
   overflow: hidden;
-  border: 1px solid #344154;
+  /* Keep the fill coordinate system exactly as wide as the markers. */
+  outline: 1px solid #344154;
+  outline-offset: -1px;
   border-radius: 8px;
   background:
     linear-gradient(180deg, rgba(34, 43, 56, 0.5), transparent 36%),
@@ -524,32 +711,44 @@ kbd {
     rgba(92, 111, 137, 0.06),
     transparent
   );
-  filter: saturate(1.04);
 }
 
 .source-time-grid i {
   position: absolute;
+  left: var(--position);
   inset-block: 0;
   width: 1px;
   background: linear-gradient(
     180deg,
-    rgba(209, 221, 239, 0.045),
-    rgba(209, 221, 239, 0.2) 48%,
-    rgba(209, 221, 239, 0.045)
+    rgba(209, 221, 239, 0.16),
+    rgba(209, 221, 239, 0.25) 48%,
+    rgba(209, 221, 239, 0.16)
   );
   transform: translateX(-0.5px);
+}
+
+.source-time-grid i:nth-child(5n) {
+  background: linear-gradient(#d3e3fa66, #d3e3fa33 48%, #d3e3fa66);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .source-time-grid i { transition: left 180ms cubic-bezier(.2,.65,.25,1); }
+  .timeline:active .source-time-grid i { transition: none; }
+  @starting-style {
+    .source-time-grid i { left: var(--origin, var(--position)); }
+  }
 }
 
 .neighborhood-fill {
   z-index: 2;
   top: 5px;
   bottom: 5px;
-  border-block: 1px solid rgb(var(--resolution-rgb) / 0.3);
+  border-block: 1px solid rgb(var(--neighborhood-rgb) / 0.3);
   border-radius: 4px;
   background: linear-gradient(
     180deg,
-    rgb(var(--resolution-rgb) / 0.16),
-    rgb(var(--resolution-rgb) / 0.045)
+    rgb(var(--neighborhood-rgb) / 0.16),
+    rgb(var(--neighborhood-rgb) / 0.045)
   );
 }
 
@@ -557,40 +756,37 @@ kbd {
   z-index: 3;
   top: 11px;
   bottom: 11px;
-  min-width: 2px;
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    rgb(var(--interval-rgb) / 0.4),
-    rgb(var(--interval-rgb) / 0.9)
+    rgb(var(--active-span-rgb) / 0.4),
+    rgb(var(--active-span-rgb) / 0.9)
   );
-  box-shadow: 0 0 9px rgb(var(--interval-rgb) / 0.18);
+  box-shadow: 0 0 9px rgb(var(--active-span-rgb) / 0.18);
 }
 
 .active-span-fill[data-direction="backward"] {
   background: linear-gradient(
     90deg,
-    rgb(var(--interval-rgb) / 0.9),
-    rgb(var(--interval-rgb) / 0.4)
+    rgb(var(--active-span-rgb) / 0.9),
+    rgb(var(--active-span-rgb) / 0.4)
   );
 }
-.neighborhood-fill[data-live="true"],
-.active-span-fill[data-live="true"] {
-  transition: left 90ms linear, width 90ms linear;
-}
+
+/* Cursor, Window and the moving relation already use the same media
+   sample on each paint. A positional transition here adds a second lag. */
 .neighborhood-marker[data-live="true"] {
-  transition: left 90ms linear;
-  background: rgb(var(--resolution-rgb) / 0.6);
+  background: rgb(var(--neighborhood-rgb) / 0.6);
 }
 .neighborhood-fill[data-live="true"] {
   background: linear-gradient(
     180deg,
-    rgb(var(--resolution-rgb) / 0.13),
-    rgb(var(--resolution-rgb) / 0.035)
+    rgb(var(--neighborhood-rgb) / 0.13),
+    rgb(var(--neighborhood-rgb) / 0.035)
   );
 }
 .active-span-fill[data-live="true"] {
-  filter: saturate(1.18) brightness(1.06);
+  --active-span-rgb: 255 211 99;
 }
 
 .section-preview-fill,
@@ -622,8 +818,8 @@ kbd {
   background: rgb(var(--preview-rgb) / 0.07);
 }
 .action-preview-fill[data-kind="reopen"] {
-  border-color: rgb(var(--resolution-rgb) / 0.55);
-  background: rgb(var(--resolution-rgb) / 0.065);
+  border-color: rgb(var(--neighborhood-rgb) / 0.55);
+  background: rgb(var(--neighborhood-rgb) / 0.065);
 }
 .action-preview-fill[data-effect="remove"] {
   background:
@@ -641,11 +837,15 @@ kbd {
   transform: translateX(-50%);
 }
 
+/* The handles face out of the Range. Both stay reachable when the entire
+   Range and Current occupy the same pixel. Their rules stay on the Address. */
 .range-handle {
-  width: 20px;
-  height: 48px;
-  min-height: 48px;
+  top: calc(var(--track-top, 104px) + 14px);
+  width: 24px;
+  height: 26px;
+  min-height: 26px;
   padding: 0;
+  transform: none;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -653,20 +853,32 @@ kbd {
   cursor: ew-resize;
 }
 
-.range-handle::before {
+#range-start-handle { transform: translateX(-100%); }
+
+.range-handle::before,
+.range-handle::after {
   content: "";
   position: absolute;
-  inset: 5px 7px;
-  border: 1px solid rgb(var(--resolution-rgb) / 0.72);
-  border-radius: 4px;
-  background:
-    repeating-linear-gradient(
-      180deg,
-      var(--accent-strong) 0 3px,
-      #708ebc 3px 5px
-    );
-  box-shadow: 0 0 0 2px rgba(8, 11, 16, 0.7);
 }
+
+.range-handle::after {
+  inset: -19px auto 4px 0;
+  width: 1px;
+  background: rgb(var(--neighborhood-rgb) / .88);
+}
+
+.range-handle::before {
+  inset: 0 auto 3px 2px;
+  width: 7px;
+  border: 1px solid rgb(var(--neighborhood-rgb) / .7);
+  border-radius: 3px;
+  background: repeating-linear-gradient(180deg, var(--accent-strong) 0 3px, #526891 3px 5px);
+  box-shadow: 0 0 0 2px rgba(8, 11, 16, .7);
+}
+
+#range-start-handle::after { left: auto; right: 0; }
+#range-start-handle::before { left: auto; right: 2px; }
+.range-handle:is(:hover, :active, :focus-visible)::before { border-color: #fff; }
 
 .neighborhood-marker,
 .target-marker,
@@ -685,8 +897,8 @@ kbd {
   background: #a58dd0;
 }
 
-/* Current is itself the direct manipulation surface: one visually centered
-   acquisition region whose gesture owner is Go. */
+/* Drag the dot or the line to Step. The wide pickup area belongs to the
+   upper half, leaving room for the two Range grips below. */
 .current-marker {
   z-index: 8;
   width: 3px;
@@ -703,7 +915,7 @@ kbd {
 
 .current-marker::after {
   position: absolute;
-  inset: -6px -10px;
+  inset: -4px -11px 21px;
   content: "";
 }
 
@@ -717,14 +929,11 @@ kbd {
   z-index: 1;
   margin-top: 3px;
   padding: 1px 5px;
-  transform: translateX(-50%);
   border-radius: 4px;
   border: 1px solid var(--line-strong);
   background: var(--surface-3);
   color: var(--text);
-  font-size: 0.66rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.35;
+  font: 640 .735rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -737,7 +946,7 @@ kbd {
 
 .current-marker.is-dragging {
   background: var(--accent);
-  box-shadow: 0 0 0 3px rgb(var(--resolution-rgb) / 0.22);
+  box-shadow: 0 0 0 3px rgb(var(--neighborhood-rgb) / 0.22);
 }
 
 .current-marker.is-precision {
@@ -763,8 +972,8 @@ kbd {
   width: 2px;
   height: 38px;
   top: calc(var(--track-top, 104px) - 4px);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px rgb(var(--resolution-rgb) / 0.09);
+  background: #8bbaff;
+  box-shadow: 0 0 0 1px #071222a6, 0 0 8px #559ffd52;
 }
 
 .current-marker::before,
@@ -781,15 +990,7 @@ kbd {
 }
 
 .preview-current-marker {
-  z-index: 7;
-  width: 1px;
-  height: 24px;
   pointer-events: none;
-  background: rgba(202, 179, 255, 0.84);
-}
-
-
-.preview-current-marker {
   top: calc(var(--track-top, 104px) - 8px);
   z-index: 9;
   width: 3px;
@@ -804,22 +1005,32 @@ kbd {
   pointer-events: none;
 }
 
+.section-relations,
 .section-lane {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
+.section-lane {
+  top: var(--section-top, 155px);
+  bottom: 4px;
+}
+
 /* Past the bounded band the relationships scroll in place. The band keeps its
    height so the rest of the instrument does not move, and every Section keeps
    its own control rather than being overlapped or dropped. */
 .section-lane.is-overflowing {
-  inset: var(--section-top, 155px) 0 auto;
-  height: calc(var(--timeline-height, 224px) - var(--section-top, 155px) - 4px);
-  overflow-y: auto;
+  left: -5px;
+  right: -12px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: #496176 transparent;
   overscroll-behavior: contain;
   pointer-events: auto;
 }
+
+.section-lane.is-overflowing .timeline-section-body { margin-left: 5px; }
 
 .section-lane.is-overflowing::after {
   content: "";
@@ -864,9 +1075,9 @@ kbd {
 .timeline-ruler {
   position: absolute;
   inset: var(--ruler-top, 130px) 0 auto;
-  height: 30px;
-  color: var(--faint);
-  font: 600 0.58rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  height: 36px;
+  color: #a4b6ce;
+  font: 520 .705rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   pointer-events: none;
 }
 
@@ -874,7 +1085,7 @@ kbd {
   position: absolute;
   top: 0;
   height: 8px;
-  border-left: 1px solid rgba(144, 158, 181, 0.35);
+  border-left: 1px solid rgba(160, 180, 211, 0.54);
   transform: translateX(-0.5px);
 }
 
@@ -887,40 +1098,71 @@ kbd {
 }
 
 .timeline-ruler-tick.edge:first-child time { transform: none; }
-.timeline-ruler-tick.edge:last-child time { transform: translateX(-100%); }
+.timeline-ruler-tick.end time { transform: translateX(-100%); }
 
 .timeline-ruler-tick.minor {
   height: 4px;
   opacity: 0.46;
 }
 
+.ruler-address {
+  position: absolute;
+  top: 0;
+  z-index: 7;
+  color: #decbff;
+}
+
+.ruler-address::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--track-top) - var(--ruler-top));
+  height: calc(var(--ruler-top) - var(--track-top) + 8px);
+  border-left: 1px dashed currentColor;
+}
+
+.ruler-address time {
+  position: absolute;
+  top: 7px;
+  padding: 1px 4px;
+  color: #e8dcff;
+  background: #332b46;
+  border-radius: 3px;
+  font-weight: 700;
+}
+
 .timeline-range-guide {
   position: absolute;
   top: 0;
   height: 12px;
-  border-left: 1px solid rgb(var(--resolution-rgb) / 0.5);
+  border-left: 1px solid rgb(var(--neighborhood-rgb) / 0.5);
 }
 
-.timeline-range-guide time {
+.timeline-range-label {
   position: absolute;
-  top: 21px;
-  color: #91a8c9;
+  top: 24px;
+  color: var(--accent-strong);
+  font-size: .66rem;
   white-space: nowrap;
-  transform: translateX(-50%);
 }
 
-.timeline-range-guide.start time { transform: none; }
-.timeline-range-guide.end time { transform: translateX(-100%); }
+/* Center the text on its point until it reaches an edge. The track is
+   the query container and 100% here is the label's own width. */
+.timeline-range-label,
+.ruler-address time,
+.current-marker-time {
+  transform: translateX(clamp(
+    calc(0px - var(--label-position)), -50%,
+    calc(100cqw - var(--label-position) - 100%)
+  ));
+}
 
 .timeline-section-span {
   position: absolute;
   top: 50%;
-  right: 0;
-  left: 0;
   height: 2px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--section-color) 52%, transparent);
-  opacity: 0.62;
+  background: var(--section-color);
+  opacity: .78;
   pointer-events: none;
   transform: translateY(-50%);
 }
@@ -940,14 +1182,16 @@ kbd {
 
 .timeline-section-span::before { left: 0; }
 .timeline-section-span::after { left: 100%; }
+.continues-before .timeline-section-span::before,
+.continues-after .timeline-section-span::after { content: none; }
 
 .timeline-section-midpoint {
   position: absolute;
   top: 50%;
   left: var(--section-midpoint, 50%);
-  width: 6px;
-  height: 6px;
-  border: 1px solid color-mix(in srgb, var(--section-color) 82%, transparent);
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--section-color);
   border-radius: 50%;
   background: #0b1017;
   box-shadow: 0 0 5px color-mix(in srgb, var(--section-color) 24%, transparent);
@@ -959,7 +1203,7 @@ kbd {
   z-index: 1;
   width: 1px;
   min-height: 4px;
-  opacity: 0.18;
+  opacity: .24;
   pointer-events: none;
   background: repeating-linear-gradient(
     180deg,
@@ -973,12 +1217,15 @@ kbd {
 }
 
 .timeline-section-relation.retained-selected {
-  opacity: 0.48;
+  opacity: .68;
+}
+
+.timeline-section-relation.linked-preview {
+  opacity: 0.9;
 }
 
 .timeline-section-body {
   position: absolute;
-  top: calc(var(--section-top, 112px) + var(--section-offset, 0px));
   z-index: 3;
   height: 20px;
   min-height: 20px;
@@ -988,24 +1235,33 @@ kbd {
   background: transparent;
   pointer-events: auto;
   touch-action: none;
+  cursor: grab;
+}
+
+.timeline.is-grabbing,
+.timeline-section-body:active { cursor: grabbing; }
+
+.timeline.is-resizing { cursor: ew-resize; }
+
+.timeline-section-body:is([data-grip="start"], [data-grip="end"]) {
   cursor: ew-resize;
 }
 
-.timeline-section-body:hover,
-.timeline-section-body.retained-selected {
-  background: linear-gradient(
-    transparent 9px,
-    color-mix(in srgb, var(--section-color) 28%, transparent) 9px 11px,
-    transparent 11px
-  );
+.timeline-section-body[data-grip="start"]:is(:hover, .is-dragging) .timeline-section-span::before,
+.timeline-section-body[data-grip="end"]:is(:hover, .is-dragging) .timeline-section-span::after,
+.timeline-section-body[data-grip="midpoint"]:is(:hover, .is-dragging) .timeline-section-midpoint {
+  background: var(--text);
+  box-shadow: 0 0 6px var(--section-color);
+}
+
+.timeline-section-body:hover .timeline-section-span,
+.timeline-section-body:focus-visible .timeline-section-span,
+.timeline-section-span.linked-preview {
+  background: var(--section-color);
+  opacity: 1;
 }
 
 .timeline-section-body:focus-visible {
-  background: linear-gradient(
-    transparent 8px,
-    color-mix(in srgb, var(--section-color) 44%, transparent) 8px 12px,
-    transparent 12px
-  );
   outline: 1px dotted color-mix(in srgb, var(--section-color) 62%, transparent);
   outline-offset: 1px;
 }
@@ -1037,11 +1293,11 @@ kbd {
   touch-action: none;
 }
 
-/* The generic pressed-button translation would replace the centering
-   transform and snap the hit target down/right on pointer-down. */
-.timeline-pin:active:not(:disabled) {
-  transform: translate(-50%, -50%);
-  cursor: grabbing;
+.timeline-pin:active { cursor: grabbing; }
+.timeline-pin.is-dragging { z-index: 7; }
+.timeline-pin.is-dragging::after {
+  height: 50px;
+  background: var(--pin);
 }
 
 .timeline-pin::before {
@@ -1075,7 +1331,7 @@ kbd {
 }
 
 .timeline-pin.retained-selected::before {
-  outline: 1px solid rgb(var(--resolution-rgb) / 0.82);
+  outline: 1px solid rgb(var(--neighborhood-rgb) / 0.82);
   outline-offset: 4px;
 }
 
@@ -1108,8 +1364,6 @@ kbd {
   background: #fff;
   box-shadow: 0 0 0 3px rgba(246, 200, 110, 0.5);
 }
-
-.timeline-pin:hover:not(:disabled) { background: transparent; }
 
 .timeline-pin.cluster::before {
   width: calc(18px + var(--pin-weight) * 1.5px);
@@ -1244,11 +1498,9 @@ kbd {
 }
 
 .parameter-state strong {
-  overflow: hidden;
   color: var(--text);
-  font: 600 0.7rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 600 0.7rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-wrap: balance;
 }
 
 .state-button { cursor: pointer; }
@@ -1272,13 +1524,31 @@ kbd {
 }
 
 .tool-disclosure > summary::-webkit-details-marker { display: none; }
+
+:is(.tool-disclosure, .guide-create-disclosure) > summary::before {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+:is(.tool-disclosure, .guide-create-disclosure)[open] > summary::before {
+  transform: translateY(-1px) rotate(45deg);
+}
+
+:is(.tool-disclosure, .guide-create-disclosure) > summary > :first-child {
+  margin-right: auto;
+}
+
 .tool-disclosure > summary span + span,
 .tool-disclosure > summary strong {
   overflow: hidden;
   color: var(--muted);
-  font: 600 0.7rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 600 0.7rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: right;
+  text-wrap: balance;
 }
 
 .compact-settings,
@@ -1390,10 +1660,19 @@ kbd {
 .shortcut-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px 12px;
-  padding: 9px 10px 10px;
+  gap: 9px 10px;
+  padding: 10px;
   color: var(--muted);
   font-size: 0.72rem;
+}
+
+.shortcut-grid > span {
+  align-self: baseline;
+  line-height: 1.55;
+}
+
+.shortcut-grid .wide {
+  grid-column: 1 / -1;
 }
 
 .navigation-panel {
@@ -1446,8 +1725,9 @@ kbd {
 }
 
 .navigation-deck {
+  container: keys / inline-size;
   display: grid;
-  width: min(100%, 20rem);
+  width: min(100%, 23rem);
   aspect-ratio: 1;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(3, minmax(0, 1fr));
@@ -1606,12 +1886,22 @@ kbd {
   position: relative;
   display: grid;
   min-height: 0;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) 1.8rem;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: center;
-  gap: 6px;
-  padding: 16px 8px 10px;
+  gap: 4px;
+  padding: 19px 4px 8px;
 }
+
+/* A disabled key still explains why a movement is unavailable. */
+.navigation-deck .nav-action:disabled {
+  opacity: 1;
+  background: #10151d;
+  border-color: var(--line);
+  color: #a3afc0;
+}
+.navigation-deck .nav-action:disabled :is(.action-meta, kbd) { color: var(--faint); }
 
 .navigation-deck .action-name {
   display: grid;
@@ -1635,23 +1925,40 @@ kbd {
 
 .navigation-deck .action-label {
   display: block;
-  max-width: 10ch;
+  max-width: 12ch;
   text-align: center;
   text-wrap: balance;
 }
 
+.navigation-deck .direction:not(.shifted-action) .action-label { max-width: min-content; }
+
 .navigation-deck .action-meta {
-  display: -webkit-box;
-  min-height: 2.5em;
-  max-width: 11ch;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: 0.61rem;
-  line-height: 1.2;
+  align-self: start;
+  width: 100%;
+  min-width: 0;
+  color: #afbbcb;
+  font-size: .71rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
   text-align: center;
-  text-overflow: clip;
-  text-wrap: balance;
+  white-space: pre;
+}
+
+.navigation-deck .nav-action:enabled .action-meta::first-line {
+  color: #d1deed;
+  font-weight: 600;
+}
+
+@container keys (max-width: 332px) {
+  .navigation-deck .nav-action { padding: 14px 2px 4px; gap: 2px; }
+  .navigation-deck .action-name { font-size: .74rem; }
+  .navigation-deck .action-name kbd { top: 3px; left: 3px; }
+  .navigation-deck .action-meta { font-size: .65rem; }
+}
+
+/* Keep both lines of a two-digit hour Address intact across system fonts. */
+@container keys (max-width: 312px) {
+  .navigation-deck .action-meta { font-size-adjust: ch-width .57; }
 }
 
 /* Guide is the only retained-structure surface. */
@@ -1667,16 +1974,40 @@ kbd {
 }
 
 .guide-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 8px;
+  padding: 9px 12px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.guide-context {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  line-height: 1rem;
+}
+
+.guide-context .eyebrow {
+  margin: 0;
+  letter-spacing: 0.07em;
+  white-space: nowrap;
+}
+
+#guide-timeline-selection {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.73rem;
+  font-weight: 620;
+  color: var(--accent-strong);
 }
 
 .guide-header-actions {
   display: flex;
+  white-space: nowrap;
   align-items: center;
   gap: 7px;
 }
@@ -1748,7 +2079,9 @@ kbd {
 }
 
 .guide-list {
+  --guide-control: 30px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   padding: 8px;
 }
@@ -1761,7 +2094,6 @@ kbd {
 
 .guide-item {
   --guide-gutter: 9px;
-  --guide-control: 28px;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1801,8 +2133,13 @@ kbd {
 
 .guide-item.focused { border-color: rgba(121, 168, 255, 0.45); }
 
+.guide-item.linked-preview .guide-item-title {
+  text-decoration: underline dashed rgb(var(--section-preview-rgb) / 0.9);
+  text-underline-offset: 0.2em;
+}
+
 .guide-item.extent-selected {
-  box-shadow: inset -3px 0 0 rgb(var(--interval-rgb) / 0.85);
+  box-shadow: inset -3px 0 0 rgb(var(--active-span-rgb) / 0.85);
 }
 
 /* The acquired row is the only one with a filled background, because a fill is
@@ -1815,7 +2152,7 @@ kbd {
 .guide-item.retained-selected.extent-selected {
   box-shadow:
     inset 3px 0 0 var(--accent),
-    inset -3px 0 0 rgb(var(--interval-rgb) / 0.85),
+    inset -3px 0 0 rgb(var(--active-span-rgb) / 0.85),
     0 0 0 1px rgb(121 168 255 / 0.5);
 }
 
@@ -1836,7 +2173,7 @@ kbd {
    These tints were mixed from --section-color, so one hue said both "this
    Section" and "this Section's Weight" and neither could be read off the other.
    Direction carries the sign — compression gathers toward the middle, expansion
-   pushes to the edges — and the hue now agrees with the atmosphere on the map. */
+   pushes to the edges — and the hue now agrees with the Weight Gradient. */
 .section-item.compressed {
   background-image:
     linear-gradient(90deg, transparent, rgb(172 112 225 / 0.17) 50%, transparent);
@@ -1906,14 +2243,16 @@ kbd {
 
 .guide-item-title {
   overflow: hidden;
+  font-size: 0.9rem;
   font-weight: 680;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .guide-item-time {
-  color: var(--muted);
-  font-size: 0.7rem;
+  color: #afbed2;
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .guide-section-profile {
@@ -1934,8 +2273,7 @@ kbd {
 .guide-section-profile-fill {
   position: absolute;
   top: 6px;
-  left: var(--profile-start);
-  width: max(2px, var(--profile-width));
+  min-width: 2px;
   height: 4px;
   border-radius: 999px;
   background: var(--section-color);
@@ -1975,23 +2313,20 @@ kbd {
   font-size: 0.69rem;
 }
 
-/* Two columns that may actually shrink. Without min-width the Weight select
-   pushed the row past the card and `overflow: hidden` clipped it. */
 .section-item .guide-item-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 }
 
-.section-item .guide-item-actions > * {
-  min-width: 0;
-}
+.guide-section-group { grid-column: 1 / -1; }
 
 .guide-action-focus {
   border-color: rgba(121, 168, 255, 0.34);
   background: rgba(121, 168, 255, 0.075);
 }
 
-.guide-section-weighting {
+.guide-section-weighting,
+.guide-section-group {
   display: flex;
   min-width: 0;
   min-height: var(--guide-control);
@@ -2001,19 +2336,24 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 6px;
   color: var(--muted);
-  font-size: 0.67rem;
+  font-size: 0.72rem;
 }
 
-.guide-section-weighting select {
-  min-height: 28px;
+.guide-section-weighting select,
+.guide-section-group select {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--guide-control);
   padding: 2px 5px;
   border: 0;
   border-left: 1px solid var(--line);
   border-radius: 0 5px 5px 0;
   background: #111923;
   color: var(--text);
-  font: 650 0.67rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 650 0.73rem ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+.guide-section-group select { font-family: inherit; }
 
 .danger-text { color: var(--danger); }
 
@@ -2047,18 +2387,12 @@ kbd {
 }
 
 /* Wide screens are an instrument, not a vertically stacked document. */
-@media (min-width: 1240px) {
-  html,
-  body {
-    height: 100%;
-    overflow: hidden;
-  }
-
+@media (width > 900px) {
   .app-shell {
     display: grid;
-    height: 100dvh;
-    grid-template-rows: auto minmax(0, 1fr);
-    overflow: hidden;
+    min-height: 100dvh;
+    grid-template-rows: auto 1fr;
+    overflow-x: clip;
   }
 
   .load-bar {
@@ -2067,32 +2401,27 @@ kbd {
     padding-block: 7px;
   }
 
-  .brand-block p,
   .compact-heading p,
   .navigation-heading p {
     display: none;
   }
 
-  .workspace,
-  .reader-column {
-    min-height: 0;
-  }
-
   .reader-column {
     height: 100%;
-    grid-template-columns: minmax(0, 1fr) minmax(370px, 26vw);
-    /* The controls rail spans the viewer and the timeline, so any min-height it
-       carries is distributed across the rows it spans -- which pushed the
-       timeline 310px away from the viewer on short windows, with the viewer row
-       holding the slack. A third row, empty and flexible, gives that slack
-       somewhere to go that is not between them. */
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) max(26vw, clamp(318px, 32vw, 370px));
+    /* Viewer and map never give up their intrinsic height to the rail.
+       Short screens can scroll the page. The rail scrolls independently. */
+    grid-template-rows: max-content minmax(max-content, 1fr);
     grid-template-areas:
       "viewer controls"
-      "timeline controls"
-      ".        controls";
+      "timeline controls";
     align-content: start;
     transition: grid-template-columns 180ms ease;
+  }
+
+  .reader-column.awaiting-video {
+    grid-template-rows: 1fr;
+    grid-template-areas: "viewer controls";
   }
 
   .reader-column.rail-collapsed {
@@ -2106,11 +2435,12 @@ kbd {
 
   .timeline-panel {
     grid-area: timeline;
-    min-height: 0;
+    align-self: start;
   }
 
   .command-workspace {
     grid-area: controls;
+    contain: size;
     display: flex;
     min-height: 0;
     align-self: stretch;
@@ -2122,15 +2452,13 @@ kbd {
     transition: opacity 120ms ease, transform 180ms ease;
   }
 
-  /* The rail hides overflow so it can slide, but expanding several disclosures
-     makes the controls taller than it. Without a scroll of their own the ones
-     at the bottom were simply unreachable -- measured at 1062px past the edge
-     with every State & Settings disclosure open. */
+  /* Scrolling expanded settings must leave the square in place. */
   .command-workspace.mode-controls {
-    overflow-x: hidden;
+    justify-content: flex-start;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    scrollbar-gutter: stable;
   }
 
   .command-workspace.is-collapsed {
@@ -2143,10 +2471,6 @@ kbd {
     min-height: 0;
     max-height: none;
     flex: 1 1 auto;
-  }
-
-  .command-workspace.mode-controls {
-    justify-content: flex-start;
   }
 
   .navigation-panel {
@@ -2221,7 +2545,7 @@ kbd {
   }
 
   .guide-header {
-    padding: 8px 10px;
+    padding: 7px 10px 4px;
   }
 
   .guide-close {
@@ -2249,16 +2573,28 @@ kbd {
 
 }
 
-@media (max-width: 1239px) {
-  .command-workspace {
-    grid-template-columns: minmax(250px, 0.82fr) minmax(470px, 1.18fr);
-  }
+@media (width > 900px) and (pointer: fine) {
+  .guide-close { min-height: var(--compact-control-height); }
+}
 
-  .guide-panel {
-    grid-column: 1 / -1;
-    min-height: 360px;
-    max-height: 460px;
+/* Leave room below the ruler for three wire lanes on short laptops. */
+@media (width > 900px) and (height < 47rem) and (pointer: fine) {
+  .app-shell { --page-inset: 8px; --content-gap: 8px; }
+  .load-bar { padding-block: 5px; }
+  .timeline-panel { padding-block: 8px; }
+}
+
+/* Size the square from the viewport once. A new destination on a key
+   should never make the column measure itself again. Leave room for
+   the load bar, closed settings and the actions around the square. */
+@media (width > 900px) and (pointer: fine) and (height < 58.5rem) {
+  .navigation-deck {
+    --room: calc(100dvh - 29.5rem - var(--content-gap) - 2 * var(--page-inset));
+    width: min(100%, clamp(18.25rem, var(--room), 23rem));
   }
+  .parameter-panel { gap: 3px; }
+  .parameter-state { min-height: 30px; }
+  .tool-disclosure > summary { min-height: 28px; }
 }
 
 @media (max-width: 900px) {
@@ -2270,8 +2606,6 @@ kbd {
     z-index: 60;
     padding: 8px;
   }
-
-  .brand-block p { display: none; }
 
   .load-actions {
     flex: 1;
@@ -2289,18 +2623,7 @@ kbd {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .timeline-heading {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .timeline-legend {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-content: flex-start;
-    padding: 3px 0 0;
-  }
-
-  .navigation-panel { order: 1; }
+  .navigation-panel { order: 1; scroll-margin-top: 74px; }
   .parameter-panel { order: 2; }
 
   .guide-panel {
@@ -2318,6 +2641,7 @@ kbd {
     box-shadow: var(--shadow);
   }
 
+  body.guide-open { overflow: hidden; }
   .guide-panel.is-open { transform: translateX(0); }
   .guide-panel[aria-hidden="true"] { visibility: hidden; }
 
@@ -2340,13 +2664,69 @@ kbd {
   .guide-scrim[hidden] { display: none; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .reader-column, .command-workspace, .guide-panel { transition: none; }
+}
+
+/* Keep the pictures above one scrolling surface for the map and controls.
+   In portrait, let the source bar scroll away before sacrificing a row of
+   the square. A short window keeps the ordinary document flow. */
+@media (max-width: 900px) and (min-height: 40rem) {
+  .app-shell:has(.reader-column:not(.awaiting-video)) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  .reader-column:not(.awaiting-video) {
+    height: 100%;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .app-shell:has(.panorama:not(.panorama-off)) .load-bar { position: static; }
+  .reader-column:not(.awaiting-video):has(.panorama:not(.panorama-off)) {
+    height: auto;
+    min-height: 100%;
+    grid-template-rows: max-content minmax(22rem, 1fr);
+  }
+
+  .reader-column:not(.awaiting-video) .reader-tools {
+    display: grid;
+    container: tools / size;
+    align-content: start;
+    gap: var(--content-gap);
+    overflow-y: auto;
+    scroll-padding-block: 4px;
+    scrollbar-width: thin;
+  }
+
+  body.guide-open .reader-column .reader-tools { overflow: hidden; }
+
+  @container tools (min-height: 1px) {
+    .navigation-panel { scroll-margin-top: 0; }
+    .navigation-panel .navigation-heading { margin-bottom: 0; }
+    .navigation-deck { width: min(100%, clamp(17.75rem, 100cqh - 5rem, 23rem)); }
+  }
+}
+
 @media (max-width: 680px) {
   .load-bar { align-items: flex-start; }
-  .brand-block { display: none; }
+  .brand-block {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #load-video { padding-inline: 10px; }
   .load-actions { width: 100%; }
   .guide-toggle kbd { display: none; }
 
   .reader-column { gap: 8px; }
+  .awaiting-video .reader-start {
+    min-height: calc(100svh - 152px);
+    padding-inline: 12px;
+  }
   .panel { padding: 9px; }
   .panel-heading { margin-bottom: 8px; }
   .compact-heading p,
@@ -2360,23 +2740,15 @@ kbd {
     min-width: 86px;
   }
 
-  .timeline {
-    margin-inline: 2px;
-  }
+  .timeline { margin-inline: 19px; }
 
-  .timeline-legend {
-    gap: 3px 9px;
-  }
-
-  .timeline-key {
-    font-size: 0.57rem;
-  }
+  .timeline-key { font-size: .675rem; }
 
   .timeline-header {
     gap: 7px;
   }
 
-  .timeline-header small { font-size: 0.52rem; }
+  .timeline-header small { font-size: 0.595rem; }
   .timeline-header strong { font-size: 0.65rem; }
 
   .navigation-deck {
@@ -2407,8 +2779,6 @@ kbd {
     grid-column: 1;
   }
 
-  .timeline-ruler-tick:not(.edge) time { display: none; }
-
   .compact-actions {
     grid-template-columns: 1fr;
   }
@@ -2418,44 +2788,41 @@ kbd {
   }
 }
 
-@media (min-width: 1240px) and (max-height: 759px) {
-  html,
-  body {
-    height: auto;
-    overflow: auto;
-  }
-
-  .app-shell {
-    height: auto;
-    overflow: visible;
-  }
-
-  .reader-column {
-    height: auto;
-  }
-
-  .command-workspace {
-    min-height: 695px;
-    overflow: visible;
-  }
+@media (max-width: 420px) {
+  /* Until Load, give the input the space normally used by Guide counts. */
+  .app-shell:has(.awaiting-video) .guide-toggle-count { display: none; }
+  #youtube-url { padding-inline: 8px; }
+  #youtube-url::placeholder { font-size: min(4vw, 1rem); }
+  #load-video, .guide-toggle { font-size: .875rem; padding-inline: 6px; }
 }
 
-@media (max-width: 480px) {
-  .timeline-heading {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .timeline-header {
-    grid-column: 1;
+@container map (max-width: 35rem) {
+  /* Cursor beside the title leaves a whole line for the longest Duration
+     and allocation. Relaxing Weights never moves the track vertically. */
+  .timeline-heading { gap: 5px 10px; }
+  .timeline-header { display: contents; }
+  .timeline-header span:first-child { grid-column: 2; grid-row: 1; }
+  .timeline-header span:nth-child(2) {
+    grid-column: 1 / -1;
     grid-row: 2;
-    justify-content: space-between;
-    width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    text-align: left;
   }
+  .timeline-header strong { font-size: .71rem; }
+  .timeline-legend { grid-row: 3; justify-content: space-between; column-gap: 4px; }
+}
 
-  .timeline-legend {
-    grid-column: 1;
-    grid-row: 3;
-  }
+@container map (max-width: 22.5rem) {
+  /* Place a long allocation below Duration so it keeps one line. */
+  .timeline-header span:nth-child(2) { display: grid; gap: 1px; }
+  .timeline-header span:nth-child(2) strong { font-size: min(.71rem, 3.65cqw); }
+}
+
+@container map (max-width: 21rem) {
+  .timeline-legend { display: flex; flex-wrap: wrap; justify-content: start; column-gap: 10px; }
+  .timeline-key { font-size: .65rem; gap: 4px; }
 }
 
 @media (pointer: coarse) {
@@ -2467,7 +2834,7 @@ kbd {
   }
 
   .timeline-section-body {
-    top: calc(var(--section-top, 112px) + var(--section-offset, 0px) - 14px);
+    touch-action: pan-y;
     height: var(--touch);
     min-height: var(--touch);
   }
@@ -2490,6 +2857,7 @@ kbd {
 
 .guide-create-disclosure > summary {
   display: flex;
+  gap: 10px;
   min-height: 36px;
   align-items: center;
   justify-content: space-between;
@@ -2569,28 +2937,26 @@ kbd {
 }
 
 
-/* Guide is the exact editor: one compact Address line per object, sharing the
-   card's gutter and control height so the rows read as one stack. */
+/* Keep each Address and its Nudges on the same axis. */
 .guide-addresses {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  display: grid;
+  gap: 5px;
   padding: 0 var(--guide-gutter) var(--guide-gutter);
 }
 
 .guide-address {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 4rem var(--guide-control) minmax(0, 1fr) var(--guide-control);
   min-width: 0;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
 }
 
 .guide-address > small,
 .guide-address-reveal {
-  margin-right: 2px;
-  color: var(--text-dim);
-  font-size: 0.66rem;
+  justify-self: start;
+  color: var(--muted);
+  font-size: 0.7rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -2598,7 +2964,7 @@ kbd {
 /* The label reads as a label and behaves as a link, because that is what it
    is: the name of the Pin this Address belongs to, and the way to it. */
 .guide-address-reveal {
-  min-height: 0;
+  min-height: var(--guide-control);
   padding: 0;
   border: 0;
   border-bottom: 1px dashed rgba(144, 158, 181, 0.4);
@@ -2615,9 +2981,10 @@ kbd {
 }
 
 .guide-address-input {
-  width: calc(9ch + 14px);
+  width: 100%;
   min-width: 0;
   height: var(--guide-control);
+  min-height: var(--guide-control);
   padding: 0 4px;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 0.74rem;
@@ -2636,7 +3003,6 @@ kbd {
   color: var(--text);
   font-size: 0.78rem;
   line-height: 1;
-  touch-action: none;
 }
 
 .guide-nudge:hover,
@@ -2649,8 +3015,7 @@ kbd {
 }
 
 @media (pointer: coarse) {
-  .guide-item { --guide-control: 40px; }
-  .guide-address-input { width: calc(10ch + 14px); }
+  .guide-list { --guide-control: var(--touch); }
 }
 
 /* Chapters are candidates, not structure. They read quieter than a retained entry
@@ -2690,6 +3055,7 @@ kbd {
    state, and an empty block remains available for authoring. */
 .guide-group-block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   padding: 5px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
@@ -2697,18 +3063,19 @@ kbd {
   background: color-mix(in srgb, #0d1219 88%, transparent);
 }
 
-.guide-group-block.is-hidden { opacity: 0.7; }
-.guide-group-block.is-inactive { border-style: dashed; }
+.guide-group-block.is-hidden .guide-group-name { color: var(--muted); }
+.guide-group-block.weights-disabled { border-style: dashed; }
 
 .guide-group-sections {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 
 .guide-group-empty {
   margin: 0;
   padding: 8px var(--guide-gutter, 9px);
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.72rem;
 }
 
@@ -2716,17 +3083,24 @@ kbd {
 .guide-divider {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 7px var(--guide-gutter, 9px);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 8px;
+  padding: 4px 5px 4px 9px;
   border-top: 1px solid var(--line);
   color: var(--muted);
 }
 
-/* A Group carrying Rename and Remove takes a fourth column, in the same place
-   and at the same size those controls occupy on a Pin or a Section row. */
-.guide-group-row:has(.guide-title-actions) {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto;
+.guide-group-row {
+  border-top: 0;
+  padding-block: 0;
+}
+
+.guide-group-row .guide-title-actions { padding: 0; }
+
+.guide-group-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .guide-group-name,
@@ -2740,37 +3114,52 @@ kbd {
 .guide-divider-meta {
   font-size: 0.7rem;
   min-width: 0;
+}
+
+.guide-group-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .guide-group-toggles {
-  display: inline-flex;
-  gap: 10px;
+  grid-row: 2;
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 
 .guide-group-toggle {
   display: inline-flex;
+  min-height: var(--guide-control);
   align-items: center;
   gap: 4px;
   font-size: 0.7rem;
   cursor: pointer;
 }
 
-.guide-group-toggle input { min-height: 0; }
+.guide-group-toggle input { min-height: 0; margin-inline: 0 2px; accent-color: var(--accent); }
 
-.guide-divider { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+.guide-divider {
+  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.guide-divider-meta {
+  line-height: 1.35;
+  text-wrap: balance;
+}
 
 /* Composition reached from the Guide itself. It mirrors the operator matrix's
    Shift layer rather than owning a second state, so the two can never disagree. */
-.guide-compose-toggle {
+.extend-span-toggle {
   min-height: var(--compact-control-height);
   padding: 0 10px;
   font-size: 0.74rem;
 }
 
-.guide-compose-toggle.active {
+.extend-span-toggle.active {
   border-color: rgba(188, 154, 255, 0.72);
   color: var(--text);
   background: rgba(188, 154, 255, 0.16);
@@ -2790,4 +3179,90 @@ kbd {
 
 .current-departure-marker[data-owner="ghost"] {
   opacity: 1;
+}
+
+/* Forced colours suppress gradients and can turn a painted mark into
+   its own ground. Use system inks for the marks, native colours for text. */
+@media (forced-colors: active) {
+  .center-transport-icon::before,
+  .timeline .current-marker,
+  .timeline .neighborhood-marker,
+  .timeline .source-time-grid i,
+  .timeline-pin::after,
+  .range-handle::after,
+  .timeline-pin:not(.cluster, .section-endpoint-pin)::before,
+  .timeline-key.key-sections i,
+  .timeline-key.key-pins i,
+  .guide-section-profile-fill,
+  .timeline-section-body .timeline-section-span {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
+  }
+
+  .panorama-pane-side .pane-panorama-controls::before,
+  .timeline-key.key-active-span i,
+  .timeline :is(.cursor-marker, .target-marker, .preview-current-marker) {
+    forced-color-adjust: none;
+    background: LinkText;
+    box-shadow: none;
+  }
+
+  .source-time-grid i { opacity: .4; }
+  .source-time-grid i:nth-child(5n) { opacity: .75; }
+  .timeline .current-marker { box-shadow: 0 0 0 1px Canvas; }
+  .current-marker-time { forced-color-adjust: auto; }
+  .current-departure-marker { border-left: 2px dashed; }
+  .timeline-section-relation { border-left: 1px dashed; }
+  .timeline-key.key-neighborhood i { border-block: 1px solid; border-radius: 0; }
+  .timeline-key.key-panorama i { border-style: dashed; }
+  .panorama-window-fill[data-frozen="true"] { outline: 2px solid; outline-offset: -2px; }
+
+  .timeline .active-span-fill {
+    forced-color-adjust: none;
+    background: linear-gradient(var(--span-direction, 90deg), color-mix(in srgb, LinkText 45%, Canvas), LinkText);
+    box-shadow: none;
+  }
+  .active-span-fill[data-direction="backward"] { --span-direction: 270deg; }
+
+  .guide-section-profile {
+    forced-color-adjust: none;
+    background: linear-gradient(CanvasText, CanvasText) center / 100% 1px no-repeat;
+  }
+  .timeline-section-span {
+    --text: CanvasText;
+    --section-color: transparent;
+    opacity: 1;
+  }
+  .timeline-section-span::before,
+  .timeline-section-span::after,
+  .timeline-section-midpoint,
+  .guide-section-profile-fill::before,
+  .guide-section-profile-fill::after {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+  .timeline-pin:not(.cluster, .section-endpoint-pin)::before {
+    border-color: CanvasText;
+    outline-color: CanvasText;
+  }
+  .timeline-pin.extent-selected::after { width: 3px; background: LinkText; }
+  .timeline-section-body:is(:hover, :focus-visible, .linked-preview) .timeline-section-span {
+    background: LinkText;
+    height: 4px;
+  }
+
+  button:is([aria-pressed="true"], [aria-selected="true"]) {
+    text-decoration: underline 2px;
+    text-underline-offset: .2em;
+  }
+  .guide-item.retained-selected { outline: 2px solid Highlight; outline-offset: -3px; }
+  .guide-item.extent-selected::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 0 auto;
+    border-right: 3px solid;
+    pointer-events: none;
+  }
 }

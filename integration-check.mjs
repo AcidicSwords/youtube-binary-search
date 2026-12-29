@@ -8,6 +8,7 @@ import {
   setSectionWeighting
 } from "./guide.js";
 import { OPERATOR_MATRIX, operatorCells } from "./operator-grammar.js";
+import { createSession, goTo, previewTransition } from "./session.js";
 import {
   createTimelineProjection
 } from "./timeline-projection.js";
@@ -177,7 +178,7 @@ same(
 has(styles, /\.navigation-deck\s*\{[\s\S]*?aspect-ratio:\s*1\s*;/,
   "The matrix container is square.");
 has(styles, /#retain\s*\{\s*grid-area:\s*retain\s*;\s*\}/,
-  "Tag occupies the Tag CSS area.");
+  "Retain occupies the Retain CSS area.");
 lacks(areaBlock, /\bdeform\b/i, "No dead Deform area remains in the matrix.");
 has(sources["operator-grammar-tests.mjs"], /from "\.\/operator-grammar\.js"/,
   "The pure grammar fixture is consumed by its proof suite.");
@@ -198,30 +199,34 @@ for (const [key, consequence] of [
   has(appCode, new RegExp(`spatialKey\\("${key}"\\)[\\s\\S]{0,180}?${consequence.source}`),
     `${key.toUpperCase()} reaches its canonical matrix consequence.`);
 }
-has(appCode, /code === "KeyA"[\s\S]{0,180}?directionalStep\("backward"\)/,
-  "A reaches Step Backward.");
-has(appCode, /code === "KeyD"[\s\S]{0,180}?directionalStep\("forward"\)/,
-  "D reaches Step Forward.");
-has(appCode, /plain && key === "r"[\s\S]{0,100}?releaseActiveSpan\(\)/,
+has(appCode, /function readerKey\(event\)[\s\S]*?event\.code\.slice\(3\)\.toLowerCase\(\)[\s\S]*?const key = readerKey\(event\)/,
+  "Matrix keys use one physical letter, with a fallback for events without code.");
+has(appCode, /key === "a"[\s\S]{0,180}?directionalStep\("backward", carryChord\)/,
+  "A reaches Step Backward with the physical Carry modifier.");
+has(appCode, /key === "d"[\s\S]{0,180}?directionalStep\("forward", carryChord\)/,
+  "D reaches Step Forward with the physical Carry modifier.");
+has(appCode, /unmodified && key === "r"[\s\S]{0,100}?releaseActiveSpan\(\)/,
   "R reaches Release.");
-has(appCode, /plain && key === "f"[\s\S]{0,100}?focusOrUnfocus\(\)/,
+has(appCode, /unmodified && key === "f"[\s\S]{0,100}?focusOrUnfocus\(\)/,
   "F reaches Focus / Unfocus.");
 
-// Tag has one grammar on pointer, keyboard, preview, and Guide surfaces.
-has(appCode, /elements\.retain\.addEventListener\("click"[\s\S]*?retainSectionFromSource\([\s\S]*?source:\s*"interval"[\s\S]*?retainCurrentAsPin\(/,
-  "The Tag button routes Shift to Section and plain input to Current Pin.");
+// Retain has one grammar on pointer, keyboard, preview, and Guide surfaces.
+has(appCode, /elements\.retain\.addEventListener\("click"[\s\S]*?retainSectionFromSource\([\s\S]*?source:\s*"active-span"[\s\S]*?retainCurrentAsPin\(/,
+  "The Retain button routes Shift to Section and plain input to Current Pin.");
 has(appCode, /event\.shiftKey[\s\S]{0,180}?key === "t"[\s\S]{0,220}?retainSectionFromSource\(/,
-  "Shift+T tags the Active Span as a Section.");
+  "Shift+T retains the Active Span as a Section.");
 has(appCode, /plain && key === "t"[\s\S]{0,120}?retainCurrentAsPin\(/,
-  "Plain T tags Current as a Pin.");
+  "Plain T retains Current as a Pin.");
 has(view, /const retainLabel = shiftLayer \? "Retain Section" : "Retain Pin"/,
-  "The visible Tag label follows Shift state, not Interval presence.");
-has(view, /retainMeta = shiftLayer[\s\S]*?positiveActiveSpan[\s\S]*?→ Section[\s\S]*?Current \$\{formatTime\(semanticCurrent\)\} → Pin/,
-  "Tag meta names its exact operand and retained result.");
-has(view, /elements\.retain\.disabled\s*=\s*interactionLocked\s*\|\|\s*\(shiftLayer && !positiveActiveSpan\)/,
-  "Only shifted Tag requires a positive Active Span.");
-has(view, /retain:\s*shiftLayer\s*\?\s*positiveActiveSpan\s*:\s*\{ start: semanticCurrent, end: semanticCurrent \}/,
-  "Tag preview follows the same Pin/Section operand law.");
+  "The visible Retain label follows Shift state, not Active Span presence.");
+has(view, /const pinPosition = !livePlayback \? "Current" : observation\.showCursor \? "Cursor" : "Range Start"/,
+  "The Retain operand distinguishes confirmed Cursor from a pending Range re-entry.");
+has(view, /retainMeta = shiftLayer[\s\S]*?positiveActiveSpan[\s\S]*?→ Section[\s\S]*?\$\{pinPosition\} \$\{formatTime\(actionCurrent\)\} → Pin/,
+  "Retain meta names its exact operand and retained result.");
+has(view, /setDisabled\("retain",\s*interactionLocked\s*\|\|\s*\(shiftLayer && !positiveActiveSpan\)/,
+  "Only shifted Retain requires a positive Active Span.");
+has(view, /retain:\s*shiftLayer\s*\?\s*positiveActiveSpan\s*:\s*\{ start: actionCurrent, end: actionCurrent \}/,
+  "Retain preview follows the same Pin/Section operand law.");
 has(topLevelFunction(appCode, "retainCurrentAsPin"), /!result\.changed[\s\S]*?result\.value\?\.pin[\s\S]*?selectTimelineRetained\(\{ kind: "pin"/,
   "Duplicate Retain Pin acquires the existing exact Pin.");
 has(topLevelFunction(appCode, "retainSectionFromSource"), /reason === "duplicate-section"[\s\S]*?selectTimelineRetained\(\{ kind: "section"/,
@@ -229,13 +234,13 @@ has(topLevelFunction(appCode, "retainSectionFromSource"), /reason === "duplicate
 lacks(html, /<kbd>\s*P\s*<\/kbd>|Shift\s*\+\s*P|aria-keyshortcuts="[^"]*(?:^|\s)(?:Shift\+)?P(?:\s|$)/i,
   "No visible or accessible P binding remains.");
 lacks(appCode, /key\s*===\s*"p"|code\s*===\s*"KeyP"/,
-  "Runtime has no P/Shift+P Tag route.");
+  "Runtime has no P/Shift+P Retain route.");
 
-// X is one transient auxiliary bypass, never a Weight edit or a tenth operator.
+// X is one transient auxiliary relaxation, never a Weighting edit or a tenth operator.
 const deckIndex = html.indexOf('class="navigation-deck"');
-const bypassIndex = html.indexOf('id="weight-relaxation-toggle"');
+const relaxationIndex = html.indexOf('id="weight-relaxation-toggle"');
 const historyIndex = html.indexOf('class="history-actions"');
-check(deckIndex >= 0 && deckIndex < bypassIndex && bypassIndex < historyIndex,
+check(deckIndex >= 0 && deckIndex < relaxationIndex && relaxationIndex < historyIndex,
   "Relax Weights is outside the matrix and before history inside Operators.");
 has(html, /id="weight-relaxation-toggle"[^>]*aria-pressed="false"/,
   "The auxiliary pointer route exposes resolved pressed state.");
@@ -254,13 +259,18 @@ has(toggleWeightRelaxation, /directManipulationActive\(\)/,
 // One predicate answers "is a gesture in progress", so no caller can name a
 // subset of the drags by hand and quietly omit one.
 const manipulation = topLevelFunction(appCode, "directManipulationActive");
-for (const owner of ["dragHandle", "guideDrag", "currentDrag", "ghostGesture"]) {
+has(manipulation, /pointerDrag\(\)/, "Direct manipulation includes every pointer owner.");
+const pointerDrag = topLevelFunction(appCode, "pointerDrag");
+for (const owner of ["dragHandle", "guideDrag", "currentDrag"]) {
+  has(pointerDrag, new RegExp(`state\\.${owner}`), `A held ${owner} owns the pointer.`);
+}
+for (const owner of ["ghostGesture", "directFrame"]) {
   has(manipulation, new RegExp(`state\\.${owner}`),
     `Direct manipulation includes ${owner}.`);
 }
 has(topLevelFunction(appCode, "commitNativeGo"), /directManipulationActive\(\)/,
   "The player's own placement is never read back as a native seek mid-gesture.");
-has(toggleWeightRelaxation, /settleBeforeAction\(\{ transport: false \}\)/,
+has(toggleWeightRelaxation, /settleBeforeAction\(\{ transport: false, preservePreview: true \}\)/,
   "X settles pending spatial transactions without stopping playback.");
 has(toggleWeightRelaxation, /restoring \? null : scope/,
   "The same scope restores and another scope transfers the one bypass.");
@@ -314,25 +324,51 @@ lacks(session, /export function deformSection|DEFAULT_DEFORM_WEIGHT|applyDeformW
 }
 const topographyRenderer = topLevelFunction(view, "renderTemporalTopography");
 has(topographyRenderer, /projection\.weightContributors/,
-  "Atmosphere and sourceGridLines consume effective projection contributors.");
+  "Weight Gradient and Source-Time Grid consume Effective Projection contributors.");
 lacks(topographyRenderer, /sortedSections\(|guide\(\)\.sections|state\(\)\.session\.model\.guide/,
-  "Atmosphere does not reread raw stored Guide weights.");
+  "Weight Gradient does not reread raw stored Guide weights.");
 for (const api of ["localRefine", "refine", "step", "stepToPin", "switchActiveEnd"]) {
   has(session, new RegExp(`export function ${api}\\([^)]*options = \\{\\}`),
     `${api} accepts operation-scoped projection options.`);
 }
-const previewTransition = topLevelFunction(session, "previewTransition");
-check(
-  (previewTransition.match(/projection:\s*options\.projection/g) || []).length === 9,
-  "Every projection-aware operator preview forwards the effective projection used by commit."
-);
+// Exercise all nine projections. Each fixture changes frame when Weight is
+// relaxed, even when the destination itself (Pin or Switch End) is fixed.
+{
+  const guide = createGuide("preview-projection");
+  createSectionFromTimes(guide, 25, 75, { weighting: 2 });
+  const projection = createTimelineProjection({
+    duration: 100, guide, weightRelaxation: { kind: "all" }
+  });
+  const start = current => createSession({ duration: 100, current, guide });
+  const root = start(50);
+  const narrow = goTo(start(48), 50).session;
+  const returning = goTo(root, 60).session;
+  returning.model.activeSpan.startFrame = null; // force reconstruction
+  function checkPreview(source, action, destination) {
+    const frame = (input, map) => previewTransition(input, action, {
+      seconds: 10, projection: map, destination
+    }).session.model.neighborhood;
+    const neutral = { ...source, model: { ...source.model, guide: createGuide() } };
+    const expected = frame(neutral);
+    check(JSON.stringify(frame(source)) !== JSON.stringify(expected),
+      `${action} fixture distinguishes stored and relaxed Weights.`);
+    same(frame(source, projection), expected, `${action} uses the effective projection.`);
+  }
+  for (const side of ["Backward", "Forward"]) {
+    for (const op of ["refine", "localRefine", "step"]) checkPreview(root, op + side);
+    checkPreview(narrow, "pin" + side, side === "Backward" ? 35 : 65);
+  }
+  checkPreview(returning, "switchActiveEnd");
+}
 has(appCode, /function timelineProjection\(\)[\s\S]*?weightRelaxation:\s*validWeightRelaxation\(\)/,
-  "The composition root creates one bypass-aware projection.");
-has(topLevelFunction(appCode, "commitNativeGo"), /projection:\s*timelineProjection\(\)/,
-  "A paused native seek reconciles through the effective projection.");
-has(topLevelFunction(appCode, "startNativePlaybackSession"), /projection:\s*timelineProjection\(\)/,
-  "Native Play reconciles its starting Address through the effective projection.");
-has(appCode, /texturedRatePolicy|RATE_POLICY_KIND\.DYNAMIC[\s\S]*?timelineProjection\(\)\.effectiveWeightAtSource/,
+  "The composition root creates one Weight-relaxation-aware projection.");
+for (const route of ["commitNativeGo", "startNativePlaybackSession"]) {
+  has(topLevelFunction(appCode, route), /acceptNativePosition\(physical\)/,
+    "Paused seek and immediate native Play share one jump into the Trace.");
+}
+has(topLevelFunction(appCode, "acceptNativePosition"), /projection:\s*timelineProjection\(\)[\s\S]*?accept\(result,/,
+  "A native seek uses the effective projection and records the movement once.");
+has(appCode, /texturedRatePolicy|RATE_POLICY_KIND\.TEXTURED[\s\S]*?timelineProjection\(\)\.effectiveWeightAtSource/,
   "Explicit Textured Playback reads the effective projection.");
 has(topLevelFunction(appCode, "handleTimelineClick"), /state\.timelineSelection = null[\s\S]*?moveToAddress\(/,
   "Bare Timeline Go clears the acquired operand before moving.");
@@ -340,7 +376,7 @@ const release = topLevelFunction(appCode, "releaseActiveSpan");
 has(release, /releaseSessionActiveSpan\(state\.session\)/, "Release delegates semantic residue to Session.");
 has(release, /state\.timelineSelection = null/, "Release also clears the Timeline operand.");
 lacks(release, /guideSelection\s*=\s*null|weightRelaxation\s*=|focus\s*=|setRange/,
-  "Release does not mutate Guide Selection, bypass, Focus, or Range.");
+  "Release does not mutate Guide Selection, Weight relaxation, Focus, or Range.");
 
 // Playback owns observation, requested policy, and confirmed adapter rate as
 // independent facts. Rebase and retry preserve those policies.
@@ -370,8 +406,10 @@ lacks(release, /guideSelection\s*=\s*null|weightRelaxation\s*=|focus\s*=|setRang
     "A confirmed 1.5x still has both neighbours, so Panorama continues.");
   check(!playbackAllowsPanorama(withPlaybackActualRate(panorama, 2), onLadder),
     "At the top of the ladder there is no Lead, so Center plays alone.");
-  check(!playbackAllowsPanorama(withPlaybackActualRate(panorama, 1), { offeredRates: [0.5, 1, 1.5, 2] }),
-    "A ladder without quarter steps cannot hold a triplet, and is not faked.");
+  check(playbackAllowsPanorama(withPlaybackActualRate(panorama, 1), { offeredRates: [0.5, 1, 1.5, 2] }),
+    "A half step keeps three symmetric rates on a coarser ladder.");
+  check(!playbackAllowsPanorama(withPlaybackActualRate(panorama, 1), { offeredRates: [0.5, 1, 1.25] }),
+    "An asymmetric pair cannot hold the Cycle.");
   check(playbackAllowsPanorama(withPlaybackActualRate(panorama, 1), onLadder),
     "Confirmed return to 1x restores only Panorama-owned observation.");
   check(texturedRateForWeight(8) === 0.25 && texturedRateForWeight(0.125) === 1.75,
@@ -454,21 +492,29 @@ has(appCode, /function handlePlaybackRateChange\(rate\)[\s\S]*?withPlaybackActua
   "Adapter rate events update transport actualRate.");
 has(appCode, /onPlaybackRateChange:\s*handlePlaybackRateChange/,
   "The YouTube adapter rate callback is wired at the composition root.");
-has(youtube, /videoId:\s*loadedVideoId\(rawPlayer\)/,
+has(youtube, /read\(\) \{[\s\S]*?const videoId = loadedVideoId\(rawPlayer\);[\s\S]*?return \{\s*videoId,/,
   "Adapter snapshots report actual loaded source identity.");
 has(topLevelFunction(appCode, "wrapPlaybackRange"), /rebasePlaybackTransport[\s\S]*?resolvePlaybackRate[\s\S]*?player\.setRate/,
   "Proper-Range wrap rebases and rederives the active policy.");
 has(appCode, /retryPlaybackTransport\(state\.transport\)[\s\S]{0,500}?resolvePlaybackRate[\s\S]{0,300}?player\.setRate/,
   "Playback retry reapplies the active rate policy.");
 has(topLevelFunction(appCode, "applyActiveShiftPlaybackPolicy"),
-  /derivePlaybackPolicy\(policyInputs\)[\s\S]*?withDerivedPlaybackPolicy\(state\.transport, policyInputs\)/,
+  /state\.transport = withDerivedPlaybackPolicy\(previous,[\s\S]*?reconcilePlaybackPanorama\(prior, reason, sample\)/,
   "Active Shift policy is derived once and applied atomically.");
+has(topLevelFunction(appCode, "readCenter"),
+  /sample\.videoId !== source\) return null/,
+  "A known foreign clock cannot supply an observation.");
 has(topLevelFunction(appCode, "pollPlayer"),
+  /const sample = readCenter\(\);[\s\S]*?observeCenter\(sample\)/,
+  "The player poll supplies the same observation as playback notifications.");
+has(topLevelFunction(appCode, "observeCenter"),
   /availableRates[\s\S]*?applyActiveShiftPlaybackPolicy\(\{[\s\S]*?playback-rate-offer/,
   "Expanded rate offers rederive active Shift playback policy.");
 const timelineClick = topLevelFunction(appCode, "handleTimelineClick");
+has(view, /function timeFromPointer[\s\S]*?timelineProjection\(\)\.fractionToSource\([\s\S]*?function readRuler[\s\S]*?timeFromPointer\(clientX\)/,
+  "Reading the ruler inverts the same effective map as Go.");
 has(timelineClick,
-  /timeFromPointer\(event, timelineProjection\(\), true\)[\s\S]*?event\.shiftKey === true[\s\S]*?beginRippleObservation\(time\)/,
+  /const time = timeFromPointer\(x\)[\s\S]*?event\.shiftKey === true[\s\S]*?beginRippleObservation\(time\)/,
   "Bare Shift-click Ripple reuses canonical Timeline inversion.");
 has(timelineClick,
   /if \(event\.shiftKey === true\) \{\s*beginRippleObservation\(time\);\s*return;\s*\}/,
@@ -477,18 +523,22 @@ const beginRipple = topLevelFunction(appCode, "beginRippleObservation");
 has(beginRipple,
   /deriveContextWindow\([\s\S]*?observationAddress[\s\S]*?activeRange\(\)[\s\S]*?state\.contextDuration/,
   "Ripple derives the shared independently clipped Context Window.");
-has(beginRipple,
-  /appendRippleProspects\(state\.traversalProspects[\s\S]*?start: window\.start[\s\S]*?end: window\.end/,
-  "Ripple publishes the actual clipped Context boundaries.");
-has(beginRipple, /startContext\(observationAddress, \{ retarget \}\)/,
+lacks(beginRipple, /appendRippleProspects/,
+  "Ripple acquisition publishes no prospect before Context completion.");
+has(beginRipple, /startContext\(observationAddress, \{ retarget, ripple: true \}\)/,
   "Ripple observation uses the one Context transport route.");
-has(topLevelFunction(appCode, "settleTransport"),
-  /options\.completeRipple === true[\s\S]*?state\.rippleObservation = null/,
-  "Successful Context completion clears active Ripple identity while preserving its batch.");
+has(settleTransport,
+  /rippleOwnsContext\(active\)[\s\S]*?options\.completeRipple === true[\s\S]*?appendRippleProspects\([\s\S]*?start: ripple\.contextStart[\s\S]*?end: ripple\.contextEnd/,
+  "Only completed Context publishes that Ripple's exact prospects.");
+has(topLevelFunction(appCode, "rippleOwnsContext"), /rippleObservation\?\.generation === loadGeneration/,
+  "An old source's Ripple cannot publish.");
+has(topLevelFunction(appCode, "startContext"),
+  /transport\.rippleObservation = \{[\s\S]*?observationAddress: transport\.anchor[\s\S]*?contextStart: transport\.start[\s\S]*?contextEnd: transport\.end/,
+  "Ripple identity and endpoints belong to the same Context, including retargets.");
+has(html, /class="player-wrap center-player-wrap">[\s\S]*?class="center-transport-overlay">\s*<button id="center-transport-surface"/,
+  "Center hosts one shared gesture for Panorama playback.");
 has(styles, /\.center-transport-overlay\s*\{[^}]*pointer-events:\s*none/,
-  "The full iframe overlay is non-blocking.");
-has(styles, /\.center-transport-surface\s*\{[^}]*pointer-events:\s*auto/,
-  "Only the centered parent Play control captures pointer input.");
+  "Only the centered button can take a press away from Center.");
 has(browserSmoke, /native controls reachable|control-bar pointer|centerAccess/i,
   "Chromium checks native player control accessibility while paused.");
 
@@ -552,14 +602,14 @@ has(appCode, /No saved Guide|no saved Guide|No Guide was saved|unreadable|damage
     movedSectionIds: [section.id]
   }, "Group deletion exposes its exact shared plan and real heir.");
   setGroupState(guide, other.id, { visible: false, weightsEnabled: true });
-  const hiddenActive = createTimelineProjection({ duration: 5, guide });
+  const hiddenWeightedIdentity = createTimelineProjection({ duration: 5, guide });
   check(guide.shownGroupId === null, "No Group drawn is a valid Guide state.");
-  check(hiddenActive.effectiveWeightAtSource(2) === 1,
-    "A hidden active 1x Section remains an effective contributor without changing density.");
+  check(hiddenWeightedIdentity.effectiveWeightAtSource(2) === 1,
+    "A hidden 1x Section in a Group using Weights remains an identity contributor.");
   setSectionWeighting(guide, section.id, 2);
   const hiddenWeighted = createTimelineProjection({ duration: 5, guide });
   check(hiddenWeighted.effectiveWeightAtSource(2) === 2,
-    "Hidden Group activity remains independent and contributes Weight.");
+    "Hidden Group Use Weights state remains independent and contributes Weight.");
 }
 has(guideSource, /export function groupDeletionPlan\([\s\S]*?allowed[\s\S]*?reason[\s\S]*?heirGroupId[\s\S]*?movedSectionIds/,
   "Guide owns one explicit Group deletion plan.");
@@ -571,15 +621,15 @@ has(appCode, /shiftLayers:\s*\{ matrix: false, guide: false \}/,
   "Matrix and Guide own separate Shift latches.");
 has(appCode, /traversalProspects:\s*createTraversalProspects\(\)/,
   "Application state owns one transient Traversal Prospect collection.");
-has(appCode, /rippleObservation:\s*null/,
-  "Application state owns one nullable active Ripple observation.");
 lacks(appCode, /consumeShiftLayer\(\s*\)/,
   "No ownerless Shift-layer consumption remains.");
 has(topLevelFunction(appCode, "resetSourceScopedState"), /state\.shiftLayers = \{ matrix: false, guide: false \}/,
   "Source reset clears both surface latches.");
 has(topLevelFunction(appCode, "resetSourceScopedState"),
-  /state\.traversalProspects = clearTraversalProspects\(\)[\s\S]*?state\.rippleObservation = null/,
-  "Source reset clears Ripple identity and every Traversal Prospect.");
+  /state\.traversalProspects = clearTraversalProspects\(\)/,
+  "Source reset clears every Traversal Prospect.");
+has(sourceBoundary, /state\.transport = idleTransport\(\)/,
+  "A replacement source drops the entire Context, including any Ripple identity.");
 // One wheel, one traversal stream, one registration. Ghost takes precedence while G is
 // held; otherwise the wheel is Nudge's exactly as before. A second listener
 // would let both act on one notch.
@@ -594,19 +644,24 @@ const beginGhost = topLevelFunction(appCode, "beginGhostGesture");
 for (const field of [
   "anchor",
   "candidate",
-  "previewActiveSpan",
-  "previewNeighborhood",
-  "readId",
+  "previewSession",
+  "sourcePosition",
   "frozenTraceRead"
 ]) {
   has(beginGhost, new RegExp(`\\b${field}\\b`),
     `Ghost provisional state owns ${field}.`);
 }
 has(beginGhost,
-  /availableTraversalProspects\([\s\S]*?beginGhostRead\([\s\S]*?continuationPosition:[\s\S]*?futureEntries/,
+  /availableTraversalProspects\([\s\S]*?beginGhostRead\([\s\S]*?futureEntries/,
   "Ghost freezes historical positions and Ripple futures into one stream.");
+lacks(beginGhost, /continuationPosition|ghostContinuation/,
+  "Each Ghost gesture resolves a fresh newest-occurrence read.");
 lacks(beginGhost, /initialDirection|beginTraversalProspectRead|readKind/,
   "Gesture direction never selects a second Ghost reader.");
+has(view, /ghost\?\.changed \? ghost\.previewSession\.model : session\.model/,
+  "Ghost shows the same provisional Neighborhood and Active Span that release accepts.");
+has(appCode, /current: presentationModel\(state\)\.neighborhood/,
+  "The Panorama follows the same provisional Current as the map.");
 const scanGhost = topLevelFunction(appCode, "handleGhostWheel");
 lacks(scanGhost, /state\.session\s*=/,
   "Ghost scanning never replaces the accepted Session.");
@@ -614,7 +669,7 @@ has(scanGhost,
   /gesture\.previewSession = result\.session[\s\S]*?gesture\.candidate = candidate\.address/,
   "Ghost scanning updates only its provisional Candidate and preview Session.");
 has(scanGhost,
-  /moveGhostRead\([\s\S]*?ghostTraverse\([\s\S]*?sourcePosition: candidate\.cursor/,
+  /moveGhostRead\([\s\S]*?ghostTraverse\([\s\S]*?gesture\.sourcePosition = candidate\.cursor/,
   "Every Ghost direction traverses the same frozen stream and presentation.");
 lacks(scanGhost, /moveTraversalProspectRead|readKind|selectedProspect/,
   "Forward futures are not a separate Ghost type.");
@@ -622,23 +677,30 @@ has(topLevelFunction(appCode, "settleGhostGesture"),
   /state\.session = gesture\.previewSession[\s\S]*?checkpoint\(/,
   "Ghost settlement performs the first semantic assignment and one checkpoint.");
 has(topLevelFunction(appCode, "settleGhostGesture"),
+  /checkpoint\([\s\S]*?recordTraversal\(gesture\.originModel, \{ cause: "ghost-traverse" \}\)/,
+  "Historical Ghost settlement appends the ordinary Anchor-to-Candidate movement.");
+has(topLevelFunction(appCode, "settleGhostGesture"),
   /sourcePosition\?\.prospect[\s\S]*?goTo\(state\.session[\s\S]*?accept\(result[\s\S]*?consumeTraversalProspect\([\s\S]*?return true/,
   "Settling a future position commits canonical Go before consuming exactly that transient entry.");
 lacks(topLevelFunction(appCode, "settleGhostGesture"), /appendGhostR(?:eturn)|GHOST_R(?:ETURN)/,
-  "Historical Ghost settlement moves the one stream cursor without a synthetic action.");
+  "Historical Ghost settlement needs no synthetic Trace kind.");
 lacks(html, /ripple-address-marker|ripple-context-window-fill|traversal-prospect-layer/,
   "Ripple owns no dedicated Timeline DOM.");
 lacks(styles, /\.ripple-address-marker|\.ripple-context-window-fill|\.traversal-prospect-marker/,
   "Ripple owns no dedicated Timeline paint.");
 lacks(view, /renderRippleProjection|data-traversal-prospect/,
   "The View does not project Ripple or its future entries onto the Timeline.");
+has(view, /const showCursor = \(moving \|\| physicallyDisplaced\)[\s\S]*?cursor-marker/,
+  "Ordinary Cursor remains available for Ripple's shared Context observation.");
+lacks(view, /rippleObservation[\s\S]{0,200}?cursor-marker|cursor-marker[\s\S]{0,200}?rippleObservation/,
+  "Ripple does not suppress or specialize Cursor presentation.");
 const cancelActive = topLevelFunction(appCode, "cancelActiveManipulation");
 has(cancelActive,
-  /state\.currentDrag[\s\S]*?state\.guideDrag[\s\S]*?state\.dragHandle[\s\S]*?state\.ghostGesture[\s\S]*?state\.rippleObservation/,
+  /state\.currentDrag[\s\S]*?state\.guideDrag[\s\S]*?state\.dragHandle[\s\S]*?state\.ghostGesture[\s\S]*?rippleOwnsContext\(\)/,
   "Escape priority is direct drag, Ghost Candidate, then active Ripple.");
 const stopOrClose = topLevelFunction(appCode, "stopOrClose");
 has(stopOrClose,
-  /isTransportActive\(state\.transport\)[\s\S]*?guideDialogOpen\(\)[\s\S]*?pin-cluster-menu[\s\S]*?state\.guideOpen/,
+  /isTransportActive\(state\.transport\)[\s\S]*?guideDialogOpen\(\)[\s\S]*?pin-cluster-menu[\s\S]*?compactGuideOpen\(\)/,
   "Ordinary Context or Playback settles before menus, dialogs, and panels.");
 has(topLevelFunction(appCode, "cancelActiveRippleObservation"),
   /settleTransport\(\)[\s\S]*?Ripple cancelled[\s\S]*?Current remains/,
@@ -648,7 +710,7 @@ has(topLevelFunction(appCode, "wheelPixels"), /Math\.abs\(event\.deltaX\) > Math
   "Nudge selects the dominant wheel axis.");
 has(topLevelFunction(appCode, "wheelPixels"), /deltaMode === 1[\s\S]*deltaMode === 2/,
   "and reads line and page deltas in their own units rather than as pixels.");
-has(nudgeWheel, /overTimeline \? \{ kind: "current" \} : selectedNudgeTarget\(\)/,
+has(nudgeWheel, /overTimeline \? timelineNudgeTarget\(event\) : selectedNudgeTarget\(\)/,
   "Only target resolution differs between Timeline and off-map wheel routes.");
 has(nudgeWheel, /if \(!target\) return;[\s\S]*?event\.preventDefault/,
   "Wheel default is prevented only after an operand is acquired.");
@@ -725,6 +787,6 @@ if (failures.length) {
   process.exitCode = 1;
 } else {
   console.log(
-    "Integration check passed: QWE / ASD / RTF and Tag, transient X bypass, one effective projection, playback/source ownership, Guide recovery, modifiers/Nudge, Step Reversal, native controls, and conservative Panorama defaults agree."
+    "Integration check passed: QWE / ASD / RTF and Retain, transient Weight relaxation, one Effective Projection, playback/source ownership, Guide recovery, modifiers/Nudge, Step Reversal, native controls, and conservative Panorama defaults agree."
   );
 }

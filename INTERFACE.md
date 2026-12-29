@@ -6,40 +6,52 @@ surface-local selection and previews never become a second model.
 
 ## Workspace
 
-The persistent reading surface is vertically ordered:
+Before a source loads, the reader offers the URL field, Load and four
+starting shortcuts. The Timeline appears once the source has a duration.
+
+The persistent reading surface is vertically ordered as follows.
 
 1. source loading and Guide/Operators rail controls;
 2. the Tail–Center–Lead Panorama;
 3. the Timeline;
 4. the optional command rail.
 
-On a wide desktop the Viewer and Timeline remain visible while the rail shows
+Above 900 CSS pixels the Viewer and Timeline stay beside the rail. It shows
 either the full-height Guide or Operators followed by State & Settings. The rail can
 collapse completely, releasing its width to the panoramic surface. `I` opens or
 closes Guide; `O` opens or closes Operators and State & Settings. Switching the rail
-changes presentation only.
+changes presentation only. Opening a rail places keyboard focus on its
+heading. Space still observes. Tab enters the controls in that rail.
 
 On compact layouts Guide becomes a modal sheet with a scrim and focus trap. The
-reader behind it is inert until Guide closes. Resizing does not reverse the
-reader's deliberate open/closed choice.
+reader behind it is inert until Guide closes. Narrowing the window hides
+the default side rail without covering the reader. An explicit choice to open
+or close Guide survives resizing, as does an edit in progress. Operators
+remain in the reading flow.
+In a tall compact window the map and controls scroll together below the video.
+The central Play target stays on the picture. A swipe starting on a repeating
+control scrolls without acting. A touch acts once on release or begins repeating
+after a stationary hold. Mouse and keyboard presses act immediately.
+`O` brings the matrix into view. `?` reveals Keyboard in State & Settings.
 
 ## Panorama
 
-Center is perceptually primary: it is slightly larger than Tail and Lead. The
-two side panes are equally smaller, equally separated, and vertically centered,
-so the three projections read as one curved temporal surface rather than three
-unrelated players.
+With room for three players, Center is slightly larger than either side pane.
+The side panes are equally sized, equally separated and vertically centered.
+Their edges show the change of offset while the controls stay still. At
+540 CSS pixels or less in the Viewer, Center comes first with Tail and Lead
+paired below. In the compact touch layout the Panorama control joins the bar
+above Center. Panorama starts on unless a saved choice says otherwise.
 
-Each pane's top bar contains only identity, Address, and a local visibility
-action. Center's bar also reports Panorama state. The sole bottom action is the
-centered `Stretch Panorama` / `Freeze Panorama` control. Remembered tuning lives in
-State & Settings, not around the video.
+Each pane's top bar contains identity, Address and one local visibility action.
+Center also reports Panorama state. The central Play button starts all
+participating phases together and clears the picture once Playback begins.
+The readout beneath Center describes the Frame at rest and offers
+`Freeze Panorama` or `Stretch Panorama` during the cycle. Remembered tuning
+lives in State & Settings.
 
-Center is the audible ordinary YouTube player. Tail and Lead are muted
-projections. A non-blocking overlay contains one compact parent-owned Play
-button; the overlay itself does not receive pointer events. Native seek,
-captions, settings, volume, and fullscreen controls remain pointer-accessible
-while paused, idle, or playing.
+Center is audible. Tail and Lead are muted projections of the same video.
+The native control bar remains available during idle, Context and Playback.
 
 ### Panorama Frame
 
@@ -55,18 +67,27 @@ slideshow around Current:
 - a retained Section shows Start, weighted midpoint, and End while Current owns
   that midpoint.
 - direct Pin manipulation centers the Pin between its weighted Step targets.
-- direct Section manipulation shows Start, midpoint, and End.
+- direct Section manipulation shows Start, the midpoint in Timeline Space,
+  and End on the map held at pickup.
+- a Range drag shows Start, Current within those bounds, and End.
 
 Direct manipulation has first preview ownership, Context second, and the last
 applicable operator third. Hover and keyboard focus preview operators on the
-Timeline without seeking any player. Movement transitions use opacity, not pane
-translation; reduced-motion users receive the same final frames without the
-transition.
+Timeline without seeking any player. A brief highlight on the arriving
+side’s header shows the direction of travel. The pictures stay visible
+through a reversal. Reduced motion omits the highlight.
 
 Tail and Lead act as Step controls only when their displayed Frame explicitly
 offers a Step-to-Address activation or a live playback relation. Context,
 Refine, Reopen, and direct-edit Frames remain informative; their side images do
-not disguise another operator.
+not disguise another operator. Pointer release on an actionable side gives
+`Space` back to observation. Deliberately tabbing to that side gives it
+`Space` and `Enter` for Step. Hover or keyboard focus on an actionable
+picture previews that Step on the Timeline. During playback the destination
+follows its edge of the Panorama Window. Losing the picture removes that
+prediction. Shift changes the matrix and leaves the pictured destination
+intact. While a Step is held, the movement takes the place of the prediction.
+After keyboard activation, a control that keeps focus previews its next use.
 
 ### Panorama Cycle
 
@@ -88,13 +109,19 @@ Offset becomes non-operational rather than crossing Center or silently shrinking
 the configured minimum. Collapsed, hidden, or unavailable panes do not stall the
 other side.
 
-Plain Space owns Panorama playback at fixed `1×`. Shift+Space owns playback at
-the configured fixed wish or the dynamic Weight texture. A fixed wish is
-Center-only even when it is `1×`; the dynamic policy keeps its Panorama, because
-the sides sit one rate rung either side of Center and hold that relation at any
-Center the adapter's ladder can surround. Where it cannot — an end of the ladder,
-or a ladder missing a neighbour — Center plays alone without ending the Playback
-transaction.
+Open brackets on the Timeline mark the two live Step destinations. Read
+their Addresses beneath Center, and each gap in seconds beneath its
+picture. Freeze closes the outline and makes that Panorama Window available to Retain Section.
+The Window still follows the moving pictures. If either edge is lost, the
+outline disappears and that choice stays disabled until both return. An
+already selected source never falls back to a different passage.
+
+Plain Space owns Panorama playback at fixed `1×`. Shift+Space invokes either
+Fixed Shift Playback or Textured Playback. Fixed is Center-only even when its
+configured wish is `1×`. Textured Playback reads Effective Weight and keeps
+Panorama when the offered rates provide a complete symmetric
+Tail–Center–Lead triplet. At an unsupported rate, Center continues alone without
+ending the Playback transaction; Panorama returns when compatibility returns.
 
 ## Temporal Topography
 
@@ -107,33 +134,37 @@ source ruler
 bounded Section relationship tree
 ```
 
-Equal source intervals are not necessarily equal Timeline distances. Exact
-source-time sourceGridLines reveal that difference: closer sourceGridLines indicate
-compression, wider sourceGridLines expansion. A continuous violet/teal atmosphere is
+Equal Source-Time intervals are not necessarily equal Timeline distances. The
+exact Source-Time Grid reveals that difference: closer lines indicate
+compression and wider lines indicate expansion. A continuous violet/teal Weight Gradient is
 centered on each effective Section, strengthens with signed Weight magnitude,
 diffuses over broader extents, and fades past Section bounds. Neutral `1×`
-contributes no atmosphere.
+contributes no Weight Gradient.
 
-A Section's own colour is its identity, and identities may not collide: hues are
-walked by the golden angle, so any number of Sections stay as far apart as they
-can be and the sequence never revisits a hue. A Section's hue derives from its
-identity alone, so it never changes because a neighbour was added, removed,
-reordered or reweighted. Temporal Topography is never drawn in that hue — the atmosphere
-on the map and the tint on a Guide row both use the violet/teal pair, and their
-direction carries the sign — so one channel is identity and the other is Weight,
-and neither has to be read off the other.
+Duration reports the source length. Timeline allocation reports how
+much map distance that length receives relative to neutral. Omit the
+factor at neutral. Use compact scientific notation for very large or
+small ratios so changing scale keeps the track under the pointer.
 
-The main layers remain distinct without relying on colour alone:
+A Section keeps its identifying hue for the life of the loaded source.
+Successive identities are separated by the golden angle at a common
+OKLCH lightness to limit the difference in contrast between blue and
+yellow wires. Removing a neighbour, reordering, changing Weighting or using
+Undo leaves the other hues stable. The violet/teal Weight Gradient and the
+tint on a Guide row communicate the sign of the Weight change independently.
 
-- Range is the admissible ground;
-- Current Neighborhood is a quiet local gridLine;
-- Active Span is the surviving directional relation;
-- Current is the semantic Address and carries its own label;
-- Cursor appears only when physical observation has left Current;
-- Ripple draws no Address, Context Window, or future marker on the Timeline;
-- Panorama Window is the frozen Panorama relation;
-- Pins and Section wires are retained topology;
-- operator and direct-manipulation previews are transient.
+Each layer also has a cue independent of colour.
+
+- Range is the admissible ground.
+- Current Neighborhood is a band between its local bounds.
+- Active Span is the surviving directional relation.
+- Current is the semantic Address and carries its own label.
+- Cursor follows physical observation, including Ripple.
+- Ripple adds no Address, Context Window or prospect marker.
+- Panorama Window joins the two observed Addresses. Its edges open during
+  the Cycle and close into a striped band on Freeze.
+- Pins and Section wires show the retained topology.
+- Previews of operators and direct manipulation are transient.
 
 One visual channel has one meaning. Object identity uses a marker, an acquired
 Timeline operand uses background fill, Active-Span participation uses a
@@ -141,22 +172,61 @@ separate inset edge, keyboard focus uses the focus ring, and Link candidate or
 armed state uses an outline/glow. These channels compose instead of overwriting
 one another.
 
+In forced colours the Source-Time Grid still shows expansion and compression.
+System colours redraw Current, Cursor, the directional span, the Play glyph
+and the wires. A free Pin has a filled dot, an endpoint has an open ring,
+and a cluster keeps its count. A thicker wire distinguishes acquisition
+from a Guide row opened for inspection.
+
+Each playback observation places Cursor, the Window and the moving
+extents together. They stay put until another observation or a change of
+map. During Relax, Restore, Focus and Unfocus, the passive Source-Time Grid
+shows how the spacing changes. Each line follows one instant. The ruler
+and hit targets already use the destination map. Reduced motion places the
+grid there immediately. The legend follows the width
+of the map. Relaxing Weights keeps the track at the same height and leaves the
+Cursor readout in place. A preview that still has an operand follows the
+changed map. At rest the two thin violet marks are the next Refine targets.
+
+The Guide and Timeline share one preview. Hover or keyboard focus on a
+Section identifies its title, wire and visible extent. A Pin identifies one
+Address, including when chosen from a cluster. Focus clips an overlapping
+Section and hides marks entirely outside the view. Leaving a temporary hover
+restores the keyboard preview. Locating an object this way never acquires it,
+scrolls the other surface or changes history.
+
 ### Timeline interaction
 
-- Bare ground clears the acquired retained operand, then Goes to the addressed
-  source position through the effective inverse map.
+- Point to bare ground inside Range to read the Address on the ruler.
+  Keep the pointer still and press `X` to see what that pixel now means.
+  Reading alone leaves the video, selection and history untouched.
+- Plain Go on bare ground clears Timeline Selection and lands at the inverse
+  source Address. Hold Alt to Carry the acquired Pin or Section instead.
 - `Shift+click` on bare ground acquires Ripple at the addressed position,
   observes one clipped Context Window, and leaves Current unchanged. Shift on a
-  retained object remains owned by that object.
+  retained object remains owned by that object. Only successful completion
+  publishes the Window endpoints as future prospects; cancellation, retarget,
+  takeover, and source replacement publish nothing.
 - A Pin click acquires that Pin and moves Current to its exact Address. Dragging
   past the threshold moves the Pin instead.
 - A Section click acquires that Section, makes its complete extent the Active
   Span, and returns Current to its weighted midpoint.
-- A Section wire is its own control. Pressing its first or last quarter moves
-  the corresponding endpoint Pin; pressing the middle translates the complete
-  Section. The wire has no additional node controls.
+- A Section wire is its own control. An end grip reaches up to a quarter
+  of its width and shortens where Weight brings the source midpoint close
+  to that end. An end clipped by Focus offers translation only. A short
+  wire keeps its exact length inside a wider hit area.
+- Shift-wheel and drag use the same grips. Turn over either end to Nudge
+  its Pin or over the middle to Nudge the entire Section. A steady pointer
+  keeps its target for one wheel series even when the object moves away.
+  Open a Pin cluster to reach an individual Pin.
 - Current drag is Step, not Go. It preserves the traversal relation and commits
   only on release.
+- Range handles face outwards below the track. The Current grip sits above
+  them so all three remain reachable at a shared pixel.
+- A drag keeps the point first held. Pressing or releasing Shift changes the
+  precision of the next displacement without moving that point. A held
+  Pin stays distinct inside a cluster. A held wire keeps its lane. The
+  ruler follows the grip even if a boundary stops it short of the pointer.
 - Range handles edit Range only when Focus does not own those boundaries.
 - Escape resolves one tier per press: active direct drag, Ghost gesture, active
   Ripple, ordinary Context or Playback, then menu/dialog/panel.
@@ -177,11 +247,11 @@ perceptible by scrolling through it. Drawing every occurrence would confuse
 source order with encounter order, and would turn an invisible recognition
 operator into a history editor.
 
-Scanning and landing are different events. Historical release preserves the
-cursor in the same stream and appends no traversal action. Future release uses
-ordinary Go, consumes that exact future only after success, and makes the moved
-Current available on the backward side. Escape changes no semantic state and
-consumes nothing.
+Scanning and landing are different events. Historical release records the
+ordinary Ghost-Anchor-to-Candidate movement, making that new occurrence the next
+gesture’s newest historical pivot. Future release uses ordinary Go, consumes
+that exact future only after success, and makes the moved Current available on
+the backward side. Escape changes no semantic state and consumes nothing.
 
 With automatic Context on, the recall is heard as well as seen: each candidate
 plays, because a second of motion and sound is what actually places a moment
@@ -193,13 +263,23 @@ recall stays a silent frame-by-frame scan.
 
 Section wires are greedily lane-packed. The visible relationship band is bounded
 to five lanes; deeper overlap scrolls inside it, and no two Sections share a
-control. Faint dotted relations connect each wire's start, midpoint, and end to
-the corresponding upper position without introducing more controls.
+control. If a change of scale moves the wire with keyboard focus to another
+lane, the band scrolls just enough to reveal it. Faint dotted relations
+connect the wire's ends and source midpoint
+to the same instants above. Overlapping Weights can put this dot far from
+the visual middle. Selecting the Section works from its Timeline midpoint.
+Dragging the middle translates the whole Section. Dragging an end adjusts
+its Pin. The cursor and bright dot show which part a drag will move.
 
-Nearby Pins cluster before their hit regions overlap. Activating a cluster opens
+Nearby Pins cluster before their hit regions overlap. Each cluster sits halfway
+between its outer Pins. A run of close Pins keeps distinct local controls along
+the Timeline, each within a hit diameter of its members. Activating a cluster opens
 a vertically ordered, wheel-scrollable menu. Each row follows the same rule as a
 single Pin: click Goes to that exact Pin; drag moves that exact Pin. Arrow keys,
-Home, End, and Escape operate the menu.
+Home, End, and Escape operate the menu. Keyboard focus follows the Pin when
+`X` changes the scale. If its mark joins a cluster, the menu opens on that
+member. If it separates again, the mark itself has focus. Carry can put two
+Pins at one Address. The menu still returns to the Pin just chosen.
 
 ## Operators
 
@@ -221,40 +301,50 @@ order:
 The first row discriminates, the second traverses or changes viewpoint, and the
 third resolves the current relation into absence, retained structure, or active
 scope. Labels and dry-run previews follow physical or matrix-latched Shift, not
-the incidental presence of a Active Span.
+the incidental presence of an Active Span.
 
-### Tag
+### Retain
 
-`T` always means `Retain Pin`: Current is the operand. `Shift+T` means `Tag as
+`T` always means `Retain Pin`: Current is the operand. `Shift+T` means `Retain
 Section`: a positive Active Span is the operand, and the action is disabled
 without one. The shifted action creates a Section; before retention the source
-relation is still called the Active Span. Duplicate tagging selects and
+relation is still called the Active Span. Duplicate retention selects and
 reports the exact existing Pin or Section.
+
+The Guide forms can name a Pin or Section. A Section can also use two selected
+Pins at distinct ends or the frozen Panorama Window. The form shows the
+shortcut only when the direct command would use the same source and title.
+Submitting a new title with Enter returns the keyboard to the map, or to
+the active tab inside the compact Guide. The direct commands leave drafts
+and explicit sources in place.
 
 ### Release and Focus
 
 Release clears the Active Span and the Timeline Selection. It
 preserves Current, Current Neighborhood, Range, Focus, Guide Selection, retained topology,
-Weights, playback preferences, and topography-bypass state. Clearing only a
-presentation operand creates no history; clearing the semantic interval is
+Weights, playback preferences, and Weight relaxation. Clearing only a
+presentation operand creates no history; clearing the semantic Active Span is
 Undoable.
 
 Focus makes an acquired Section or Active Span the active Range and drawn
-world. Unfocus restores the containing Range. Focus never edits Weight or the
-topography-bypass scope. While focused, spatial boundary changes that cannot be
+world. Unfocus restores the saved Range. Focus never edits Weight or the
+Weight-relaxation scope. While focused, spatial boundary changes that cannot be
 expressed honestly are refused; exact Guide edits remain available.
 
 ### Relax Weights
 
 The compact `X` action lives below the square but inside Operators, before
 history. It is not a tenth matrix cell and does not live in the Timeline header.
-Its contextual label is `Relax Weights`, `Restore Section`, `Relax
-Timeline`, or `Restore Timeline`, with the exact scope shown beside it.
+Its contextual label is `Relax Weights` or `Restore Weights`, with the exact
+Section or complete-map scope shown beside it. The Timeline heading reports
+`Relaxed Weights` for as long as relaxation is in force. For example, after
+relaxing a Section and pressing Release, that Section stays relaxed. The next
+`X` applies to the complete map. Reacquire the same Section to restore it.
 
 An acquired Timeline Section scopes the action to that Section. With no acquired
-Section, it scopes the complete map. It changes geometry, sourceGridLines, atmosphere,
+Section, it scopes the complete map. It changes geometry, Source-Time Grid, Weight Gradient,
 Step, Refine, adaptive Reach, hit testing, and explicitly Textured Playback
-together, while the stored Weight display remains unchanged. It creates no
+together, while the stored Weighting display remains unchanged. It creates no
 history entry and sends no direct player command.
 
 ## Guide
@@ -265,22 +355,34 @@ a Timeline click can establish the same Active Span, but only the latter
 acquires the Timeline object. Clicking bare Timeline ground clears that
 acquisition without closing the Guide row.
 
+The expanded row shows Guide Selection. The line above Guide names the
+Timeline Selection, including its kind, or reads `None` when only the Guide
+has a selection. Its full title also gives the next `X` action and scope.
+With neither selection it reads `Structure and Chapters`.
+
+For example, retain a parent Section and open a child through Guide. `F`
+can focus the child's Active Span while `X` still acts on the parent.
+Take the child from its Timeline wire to acquire it too. `R` releases the
+Timeline Selection and Active Span while leaving the Guide row open.
+
 A plain Guide click replaces the Active Span with the clicked Pin, Section,
-or Chapter extent. Physical Shift or Guide's one-shot `Extend` latch grows the
-existing interval to include it. The Guide and matrix latches are independent;
+or Chapter extent. Physical Shift or Guide's one-shot `Extend Span` latch grows
+the existing Active Span to include it. The Guide and matrix latches are independent;
 using one cannot consume the other.
 
 ### Sections
 
-Each Section row shows title, source extent, duration, Weight, and membership
+Each Section row shows title, source extent, duration, Weighting, and membership
 once. Selecting the row expands exact Start and End Address controls plus Focus,
-Weight, and Group. Rename and Delete remain beside the title. Start and End
+Weighting and Group. Rename and Delete remain beside the title. Start and End
 labels reveal their actual Pins in the Pins tab.
 
-Groups are a flat Section partition. At most one Group is `On Timeline`, and no
-Group drawn is valid. `Active` is independent: any number of Groups may
-contribute Weight while hidden. Hiding the drawn Group removes its Sections and
-endpoint Pins from Timeline but does not deactivate its topography.
+Groups are a flat Section partition. At most one Group uses **Show on Timeline**,
+and showing none is valid. **Use Weights** is independent: any number of Groups
+may contribute Weights while hidden. Hiding the shown Group removes its Sections
+and endpoint Pins from the Timeline but does not change Use Weights.
+The stored attribute remains **Section Weighting** whether or not its Group uses
+Weights; the two Group controls never edit it.
 
 Every Group can be renamed. The last Group cannot be removed. Removing another
 Group moves its Sections to the real heir named in the confirmation and result;
@@ -303,19 +405,21 @@ Passing through or releasing early performs ordinary movement.
 
 Chapters are chapter Addresses offered from pasted text, not retained structure.
 They have no persistence, Weight, topology, or traversal identity. A Chapter click
-navigates or establishes its derived extent; Shift/Extend composes it like any
+navigates or establishes its derived extent; Shift/Extend Span composes it like any
 other extent. `Retain` creates an ordinary Pin or Section carrying the offered
 title. `Show on timeline` adds inert marks only: they cannot be clicked, dragged,
 or clustered.
 
 ### Exact Address controls
 
-Guide Address inputs accept canonical timecode or seconds. Enter commits;
-Escape restores the committed value. Malformed timecode, an Address outside
-Range, or a move that would collapse/reverse structure is rejected rather than
-silently changed. The adjacent minus/plus buttons repeat while held and settle
-as one Nudge transaction. Spatial drag and exact input show the same Panorama
-preview and reach the same canonical mutation.
+Guide Address inputs accept canonical timecode or seconds. Enter commits a
+valid draft and returns the keys to the map. Escape discards a draft. A
+malformed timecode, a typed Address outside Range or an edit that would
+collapse or reverse a Section leaves the saved Address intact. The adjacent
+minus/plus buttons repeat while held and settle as one Nudge transaction.
+Nudge and drag can bring an endpoint already outside Range back toward it
+in stages. Spatial drag and exact input share the same Panorama preview
+and canonical mutation.
 
 ## State & Settings
 
@@ -346,9 +450,9 @@ observation. Changing one setting does not rewrite another dimension.
 | S | Switch End |
 | R | Release |
 | T / Shift+T | Retain Pin / Retain Section |
-| X | Toggle topography for acquired Section, otherwise complete Timeline |
+| X | Relax / Restore Weights for acquired Section, otherwise complete map |
 | F | Focus / Unfocus |
-| Space / Shift+Space | Panorama playback / Center-only Shift playback |
+| Space / Shift+Space | Panorama playback / Fixed or Textured Playback |
 | Alt + compatible operator | Carry the acquired retained object |
 | , / . | Nudge backward / forward |
 | Shift+wheel | Nudge the object under pointer, otherwise acquired operand or Current |
@@ -360,6 +464,11 @@ observation. Changing one setting does not rewrite another dimension.
 | ? | Keyboard reference |
 | Escape | Cancel active gesture, then stop or close the topmost transient layer |
 
+The matrix follows the physical letter keys. Rolling from one held Step to
+the other keeps one gesture until release. Repeats use the same cadence for
+keyboard and pointer. Tab enters the native Center player and skips muted
+iframes. Side Step is available on the pane when the Frame offers it.
+
 Space is captured only from reader background. A deliberately focused button,
 menu item, slider, form control, compact Guide, or dialog retains its native
 keyboard behavior. After Center state changes, iframe focus is released so
@@ -370,7 +479,7 @@ reader hotkeys work without another Timeline click.
 Every form control has an accessible name and every button declares its type.
 Operator keys are visible and exposed through `aria-keyshortcuts`. Contextual
 disabled states state the missing operand. `aria-pressed` communicates Shift,
-Panorama, Group, and topography-bypass state.
+Panorama, Group, and Weight-relaxation state.
 
 Fine and coarse pointers share visual marks but use different hit geometry.
 Coarse Pin and Section targets are at least 48 pixels. The visible Pin or Section

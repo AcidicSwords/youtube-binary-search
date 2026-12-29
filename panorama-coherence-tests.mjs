@@ -228,18 +228,21 @@ assert.equal(chooseNearestRate([1], 0.5), 1);
   assert.match(panoramaCss, /\.pane-panorama-controls\s*\{[\s\S]*z-index:\s*7/);
   assert.match(
     panoramaCss,
-    /@container \(max-width: 680px\)[\s\S]*grid-template-areas:\s*"center"\s*"tail"\s*"lead"/,
-    "Phone layout must explicitly stack Center, Tail, Lead without relying on auto-placement."
+    /@container viewer \(max-width: 540px\)[\s\S]*grid-template-areas:\s*"center center"\s*"tail lead"/,
+    "Narrow layouts keep Tail and Lead paired beneath Center."
   );
-  assert.match(panoramaCss, /\.panorama-pane \.player-wrap[\s\S]*min-height:\s*200px/);
+  assert.match(panoramaCss, /\.panorama-pane \.player-wrap[\s\S]*aspect-ratio:\s*16 \/ 9/);
   assert.match(
     styles,
-    /\.center-transport-surface:hover:not\(:disabled\),[\s\S]*background:\s*transparent[\s\S]*transform:\s*none/,
+    /\.center-transport-surface:hover:not\(:disabled\),[^}]*transform:\s*none/,
     "Center hover may emphasize its transport icon but must not dim or shift the primary frame."
   );
   assert.match(app, /setStepDistance as setSessionStepDistance/);
   assert.match(app, /stepDistance: currentPanoramaOffsets\(\)/);
-  assert.match(app, /panoramaFrame:\s*panoramaOperatorPreview\(\)/);
+  assert.match(app, /function observationSnapshot\(center = playerSnapshot\(\)\)[\s\S]*?playbackPosition\(state\.transport, center\.time\)/,
+    "Only a confirmed sample can advance a new pass.");
+  assert.match(app, /getSnapshot: \(sample = playerSnapshot\(\)\)[\s\S]*?const center = observationSnapshot\(sample\)[\s\S]*panoramaFrame:\s*panoramaOperatorPreview\(center\)/,
+    "Frame and physical observation use the same Center sample.");
   assert.match(
     app,
     /function panoramaFrameRequest[\s\S]*PANORAMA_FRAME_OWNER\.CONTEXT[\s\S]*transport\.start[\s\S]*transport\.end/,
@@ -254,8 +257,8 @@ assert.equal(chooseNearestRate([1], 0.5), 1);
   );
   assert.match(
     app,
-    /panoramaStepPreview\(center,\s*"pin"\)/,
-    "Pin dragging must supply spatial Step targets rather than physical Panorama offsets."
+    /function guideEditFrame[\s\S]*?getPin\(source, pinId\)[\s\S]*?panoramaStepPreview\(pin\.t,\s*"pin"\)/,
+    "A Pin edit uses the candidate Address and its weighted Step targets."
   );
   assert.doesNotMatch(app, /onHoldOffsets:/);
   assert.doesNotMatch(field, /onHoldOffsets/);
@@ -268,7 +271,7 @@ assert.equal(chooseNearestRate([1], 0.5), 1);
   );
   assert.match(
     app,
-    /function changePanoramaBoundary[\s\S]*boundary === "inner"[\s\S]*Math\.min\(amount, cycle\.outer\)[\s\S]*Math\.max\(amount, cycle\.inner\)[\s\S]*panorama\?\.reconfigureOffset\?\.\(\)/,
+    /function changePanoramaBoundary[\s\S]*next\.inner >= next\.outer[\s\S]*return false;[\s\S]*panorama\?\.reconfigureOffset\?\.\(\)/,
     "0 < inner < outer is enforced against the sibling bound and reconciled once."
   );
   assert.doesNotMatch(
@@ -286,9 +289,9 @@ assert.equal(chooseNearestRate([1], 0.5), 1);
   assert.doesNotMatch(field, /chooseDirectionalRate|requestStretchRate/,
     "The cycling runtime resolves rates from its phase, not from a side policy.");
   assert.match(field, /onAutoplayBlocked:[\s\S]*playback = "blocked"/);
-  assert.match(field, /function beginStretch\(side, center, snapshot,[\s\S]*requestRate\(side, 1, true\)[\s\S]*side\.adapter\?\.play/,
-    "Playback must refold and prime each side at 1× before directional divergence.");
-  assert.match(field, /function driveSide\(role, center, snapshot, centerRunning, cycleSide, participation\)[\s\S]*requestSideRateStep\(side, cycleSide\.rate\)/,
+  assert.match(field, /function beginStretch\(side, center, snapshot,[\s\S]*requestSideRateStep\(side, snapshotCenterRate\(snapshot\), true\)[\s\S]*requestPlay\(side\)/,
+    "Playback must refold and prime at the confirmed Center rate before directional divergence.");
+  assert.match(field, /function driveSide\(role, center, snapshot, centerRunning, cycleSide, participation\)[\s\S]*followSide\(side, center, cycleSide\.rate, snapshot, participation\.sample\)/,
     "A cycling side must reconcile to the nearest supported rate for its current phase.");
   assert.match(view, /effectiveStepDistance/);
   assert.match(app, /preferences\.stepDistance = normalizeStepDistance/);

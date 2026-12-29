@@ -1,6 +1,6 @@
 // Pure Step Panorama geometry, phase, and response-policy helpers.
 import { EPSILON, clamp } from "./range-geometry.js";
-import { PANORAMA_SIDE_STEP } from "./transport.js";
+import { PANORAMA_SIDE_STEP, PANORAMA_SIDE_RATE_STEPS } from "./transport.js";
 
 export const PANORAMA_STATE = Object.freeze({
   OFF: "off",
@@ -24,11 +24,11 @@ export const PANORAMA_DIRECTION = Object.freeze({
   CONTRACTING: "contracting"
 });
 
-export const PANORAMA_SIDE_RATE_STEPS = Object.freeze([0.25, 0.5, 0.75]);
+export { PANORAMA_SIDE_RATE_STEPS };
 export const DEFAULT_PANORAMA_CYCLE = Object.freeze({
   inner: 0.25,
   outer: 2.5,
-  rate: 0.25
+  rate: PANORAMA_SIDE_STEP
 });
 const BREATH_BOUND_TOLERANCE = 0.02;
 
@@ -111,13 +111,12 @@ export function panoramaTargetOffset({
   // Distance along one full out-and-back lap, measured from the inner turn.
   const entered = direction === PANORAMA_DIRECTION.CONTRACTING ? (2 * span) - from : from;
   const lap = 2 * span;
-  const position = ((entered + travelled) % lap + lap) % lap;
-  // A turn reports the direction it is heading in, not the one it arrived by.
-  // Both bounds give the same offset either way, so only the direction is at
-  // stake -- and a Panorama sitting exactly at its outer bound is about to come
-  // back, which is what the side rates must be told. Reading the outer turn as
-  // still expanding made a leg resumed from a fully attained Freeze depend on
-  // whether the resume and the next tick landed in the same millisecond.
+  const position = (entered + travelled) % lap;
+  // The difference of two decoder clocks can miss a turn by a few ulps.
+  // Resolve only that rounding noise. The next rate belongs to the new leg.
+  const rounding = Math.min(1e-9, span / 4);
+  if (Math.abs(position - span) < rounding) return { offset: outer, direction: PANORAMA_DIRECTION.CONTRACTING };
+  if (Math.min(position, lap - position) < rounding) return { offset: inner, direction: PANORAMA_DIRECTION.EXPANDING };
   return position < span
     ? { offset: inner + position, direction: PANORAMA_DIRECTION.EXPANDING }
     : { offset: inner + (lap - position), direction: PANORAMA_DIRECTION.CONTRACTING };
@@ -143,8 +142,7 @@ export function effectiveCycleBounds(cycle, available) {
   const { inner, outer } = normalizePanoramaCycle(cycle);
   const room = Number.isFinite(available) ? Math.max(0, available) : 0;
   const effectiveOuter = Math.min(outer, room);
-  const operational = room >= inner - FIELD_REACH_TOLERANCE
-    && effectiveOuter > inner - FIELD_REACH_TOLERANCE;
+  const operational = room >= inner;
   return {
     inner,
     outer: effectiveOuter,
@@ -191,7 +189,7 @@ export function rebasePanoramaCycle(runtime, startedAt = 0, startingOffset = nul
     : Number.isFinite(runtime.offset)
       ? runtime.offset
       : runtime.startingOffset;
-  return { ...runtime, startedAt, startingOffset: attained, offset: attained };
+  return { ...runtime, leg: null, startedAt, startingOffset: attained, offset: attained };
 }
 
 // A frozen or boundary-waiting side runs at Center rate so it follows Center
@@ -266,35 +264,42 @@ export function advanceCycle(runtime, {
     ? Math.min(...participating.map(role => bounds[role].outer))
     : configured.outer;
 
+  // The clock up to this observation belongs to the *previous* leg. A
+  // moving Range edge or a rate change only constrains motion from now on.
+  // Replaying all elapsed time with a shrinking period makes the sides flicker.
+  const leg = { inner: configured.inner, outer: sharedOuter, rate: configured.rate };
+  const previous = state.leg ?? leg;
+  // With no origin after a stall, the first running sample starts the
+  // clock at the held offset. A long gap without a poll costs no motion.
+  const startedAt = state.startedAt ?? now;
   const frozen = state.frozen || !running;
   const derived = frozen
-    ? {
-      offset: clamp(
-        Number.isFinite(state.offset) ? state.offset : configured.inner,
-        0,
-        Math.max(configured.inner, sharedOuter)
-      ),
-      direction: state.phase
-    }
+    ? { offset: state.offset, direction: state.phase }
     : panoramaTargetOffset({
       direction: state.phase,
-      startedAt: state.startedAt,
+      startedAt,
       startingOffset: state.startingOffset,
-      inner: configured.inner,
-      outer: sharedOuter,
-      // The offset opens at exactly the rate difference between Center and a
-      // side, which is the configured step. It is a constant only because the
-      // default step is; a reader who widens the step widens the drift with it.
-      driftRate: configured.rate,
+      inner: previous.inner,
+      outer: previous.outer,
+      driftRate: previous.rate,
       now
     });
-
+  const offset = frozen ? derived.offset : clamp(derived.offset, leg.inner, leg.outer);
+  const phase = frozen ? state.phase
+    : offset <= leg.inner ? PANORAMA_DIRECTION.EXPANDING
+    : offset >= leg.outer ? PANORAMA_DIRECTION.CONTRACTING
+    : derived.direction;
+  // Direction and starting point describe one leg. Keep its original clock
+  // through ordinary ticks, and rebase both at a turn or change of geometry.
+  const changed = phase !== state.phase || leg.inner !== previous.inner
+    || leg.outer !== previous.outer || leg.rate !== previous.rate;
   const next = {
-    phase: derived.direction,
+    phase,
+    leg: frozen ? null : leg,
     frozen: Boolean(state.frozen),
-    startedAt: state.startedAt,
-    startingOffset: state.startingOffset,
-    offset: derived.offset,
+    startedAt: changed ? now : startedAt,
+    startingOffset: changed ? offset : state.startingOffset,
+    offset,
     sides: {}
   };
   for (const role of ["tail", "lead"]) {
@@ -305,7 +310,7 @@ export function advanceCycle(runtime, {
       ? (Number.isFinite(state.sides?.[role]?.offset)
         ? state.sides[role].offset
         : derived.offset)
-      : derived.offset;
+      : offset;
     const placed = frozen
       ? {
         offset: clamp(target, 0, Math.max(bounds[role].outer, target)),

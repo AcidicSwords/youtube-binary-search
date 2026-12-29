@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createSmokeEnvironment } from "./smoke-harness.mjs";
+import { createSmokeEnvironment, fakeScheduler } from "./smoke-harness.mjs";
 
-const env = createSmokeEnvironment();
+const env = createSmokeEnvironment({ scheduler: fakeScheduler() });
 const { byId, flush, poll, currentText, dispatchDocument } = env;
 
 await import("./app.js");
@@ -22,18 +22,59 @@ byId.get("timeline").dispatch("click", {
 await flush();
 assert.equal(currentText(), "Current 0:50");
 
+// Pictures may still be decoding while the hand reaches its next Address.
+// The map and labels track the latest candidate. Only release makes a Step.
+{
+  const marker = byId.get("current-marker");
+  const pointer = { target: marker, pointerId: 6, button: 0 };
+  const move = clientX => dispatchDocument("pointermove", { ...pointer, clientX });
+  const players = [env.tail(), env.center(), env.lead()];
+  const pictures = () => players.map(player => player.currentTime);
+  const depth = () => Number(byId.get("return-action").dataset.depth);
+  const before = depth();
+  marker.dispatch("pointerdown", { ...pointer, clientX: 500 });
+  move(550);
+  assert.deepEqual(pictures(), [45, 55, 65]);
+  for (let x = 560; x <= 680; x += 10) move(x);
+  await poll();
+  assert.deepEqual(pictures(), [45, 55, 65], "A burst only asks for its first picture immediately.");
+  assert.equal(marker.style.left, "68%");
+  assert.deepEqual(["tail", "center", "lead"].map(role => byId.get(role + "-meta").textContent),
+    ["0:58.00", "1:08.00", "1:18.00"]);
+  assert.equal(depth(), before);
+  await env.delay(180);
+  assert.deepEqual(pictures(), [58, 68, 78], "A stationary grip finishes on the latest candidate.");
+  move(610);
+  dispatchDocument("pointerup", { ...pointer, clientX: 600 });
+  await env.delay(400);
+  assert.deepEqual(pictures(), [50, 60, 70], "The release wins over queued previews.");
+  assert.equal(currentText(), "Current 1:00");
+  assert.equal(depth(), before + 1);
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 0:50");
+
+  marker.dispatch("pointerdown", { ...pointer, clientX: 500 });
+  move(710);
+  move(850);
+  dispatchDocument("keydown", { key: "Escape" });
+  await env.delay(400);
+  assert.deepEqual(pictures(), [40, 50, 60]);
+  assert.equal(depth(), before);
+}
+
 const forward = byId.get("step-forward");
 forward.dispatch("pointerdown", { button: 0, pointerId: 7 });
 assert.equal(currentText(), "Current 1:00", "Pointer press must Step immediately.");
 assert.equal(forward.classList.contains("is-step-held"), true);
 
-await env.delay(375);
-await flush();
-assert.equal(
-  currentText(),
-  "Current 1:20",
-  "A held button must repeat on the application cadence rather than browser click timing."
-);
+await env.delay(249);
+assert.equal(currentText(), "Current 1:00");
+await env.delay(1);
+assert.equal(currentText(), "Current 1:10", "Repeat begins 250 ms after the press.");
+await env.delay(99);
+assert.equal(currentText(), "Current 1:10");
+await env.delay(1);
+assert.equal(currentText(), "Current 1:20", "Further repeats are 100 ms apart.");
 assert.equal(
   env.center().currentTime,
   80,
@@ -151,5 +192,81 @@ assert.equal(
   "Current 0:50",
   "A rapid hotkey sequence is one transaction, exactly as the same taps on the control are."
 );
+
+// While the keys are up but the sequence is open, the next preview must
+// know both the visited envelope and the original Active Span anchor.
+{
+  const press = key => {
+    const code = "Key" + key.toUpperCase();
+    dispatchDocument("keydown", { key, code });
+    dispatchDocument("keyup", { key, code });
+  };
+  const extent = id => {
+    const { left, width } = byId.get(id).style;
+    return [left, width];
+  };
+  const depth = Number(byId.get("return-action").dataset.depth);
+  // The preceding Go established 0–50. A shifted return to zero reaches
+  // its anchor and collapses the relation, with no phantom travel band.
+  const back = byId.get("step-backward");
+  dispatchDocument("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+  back.dispatch("pointerenter");
+  assert.equal(byId.get("preview-current-marker").style.left, "0%");
+  assert.equal(byId.get("action-preview-fill").hidden, true);
+  dispatchDocument("keydown", { key: "A", code: "KeyA", shiftKey: true });
+  dispatchDocument("keyup", { key: "A", code: "KeyA", shiftKey: true });
+  dispatchDocument("keyup", { key: "Shift", code: "ShiftLeft" });
+  back.dispatch("pointerleave");
+  assert.equal(currentText(), "Current 0:00");
+  assert.equal(byId.get("active-span-fill").hidden, true);
+  byId.get("return-action").click();
+
+  press("d");
+  back.dispatch("pointerenter");
+  assert.deepEqual(extent("action-preview-fill"), ["50%", "10%"],
+    "D then A would retain only the visited 50–60, even after arriving from zero.");
+  assert.deepEqual(extent("active-span-fill"), ["0%", "60%"], "Preview moves nothing.");
+  press("a");
+  assert.deepEqual(extent("active-span-fill"), ["50%", "10%"]);
+  forward.dispatch("pointerenter");
+  assert.deepEqual(extent("action-preview-fill"), ["0%", "60%"],
+    "A third tap still measures from the original frame.");
+  press("d");
+  assert.deepEqual(extent("active-span-fill"), ["0%", "60%"]);
+  assert.equal(Number(byId.get("return-action").dataset.depth), depth + 1);
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 0:50");
+}
+
+// The latch belongs to the next matrix press. A physically unshifted D
+// remains Step even while the latched button displays Next Pin.
+byId.get("shift-layer-toggle").click();
+dispatchDocument("keydown", { key: "d", code: "KeyD" });
+assert.equal(currentText(), "Current 1:00");
+assert.equal(byId.get("shift-layer-state").textContent, "On");
+byId.get("shift-layer-toggle").click();
+
+// Roll Shift down before the D key comes up. The character changes case,
+// but the same physical key must end the gesture.
+dispatchDocument("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+dispatchDocument("keyup", { key: "D", code: "KeyD", shiftKey: true });
+assert.equal(forward.classList.contains("is-step-held"), false);
+await env.delay(360);
+assert.equal(currentText(), "Current 1:00", "Releasing D while holding Shift ends repetition.");
+dispatchDocument("keydown", { key: "T", code: "KeyT", shiftKey: true });
+dispatchDocument("keydown", { key: "F", code: "KeyF", shiftKey: true });
+assert.equal(byId.get("focus-toggle-label").textContent, "Unfocus",
+  "Holding Shift through Retain Section and Focus preserves the unchanged F operator.");
+dispatchDocument("keyup", { key: "Shift", code: "ShiftLeft" });
+
+// A later command has taken ownership even if the operating system is
+// still sending repeats from the preceding key.
+dispatchDocument("keydown", { key: "d", code: "KeyD" });
+dispatchDocument("keydown", { key: "q", code: "KeyQ" });
+const refined = currentText();
+dispatchDocument("keydown", { key: "d", code: "KeyD", repeat: true });
+assert.equal(currentText(), refined);
+assert.equal(forward.classList.contains("is-step-held"), false);
+dispatchDocument("keyup", { key: "d", code: "KeyD" });
 
 console.log("Step gesture smoke passed: captured and fallback pointer release, keyboard hold, and human-cadence rapid taps on control and hotkey alike each retain one-operation Undo.");

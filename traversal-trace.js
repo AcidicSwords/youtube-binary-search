@@ -21,7 +21,7 @@
 //
 // This module is a pure ledger. It reads no DOM, issues no media command, holds
 // no Session, knows nothing of Guide topology, and never persists itself.
-import { EPSILON, clamp } from "./range-geometry.js";
+import { EPSILON, clamp, contains } from "./range-geometry.js";
 
 export const TRAVERSAL_KIND = Object.freeze({
   ATOMIC: "atomic",
@@ -136,243 +136,190 @@ export function appendObservedPassages(traversalTrace, { spans, cause, createdAt
 // Reading
 // ---------------------------------------------------------------------------
 
-// Every Address the frozen stream offers, in the order it was encountered.
-//
-// A Ghost gesture reads a stream that cannot change underneath it, so the whole
-// readable sequence is resolved once when the gesture begins. That single
-// decision settles three separate requirements at once: later movement cannot
-// mutate the gesture's candidates, a Weight or Step change mid-gesture
-// cannot move candidates the reader has already passed, and the Range that was
-// active at the start is the Range the whole gesture obeys.
-function passagePositions(unit, { range, projection, stepDistance }) {
-  const forward = unit.to > unit.from;
+// Step makes a regular grid in Timeline Space. Inside any one segment its
+// inverse is also regular in source time. Keep that run as first, stride and
+// count so the first wheel turn costs one pass over the terrain even for a
+// long watch at the smallest Step. Only the two watched boundaries are exact
+// extra stops. Crossing a Weight boundary never restarts the grid.
+function* passagePositions(unit, range, projection, stepDistance) {
   const low = Math.max(Math.min(unit.from, unit.to), range.start);
   const high = Math.min(Math.max(unit.from, unit.to), range.end);
-  // A span the active Range excludes entirely was watched in a world this one
-  // no longer contains; it offers nothing to recall.
-  if (!(high - low > EPSILON)) return [];
-  const clipped = { start: low, end: high };
+  if (high - low <= EPSILON) return;
+  const forward = unit.to > unit.from;
+  const sign = forward ? 1 : -1;
   const first = forward ? low : high;
   const last = forward ? high : low;
-  const direction = forward ? "forward" : "backward";
-  const reach = Number(stepDistance?.[direction]);
-  const positions = [first];
-  if (!(reach > 0) || !projection?.stepTarget) return [...positions, last];
+  yield { address: first };
 
-  let address = first;
-  // Bounded by construction: every step is a positive Timeline distance, and the
-  // loop stops at the boundary. The cap is a guard against a degenerate reach,
-  // not a limit on how much of a span can be recalled.
-  for (let guard = 0; guard < 4096; guard += 1) {
-    const next = projection.stepTarget(address, reach, direction, clipped);
-    if (!Number.isFinite(next) || near(next, address)) break;
-    if (forward ? next >= last - EPSILON : next <= last + EPSILON) break;
-    positions.push(next);
-    address = next;
+  const reach = Number(forward ? stepDistance?.forward : stepDistance?.backward);
+  if (reach > 0 && projection?.segments?.length) {
+    const length = projection.timelineDistance(first, last);
+    // An exact multiple can round to either side of an integer after a
+    // projection round trip. Snap only floating-point error, in grid units.
+    const roundoff = 8 * Number.EPSILON * Math.max(1, length / reach);
+    const gridIndex = distance => {
+      const value = distance / reach;
+      const nearest = Math.round(value);
+      return Math.abs(value - nearest) <= roundoff ? nearest : value;
+    };
+    const limit = Math.ceil(gridIndex(projection.timelineDistance(first, last - sign * EPSILON))) - 1;
+    const segments = projection.segments;
+    let start = Math.floor(gridIndex(projection.timelineDistance(first, first + sign * EPSILON))) + 1;
+    let distance = 0;
+    for (let i = 0; i < segments.length && start <= limit; i++) {
+      const segment = segments[forward ? i : segments.length - i - 1];
+      if (segment.end <= low || segment.start >= high) continue;
+      // Carry the distance already crossed. Restarting the integral at
+      // first for each boundary makes one wheel turn quadratic in Sections.
+      const left = Math.max(low, segment.start);
+      const right = Math.min(high, segment.end);
+      const before = distance;
+      distance += (right - left) * segment.weight;
+      const end = Math.min(limit, Math.floor(gridIndex(distance)));
+      if (start > end) continue;
+
+      // Retain the global grid phase. The first distinguishable grid point
+      // after a run may lie across one or more changes of Weight.
+      const skip = Math.floor(EPSILON * segment.weight / reach) + 1;
+      const count = 1 + Math.floor((end - start) / skip);
+      const entry = forward ? left : right;
+      const address = clamp(entry + sign * (start * reach - before) / segment.weight, left, right);
+      const stride = sign * skip * reach / segment.weight;
+      yield { address, stride, count };
+      const previous = address + (count - 1) * stride;
+      const gap = projection.timelineDistance(previous, previous + sign * EPSILON);
+      start += (count - 1) * skip + Math.floor(gridIndex(gap)) + 1;
+    }
   }
-  // The boundary is always reachable. The final quantum may be shorter than the
-  // others; a span is not required to divide evenly.
-  positions.push(last);
-  return positions;
+  yield { address: last };
 }
 
-function readablePositions(traversalTrace, { frozenStreamEnd, range, projection, stepDistance }) {
-  const limit = Number.isFinite(frozenStreamEnd)
-    ? clamp(frozenStreamEnd, 0, traversalTrace.records.length)
-    : traversalTrace.records.length;
-  const bounds = {
-    start: Number.isFinite(range?.start) ? range.start : Number.NEGATIVE_INFINITY,
-    end: Number.isFinite(range?.end) ? range.end : Number.POSITIVE_INFINITY
-  };
-  const positions = [];
-  let blocked = false;
-  const push = (address, recordId, unitIndex, identity = {}) => {
-    // Only *adjacent* duplicates are one position. A jump's arrival and the next
-    // jump's departure are the same occurrence seen from either side, and
-    // offering it twice would spend a wheel notch going nowhere. Two visits to
-    // the same Address separated by other occurrences are two encounters and
-    // must both survive -- that separation is the whole content of a return.
-    const previous = positions.at(-1);
-    if (previous && near(previous.address, address)) return;
-    positions.push(Object.freeze({
-      address,
-      recordId,
-      unitIndex,
-      streamKind: "trace"
-    }));
-  };
-  for (let index = 0; index < limit; index += 1) {
-    const record = traversalTrace.records[index];
-    record.units.forEach((unit, unitIndex) => {
-      if (unit.kind === UNIT_KIND.PASSAGE) {
-        const inside = passagePositions(unit, { range: bounds, projection, stepDistance });
-        if (!inside.length) blocked = true;
-        for (const address of inside) push(address, record.id, unitIndex);
-        return;
-      }
-      for (const address of [unit.from, unit.to]) {
-        // An Address outside the active Range belongs to a world this one has
-        // narrowed away. Ghost preserves the semantic environment, so it cannot
-        // silently clamp a recalled point onto a different one.
-        if (address < bounds.start - EPSILON || address > bounds.end + EPSILON) {
-          blocked = true;
-          continue;
-        }
-        push(address, record.id, unitIndex);
-      }
-    });
-  }
-  return { positions: Object.freeze(positions), blocked };
-}
-
-export function latestTracePositionAtAddress(traversalTrace, address, options = {}) {
-  const { positions } = readablePositions(traversalTrace, {
-    frozenStreamEnd: options.frozenStreamEnd,
-    range: options.range,
-    projection: options.projection,
-    stepDistance: options.stepDistance
-  });
-  for (let index = positions.length - 1; index >= 0; index -= 1) {
-    if (near(positions[index].address, address)) return index;
-  }
-  return -1;
-}
-
-export function tracePositionIsValid(traversalTrace, cursor, options = {}) {
-  if (!cursor || !Number.isFinite(cursor.address)) return false;
-  // A resume cursor describes the moment the reader is standing in. If they have
-  // since moved, it describes somewhere else and must not be resumed from.
-  if (Number.isFinite(options.current) && !near(options.current, cursor.address)) {
-    return false;
-  }
-  const record = traversalTrace.records.find(entry => entry.id === cursor.recordId);
-  if (!record) return false;
-  const unit = record.units[cursor.unitIndex];
-  if (!unit) return false;
-  const low = Math.min(unit.from, unit.to);
-  const high = Math.max(unit.from, unit.to);
-  if (unit.kind === UNIT_KIND.JUMP) {
-    if (!near(unit.from, cursor.address) && !near(unit.to, cursor.address)) return false;
-  } else if (cursor.address < low - EPSILON || cursor.address > high + EPSILON) {
-    return false;
-  }
-  const range = options.range;
-  if (range && (cursor.address < range.start - EPSILON || cursor.address > range.end + EPSILON)) {
-    return false;
-  }
-  return true;
-}
-
-// The read state for one held gesture. Everything it will ever consult is
-// resolved here, so nothing that happens during the gesture can change what it
-// offers.
+// Jump endpoints, runs and Ripple prospects share one encounter order.
+// Nothing inside a frozen read refers back to mutable Guide or player state.
 export function beginGhostRead(traversalTrace, {
   current,
-  continuationPosition = null,
   frozenStreamEnd,
   futureEntries = [],
   range,
   projection,
   stepDistance
 } = {}) {
-  const historical = readablePositions(traversalTrace, {
-    frozenStreamEnd,
-    range,
-    projection,
-    stepDistance
-  });
+  const limit = Number.isFinite(frozenStreamEnd)
+    ? clamp(Math.trunc(frozenStreamEnd), 0, traversalTrace.records.length)
+    : traversalTrace.records.length;
   const bounds = {
     start: Number.isFinite(range?.start) ? range.start : Number.NEGATIVE_INFINITY,
     end: Number.isFinite(range?.end) ? range.end : Number.POSITIVE_INFINITY
   };
-  const positions = [...historical.positions];
-  if (!positions.length && Number.isFinite(Number(current))) {
-    positions.push(Object.freeze({
-      address: Number(current),
-      recordId: null,
-      unitIndex: null,
-      streamKind: "trace"
-    }));
+  const runs = [];
+  let length = 0;
+  let previous = null;
+  let index = -1;
+  function push({ address, stride = 0, count = 1 }, identity) {
+    // Only adjacent duplicate visits merge. A later return must survive.
+    if (previous !== null && near(previous, address)) {
+      if (count === 1) return;
+      address += stride;
+      count -= 1;
+    }
+    // The newest historical match is the pivot, even when it falls inside
+    // a passage. A future at Current can never take its place.
+    if (identity.streamKind === "trace") {
+      const offset = stride === 0 ? 0 : clamp(
+        Math.floor((current - address + Math.sign(stride) * EPSILON) / stride),
+        0, count - 1
+      );
+      if (near(address + offset * stride, current)) index = length + offset;
+    }
+    runs.push({ start: length, address, stride, identity });
+    previous = address + (count - 1) * stride;
+    length += count;
   }
+
+  for (let i = 0; i < limit; i += 1) {
+    const record = traversalTrace.records[i];
+    record.units.forEach((unit, unitIndex) => {
+      const identity = { recordId: record.id, unitIndex, streamKind: "trace" };
+      if (unit.kind === UNIT_KIND.PASSAGE) {
+        for (const run of passagePositions(unit, bounds, projection, stepDistance)) {
+          push(run, identity);
+        }
+        return;
+      }
+      for (const address of [unit.from, unit.to]) {
+        if (contains(bounds, address)) push({ address }, identity);
+      }
+    });
+  }
+  // A placement with no recorded match is still the Anchor. Keep it
+  // between the historical tail and any Ripple prospects, even when
+  // crossing it in reverse. It never becomes a new Trace record.
+  if (index < 0 && contains(bounds, current)) {
+    push({ address: current }, { recordId: null, unitIndex: null, streamKind: "trace" });
+  }
+  const historyLength = length;
   for (const entry of Array.isArray(futureEntries) ? futureEntries : []) {
     const address = Number(entry?.address);
-    if (
-      !Number.isFinite(address)
-      || address < bounds.start - EPSILON
-      || address > bounds.end + EPSILON
-    ) continue;
-    const previous = positions.at(-1);
-    if (previous && near(previous.address, address)) continue;
-    positions.push(Object.freeze({
-      address,
-      recordId: null,
-      unitIndex: null,
-      streamKind: "future",
+    if (!contains(bounds, address)) continue;
+    push({ address }, {
+      recordId: null, unitIndex: null, streamKind: "future",
       prospect: Object.freeze({ ...entry })
-    }));
+    });
   }
-  let index = -1;
-  // Ghost has one persistent position in one stream. A settled backward move
-  // leaves the positions ahead available, and a settled forward move makes that
-  // position part of the backward side. Direction never selects a second reader.
-  if (continuationPosition && tracePositionIsValid(traversalTrace, continuationPosition, { range, current })) {
-    index = positions.findIndex(position =>
-      position.streamKind === "trace"
-      && position.recordId === continuationPosition.recordId
-      && position.unitIndex === continuationPosition.unitIndex
-      && near(position.address, continuationPosition.address));
-  }
-  if (index < 0) {
-    for (let candidate = positions.length - 1; candidate >= 0; candidate -= 1) {
-      if (
-        positions[candidate].streamKind === "trace"
-        && near(positions[candidate].address, current)
-      ) {
-        index = candidate;
-        break;
-      }
+
+  function at(position) {
+    if (!Number.isInteger(position) || position < 0 || position >= length) return undefined;
+    let low = 0;
+    let high = runs.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (runs[middle].start <= position) low = middle;
+      else high = middle - 1;
     }
+    const run = runs[low];
+    return Object.freeze({
+      ...run.identity,
+      address: run.address + (position - run.start) * run.stride
+    });
   }
-  return Object.freeze({
-    positions: Object.freeze(positions),
-    blocked: historical.blocked,
-    index,
-    // Where the gesture began, which is the live occurrence Ghost anchors to.
-    origin: Number.isFinite(current) ? current : 0
+  const positions = Object.freeze({
+    length,
+    at,
+    *[Symbol.iterator]() {
+      for (let i = 0; i < length; i += 1) yield at(i);
+    }
   });
+  // A gap in the middle is not an explanation for either end. Report
+  // a clipped edge only when the Trace actually continues that way.
+  const blocked = Object.freeze({
+    backward: limit > 0 && !contains(bounds, traversalTrace.records[0].units[0].from),
+    forward: limit > 0 && historyLength === length
+      && !contains(bounds, traversalTrace.records[limit - 1].units.at(-1).to)
+  });
+  return Object.freeze({ positions, blocked, index, origin: Number.isFinite(current) ? current : 0 });
 }
 
 // One wheel quantum. Backward and forward name a direction in *user* time; the
 // source Address may move either way, because the reader's path did.
-export function moveGhostRead(traversalTrace, ghostRead, direction) {
+// The frozen read owns the route even if the live Trace changes meanwhile.
+export function moveGhostRead(_traversalTrace, ghostRead, direction) {
   if (!ghostRead?.positions?.length) {
     return { changed: false, reason: "no-traversal-trace", read: ghostRead };
   }
   const step = direction === "backward" ? -1 : 1;
-  const from = ghostRead.index;
-  // A gesture beginning at an Address the stream never recorded still has a
-  // direction: backward enters at the live end, forward has nowhere to go.
-  const next = from < 0
-    ? (step < 0 ? ghostRead.positions.length - 1 : -1)
-    : from + step;
+  const next = ghostRead.index + step;
   if (next < 0 || next >= ghostRead.positions.length) {
     return {
       changed: false,
-      reason: ghostRead.blocked ? "range-blocked" : "stream-end",
+      reason: ghostRead.blocked[direction] ? "range-blocked" : "stream-end",
       read: ghostRead
     };
   }
-  const position = ghostRead.positions[next];
+  const position = ghostRead.positions.at(next);
   return {
     changed: true,
     address: position.address,
-    cursor: Object.freeze({
-      streamKind: position.streamKind,
-      recordId: position.recordId,
-      unitIndex: position.unitIndex,
-      address: position.address,
-      ...(position.prospect ? { prospect: position.prospect } : {})
-    }),
+    cursor: position,
     read: Object.freeze({ ...ghostRead, index: next })
   };
 }

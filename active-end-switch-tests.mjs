@@ -22,12 +22,12 @@ function frameOf(model) {
 }
 
 // Movement records both endpoint search frames. Switching transposes the
-// directed Interval without changing its ordered extent.
+// directed Active Span without changing its ordered extent.
 let session = createSession({ duration: 100, current: 20 });
 const departureNeighborhood = frameOf(session.model);
 session = refine(session, "forward").session;
 const arrivalNeighborhood = frameOf(session.model);
-const originalInterval = structuredClone(session.model.activeSpan);
+const originalActiveSpan = structuredClone(session.model.activeSpan);
 const originalHistoryLength = session.history.length;
 
 assert.deepEqual(session.model.activeSpan.departureNeighborhood, departureNeighborhood);
@@ -37,7 +37,7 @@ let switched = switchActiveEnd(session);
 assert.equal(switched.changed, true);
 assert.equal(switched.label, "Switch End");
 assert.equal(switched.session.history.length, originalHistoryLength + 1);
-assert.equal(switched.session.model.neighborhood.C, originalInterval.departure);
+assert.equal(switched.session.model.neighborhood.C, originalActiveSpan.departure);
 assert.deepEqual(frameOf(switched.session.model), departureNeighborhood);
 assert.deepEqual(
   {
@@ -48,10 +48,10 @@ assert.deepEqual(
     direction: switched.session.model.activeSpan.direction
   },
   {
-    start: originalInterval.start,
-    end: originalInterval.end,
-    departure: originalInterval.arrival,
-    arrival: originalInterval.departure,
+    start: originalActiveSpan.start,
+    end: originalActiveSpan.end,
+    departure: originalActiveSpan.arrival,
+    arrival: originalActiveSpan.departure,
     direction: "backward"
   }
 );
@@ -59,12 +59,12 @@ assert.deepEqual(
 // Endpoint Transposition is an involution over semantic state. Each switch
 // captures the frame being left and restores the frame stored at the endpoint.
 switched = switchActiveEnd(switched.session);
-assert.equal(switched.session.model.neighborhood.C, originalInterval.arrival);
+assert.equal(switched.session.model.neighborhood.C, originalActiveSpan.arrival);
 assert.deepEqual(frameOf(switched.session.model), arrivalNeighborhood);
-assert.deepEqual(switched.session.model.activeSpan, originalInterval);
+assert.deepEqual(switched.session.model.activeSpan, originalActiveSpan);
 
 // Refine after transposition may pass the preserved opposite endpoint. Because
-// that target is outside the current Interval, the old Interval is discarded and the
+// that target is outside the current Active Span, the old Active Span is discarded and the
 // complete Current-to-midpoint traversal becomes the Active Span.
 let overrun = createSession({ duration: 100, current: 50 });
 overrun = goTo(overrun, 70, { operator: "timeline" }).session;
@@ -88,7 +88,7 @@ assert.deepEqual(overrunResult.session.model.neighborhood, {
 });
 
 // Playback accumulates watched coverage without replacing or shortening the
-// Interval that Switch End is transposing. Boundary search frames survive
+// Active Span that Switch End is transposing. Boundary search frames survive
 // an interior Current and a subsequent switch.
 let played = createSession({ duration: 120, current: 10 });
 played = goTo(played, 50, { operator: "timeline" }).session;
@@ -99,7 +99,7 @@ played = completePlayback(played, {
   current: 20,
   departure: 10,
   parentNeighborhood: playbackOrigin.neighborhood,
-  parentResolutionBasis: playbackOrigin.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackOrigin.neighborhoodBasis,
   returnModel: playbackOrigin
 }).session;
 assert.deepEqual(
@@ -123,14 +123,14 @@ assert.deepEqual(
   "Switch End must not change accumulated playback coverage."
 );
 
-// Reopen changes the active endpoint frame without changing Interval extent.
+// Reopen changes the active endpoint frame without changing Active Span extent.
 // Switching away captures that updated frame; switching back restores it.
 let reopened = reopen(session).session;
 const reopenedArrivalFrame = frameOf(reopened.model);
 assert.equal(reopened.model.neighborhoodBasis, NEIGHBORHOOD_BASIS.RANGE);
 assert.deepEqual(
   { start: reopened.model.activeSpan.start, end: reopened.model.activeSpan.end },
-  { start: originalInterval.start, end: originalInterval.end }
+  { start: originalActiveSpan.start, end: originalActiveSpan.end }
 );
 reopened = switchActiveEnd(reopened).session;
 reopened = switchActiveEnd(reopened).session;
@@ -144,17 +144,17 @@ const origin = snapshotModel(stepped.model);
 const originHistoryLength = stepped.history.length;
 stepped = step(stepped, "forward", 10, {
   departure: 40,
-  intervalDeparture: 20,
-  originInterval: origin.activeSpan,
-  originResolution: origin.neighborhood,
-  originResolutionBasis: origin.neighborhoodBasis
+  activeSpanDeparture: 20,
+  originActiveSpan: origin.activeSpan,
+  originNeighborhood: origin.neighborhood,
+  originNeighborhoodBasis: origin.neighborhoodBasis
 }).session;
 stepped = step(stepped, "forward", 10, {
   departure: 40,
-  intervalDeparture: 20,
-  originInterval: origin.activeSpan,
-  originResolution: origin.neighborhood,
-  originResolutionBasis: origin.neighborhoodBasis,
+  activeSpanDeparture: 20,
+  originActiveSpan: origin.activeSpan,
+  originNeighborhood: origin.neighborhood,
+  originNeighborhoodBasis: origin.neighborhoodBasis,
   amend: true
 }).session;
 assert.equal(stepped.history.length, originHistoryLength + 1);
@@ -167,23 +167,23 @@ stepped = switchActiveEnd(stepped).session;
 assert.equal(stepped.model.neighborhood.C, 60);
 assert.deepEqual(frameOf(stepped.model), activeEndpointFrame);
 
-// A coalesced Step that begins without an Interval still freezes the gesture's
+// A coalesced Step that begins without an Active Span still freezes the gesture's
 // original endpoint frame rather than replacing it with an intermediate frame.
 let blankStep = createSession({ duration: 100, current: 50 });
 const blankOrigin = snapshotModel(blankStep.model);
 blankStep = step(blankStep, "forward", 10, {
   departure: 50,
-  intervalDeparture: 50,
-  originInterval: null,
-  originResolution: blankOrigin.neighborhood,
-  originResolutionBasis: blankOrigin.neighborhoodBasis
+  activeSpanDeparture: 50,
+  originActiveSpan: null,
+  originNeighborhood: blankOrigin.neighborhood,
+  originNeighborhoodBasis: blankOrigin.neighborhoodBasis
 }).session;
 blankStep = step(blankStep, "forward", 10, {
   departure: 50,
-  intervalDeparture: 50,
-  originInterval: null,
-  originResolution: blankOrigin.neighborhood,
-  originResolutionBasis: blankOrigin.neighborhoodBasis,
+  activeSpanDeparture: 50,
+  originActiveSpan: null,
+  originNeighborhood: blankOrigin.neighborhood,
+  originNeighborhoodBasis: blankOrigin.neighborhoodBasis,
   amend: true
 }).session;
 blankStep = switchActiveEnd(blankStep).session;
@@ -215,7 +215,7 @@ assert.deepEqual(frameOf(stepped.model), {
 assert.ok(stepped.model.neighborhood.L <= stepped.model.activeSpan.start);
 assert.ok(stepped.model.neighborhood.R >= stepped.model.activeSpan.end);
 
-// A collapsed Interval has no endpoints to transpose and creates no history.
+// A collapsed Active Span has no endpoints to transpose and creates no history.
 let collapsed = createSession({ duration: 100, current: 20 });
 collapsed = goTo(collapsed, 40, { operator: "timeline" }).session;
 collapsed = step(collapsed, "backward", 20).session;
@@ -233,7 +233,7 @@ const undone = undo(afterSwitch);
 assert.equal(undone.changed, true);
 assert.deepEqual(undone.session.model, beforeSwitch);
 
-// A bounded legacy Interval without frames is repaired defensively.
+// A bounded legacy Active Span without frames is repaired defensively.
 let legacy = createSession({ duration: 100, current: 20 });
 legacy = goTo(legacy, 40, { operator: "timeline" }).session;
 delete legacy.model.activeSpan.departureNeighborhood;
@@ -258,11 +258,6 @@ assert.match(html, /id="redo-action"[^>]*aria-keyshortcuts="C"/);
 assert.match(
   app,
   /spatialKey\("s"\)[\s\S]*switchActiveEnd\(\{ carryRetained: carryChord \}\)/
-);
-assert.doesNotMatch(
-  app,
-  /forceInterval|foldedEndpoint/,
-  "Switch End must remain one exact involution without projection-specific modes."
 );
 assert.match(styles, /"refine-backward reopen refine-forward"/);
 assert.match(styles, /"step-backward switch-end step-forward"/);

@@ -197,6 +197,15 @@ function begin(configured = cycle) {
   });
   assert.deepEqual(atInner, { offset: cycle.inner, direction: PANORAMA_DIRECTION.EXPANDING });
 
+  // A resumed leg starts at a difference of two source clocks. Subtraction
+  // noise must not give the decoders a whole extra tick in the old direction.
+  const resumed = { inner: 0.25, outer: 2.5, driftRate: 0.25, startingOffset: 73.1 - 71.575 };
+  assert.deepEqual(panoramaTargetOffset({ ...resumed, now: 3900 }),
+    { offset: 2.5, direction: PANORAMA_DIRECTION.CONTRACTING });
+  assert.deepEqual(panoramaTargetOffset({ ...resumed, now: 12900 }),
+    { offset: 0.25, direction: PANORAMA_DIRECTION.EXPANDING });
+  assert.equal(panoramaTargetOffset({ ...resumed, now: 3899.999 }).direction, PANORAMA_DIRECTION.EXPANDING);
+
   // Nothing between the turns changes: an ordinary outward leg is still outward
   // right up to the bound.
   const midway = panoramaTargetOffset({
@@ -341,6 +350,63 @@ function begin(configured = cycle) {
     1.5,
     "A contracting Tail catches Center."
   );
+}
+
+// A resumed leg must traverse later turns continuously. Compare dense and
+// sparse polling with one direct read from the same off-centre origin.
+for (const phase of Object.values(PANORAMA_DIRECTION)) {
+  const configured = DEFAULT_PANORAMA_CYCLE;
+  const origin = rebasePanoramaCycle({ ...begin(configured), phase }, 0, 1.5);
+  let state = origin;
+  for (const now of [100, 3900, 4000, 4100, 4950, 5050, 5100, 13000, 13011, 29700, 87500]) {
+    state = advanceCycle(state, { cycle: configured, now, sides: bothOperational });
+    const direct = advanceCycle(origin, { cycle: configured, now, sides: bothOperational });
+    assert.ok(Math.abs(state.offset - direct.offset) < 1e-9,
+      `Resuming ${phase} must not jump at a turn (+${now}ms).`);
+    assert.equal(state.phase, direct.phase);
+  }
+}
+
+// As Center approaches Range End, less room for Lead constrains the pair.
+// A moving wall cannot retroactively change how many laps have elapsed.
+{
+  const configured = DEFAULT_PANORAMA_CYCLE;
+  assert.equal(effectiveCycleBounds(configured, 0.249).operational, false);
+  assert.equal(effectiveCycleBounds(configured, 0.25).operational, true);
+  let state = stretchCycle(createPanoramaCycle(configured));
+  for (let index = 0; index <= 25; index++) {
+    const room = (25 - index) / 10;
+    const previous = state.offset;
+    state = advanceCycle(state, {
+      cycle: configured, now: 35000 + index * 100,
+      sides: { ...bothOperational, lead: { operational: true, available: room } }
+    });
+    if (index > 0) {
+      const limit = Math.max(0.025, room >= configured.inner ? previous - room : 0);
+      assert.ok(Math.abs(state.offset - previous) <= limit + 1e-9,
+        `The wall constrains an attained offset without replaying the cycle at ${room}s.`);
+    }
+    if (room >= configured.inner) {
+      assert.equal(state.sides.tail.offset, state.sides.lead.offset);
+      assert.ok(state.offset >= configured.inner && state.offset <= room + 1e-9);
+    } else {
+      assert.equal(state.sides.lead.excluded, true);
+      assert.ok(state.sides.lead.offset <= room);
+    }
+  }
+}
+
+// Changing the rate or widening the relation begins at the offset attained
+// by the previous rate. Only *future* motion uses the new speed.
+{
+  const configured = DEFAULT_PANORAMA_CYCLE;
+  let state = stretchCycle(createPanoramaCycle(configured));
+  state = advanceCycle(state, { cycle: configured, now: 4000, sides: bothOperational });
+  const faster = { ...configured, rate: 0.75, outer: 4 };
+  state = advanceCycle(state, { cycle: faster, now: 4100, sides: bothOperational });
+  assert.ok(Math.abs(state.offset - 1.275) < 1e-9);
+  state = advanceCycle(state, { cycle: faster, now: 5100, sides: bothOperational });
+  assert.ok(Math.abs(state.offset - 2.025) < 1e-9);
 }
 
 // A Weight bucket change is not a discontinuity

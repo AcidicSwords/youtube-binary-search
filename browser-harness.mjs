@@ -16,7 +16,11 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
+
+const browserName = process.env.VIDEO_CARTOGRAPHY_BROWSER || "chromium";
+const engine = [chromium, firefox, webkit].find(type => type.name() === browserName);
+if (!engine) throw new Error("Choose chromium, firefox or webkit for VIDEO_CARTOGRAPHY_BROWSER.");
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 // Where Chromium is depends on who installed it. A preinstalled browser is used
@@ -93,7 +97,7 @@ function installFakeMediaApi(duration) {
     emitRate(rate) { queueMicrotask(() => this.events.onPlaybackRateChange?.({ data: rate })); }
     cueVideoById({ videoId = null, startSeconds = 0 } = {}) {
       this.videoId = videoId;
-      this.commands.push(["chapter", startSeconds]);
+      this.commands.push(["prepareVideo", startSeconds]);
       this.currentTime = startSeconds;
       this.state = 5;
       this.emitState(5);
@@ -109,26 +113,34 @@ function installFakeMediaApi(duration) {
     getVideoData() { return { video_id: this.videoId }; }
     getIframe() { return this.iframe; }
     setPlaybackRate(rate) { this.commands.push(["rate", rate]); this.rate = rate; this.emitRate(rate); }
-    seekTo(time) { this.commands.push(["place", time]); this.currentTime = time; }
+    seekTo(time) {
+      this.commands.push(["place", time]);
+      this.currentTime = time;
+      if ([-1, 0, 5].includes(this.state)) {
+        this.state = 1;
+        this.emitState(1);
+      }
+    }
     playVideo() { this.commands.push(["play"]); this.state = 1; this.emitState(1); }
     pauseVideo() { this.commands.push(["pause"]); this.state = 2; this.emitState(2); }
-    mute() { this.commands.push(["mute"]); }
-    unMute() { this.commands.push(["unmute"]); }
+    isMuted() { return Boolean(this.muted); }
+    mute() { this.muted = true; this.commands.push(["mute"]); }
+    unMute() { this.muted = false; this.commands.push(["unmute"]); }
     destroy() { this.commands.push(["destroy"]); }
   }
   window.YT = { Player: FakePlayer, PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } };
 }
 
-export async function openApp({ width = 1440, height = 1000, reducedMotion } = {}) {
+export async function openApp({ width = 1440, height = 1000, hasTouch = false, reducedMotion } = {}) {
   const { server, origin } = await serve();
-  const browser = await chromium.launch({
+  const browser = await engine.launch(engine === chromium ? {
     ...(CHROME ? { executablePath: CHROME } : {}),
     args: ["--no-sandbox", "--disable-dev-shm-usage"]
-  });
+  } : { executablePath: engine.executablePath() });
   const context = await browser.newContext({
     viewport: { width, height },
     reducedMotion,
-    hasTouch: false
+    hasTouch
   });
   const page = await context.newPage();
   const failures = [];

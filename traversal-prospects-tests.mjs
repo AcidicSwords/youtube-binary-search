@@ -5,8 +5,7 @@ import {
   availableTraversalProspects,
   clearTraversalProspects,
   consumeTraversalProspect,
-  createTraversalProspects,
-  removeRippleProspects
+  createTraversalProspects
 } from "./traversal-prospects.js";
 
 let state = createTraversalProspects();
@@ -130,12 +129,6 @@ assert.equal(
   "A different source generation invalidates every old prospect."
 );
 
-const removed = removeRippleProspects(state, "ripple-1");
-assert.equal(removed.changed, true);
-assert.equal(removed.prospects.length, 2);
-assert.equal(removed.state.entries.some(entry => entry.rippleId === "ripple-1"), false);
-assert.equal(removeRippleProspects(removed.state, "missing").changed, false);
-
 const cleared = clearTraversalProspects();
 assert.deepEqual(cleared.entries, []);
 assert.deepEqual(Object.keys(cleared).sort(), ["entries", "nextId"],
@@ -154,4 +147,4 @@ assert.equal(
   "Invalid batches cannot manufacture partial prospects."
 );
 
-console.log("Traversal Prospect tests passed: newest-first future entries, last-Ripple-first batches, exact settlement consumption, duplicate occurrence identity, generation invalidation, Focus filtering without deletion, batch removal, and transient clearing.");
+console.log("Traversal Prospect tests passed: newest-first completed futures, last-Ripple-first batches, exact settlement consumption, duplicate occurrence identity, generation filtering, Focus filtering without deletion, and source-boundary clearing.");

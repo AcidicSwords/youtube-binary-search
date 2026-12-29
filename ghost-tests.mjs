@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import {
   createSession,
   goTo,
-  step,
   refine,
   saveExtentAsSection,
   setGuideSectionWeighting,
@@ -24,7 +23,6 @@ import { createGuide } from "./guide.js";
 import {
   createTraversalTrace,
   appendAtomicTraversal,
-  appendObservedPassages,
   beginGhostRead,
   moveGhostRead
 } from "./traversal-trace.js";
@@ -78,8 +76,8 @@ function worldFingerprint(model) {
   const ghosted = ghostTraverse(session, 40, {
     anchor,
     direction: "backward",
-    originResolution: session.model.neighborhood,
-    originResolutionBasis: session.model.neighborhoodBasis,
+    originNeighborhood: session.model.neighborhood,
+    originNeighborhoodBasis: session.model.neighborhoodBasis,
     projection: projectionFor(session)
   });
   assert.equal(ghosted.changed, true);
@@ -102,7 +100,7 @@ function worldFingerprint(model) {
   const forward = ghostTraverse(session, 260, {
     anchor,
     direction: "forward",
-    originResolution: session.model.neighborhood,
+    originNeighborhood: session.model.neighborhood,
     projection: projectionFor(session)
   });
   assert.equal(forward.session.model.activeSpan.activeEnd, "end");
@@ -161,8 +159,8 @@ function worldFingerprint(model) {
     const amended = ghostTraverse(gesturing, address, {
       anchor,
       direction: "backward",
-      originResolution: originModel.neighborhood,
-      originResolutionBasis: originModel.neighborhoodBasis,
+      originNeighborhood: originModel.neighborhood,
+      originNeighborhoodBasis: originModel.neighborhoodBasis,
       projection: projectionFor(session),
       amend: true
     });
@@ -199,7 +197,7 @@ function worldFingerprint(model) {
     const amended = ghostTraverse(gesturing, address, {
       anchor,
       direction: address <= 120 ? "backward" : "forward",
-      originResolution: session.model.neighborhood,
+      originNeighborhood: session.model.neighborhood,
       projection: projectionFor(session),
       amend: true
     });
@@ -234,7 +232,7 @@ function worldFingerprint(model) {
   assert.equal(still.changed, false);
   assert.equal(still.reason, "ghost-round-trip");
 
-  // A gesture that ended somewhere else keeps the Interval it already drew.
+  // A gesture that ended somewhere else keeps the Active Span it already drew.
   const displaced = settleGhostSequence(gesturing, {
     changed: true,
     anchor: 40,
@@ -290,103 +288,71 @@ function worldFingerprint(model) {
 }
 
 // ---------------------------------------------------------------------------
-// The whole shape: recall, reverse, sever, replay, retain
+// Historical settlement becomes the newest Trace occurrence
 // ---------------------------------------------------------------------------
 {
-  // The acceptance scenario in miniature. The reader traverses forward, recalls
-  // an earlier point, severs the present, then replays that point's successors
-  // knowing how the story ended -- and retains a Section entirely in the past
-  // without ever dropping a temporary Pin or remembering a timestamp.
-  const [A, B, C, D] = [30, 60, 90, 150];
-  let session = createSession({ duration: DURATION, guide: createGuide("shape") });
+  // A -> B -> C is chronological evidence. Settling a Ghost Candidate at B is
+  // an ordinary accepted movement C -> B, so the next gesture pivots at the
+  // newest B and reads C, then the old B, then A. No cross-gesture cursor is
+  // required to remember where the previous scan stopped.
+  const [A, B, C] = [30, 60, 90];
+  let session = createSession({ duration: DURATION, guide: createGuide("lifo") });
   let traversalTrace = createTraversalTrace(A);
   session = goTo(session, A, { operator: "timeline" }).session;
-  for (const [from, to] of [[A, B], [B, C], [C, D]]) {
+  for (const [from, to] of [[A, B], [B, C]]) {
     session = goTo(session, to, { operator: "timeline" }).session;
     traversalTrace = appendAtomicTraversal(traversalTrace, { from, to, cause: "go" }).traversalTrace;
   }
   const streamBefore = traversalTrace.records.length;
 
-  // Recall backward to A.
-  const frozenEnd = traversalTrace.records.length;
+  // Scan backward to B. The accepted Session and Trace stay untouched until
+  // settlement.
   let ghostRead = beginGhostRead(traversalTrace, {
-    current: D,
-    frozenStreamEnd: frozenEnd,
-    range: RANGE,
-    projection: projectionFor(session),
-    stepDistance: { backward: 5, forward: 5 }
-  });
-  const visited = [];
-  let gesturing = session;
-  for (const expected of [C, B, A]) {
-    const moved = moveGhostRead(traversalTrace, ghostRead, "backward");
-    assert.equal(moved.address, expected);
-    ghostRead = moved.read;
-    visited.push({ address: moved.address, sourcePosition: moved.cursor });
-    gesturing = ghostTraverse(gesturing, moved.address, {
-      anchor: D,
-      direction: "backward",
-      originResolution: session.model.neighborhood,
-      projection: projectionFor(session),
-      amend: true
-    }).session;
-  }
-  assert.equal(gesturing.model.neighborhood.C, A);
-  assert.equal(gesturing.model.activeSpan.start, A);
-  assert.equal(gesturing.model.activeSpan.end, D, "The Active Span reaches back to the Anchor.");
-
-  // Ghost moves the position in the existing stream. It does not append a
-  // special kind of traversal record.
-  assert.equal(gesturing.model.activeSpan.start, A);
-  assert.equal(gesturing.model.activeSpan.end, D,
-    "while the Session keeps the whole Anchor relation.");
-  assert.equal(traversalTrace.records.length, streamBefore,
-    "Ghost navigation does not manufacture a second kind of Trace occurrence.");
-
-  // Sever the present. Current stays; the one Trace position is untouched.
-  const severed = { ...gesturing, model: { ...gesturing.model, activeSpan: null } };
-  assert.equal(severed.model.neighborhood.C, A);
-
-  // Move forward from the same A position, then back again.
-  let resumed = beginGhostRead(traversalTrace, {
-    current: A,
-    continuationPosition: visited.at(-1).sourcePosition,
+    current: C,
     frozenStreamEnd: traversalTrace.records.length,
     range: RANGE,
     projection: projectionFor(session),
     stepDistance: { backward: 5, forward: 5 }
   });
-  const forward = moveGhostRead(traversalTrace, resumed, "forward");
-  assert.equal(forward.address, B,
-    "Ghosting forward follows the same stream position.");
-  const back = moveGhostRead(traversalTrace, forward.read, "backward");
-  assert.equal(back.address, A,
-    "and reversing returns through that exact stream without switching Ghost modes.");
-
-  const anchored = ghostTraverse(severed, forward.address, {
-    anchor: A,
-    direction: "forward",
-    originResolution: severed.model.neighborhood,
+  const moved = moveGhostRead(traversalTrace, ghostRead, "backward");
+  assert.equal(moved.address, B);
+  const gesturing = ghostTraverse(session, B, {
+    anchor: C,
+    direction: "backward",
+    originNeighborhood: session.model.neighborhood,
     projection: projectionFor(session),
     amend: true
-  });
-  assert.equal(anchored.changed, true);
-  assert.equal(anchored.session.model.activeSpan.start, A);
-  assert.equal(anchored.session.model.activeSpan.end, B,
-    "The new relation is anchored at the live occurrence of A, entirely earlier than D.");
+  }).session;
+  assert.equal(session.model.neighborhood.C, C,
+    "Ghost scan leaves accepted Current fixed.");
+  assert.equal(traversalTrace.records.length, streamBefore,
+    "and Ghost scan appends no evidence.");
 
-  // That Interval is ordinary, so retaining it is the ordinary save.
-  const retained = saveExtentAsSection(
-    anchored.session,
-    { start: anchored.session.model.activeSpan.start, end: anchored.session.model.activeSpan.end },
-    { label: "Recognised" }
-  );
-  assert.equal(retained.changed, true);
-  const section = retained.session.model.guide.sections.at(-1);
-  const pinAt = id => retained.session.model.guide.pins.find(pin => pin.id === id)?.t;
-  assert.equal(pinAt(section.startPinId), A);
-  assert.equal(pinAt(section.endPinId), B,
-    "An ordinary Section, made entirely of the past, with no special command.");
+  session = gesturing;
+  traversalTrace = appendAtomicTraversal(traversalTrace, {
+    from: C,
+    to: B,
+    cause: "ghost-traverse"
+  }).traversalTrace;
+  assert.equal(traversalTrace.records.length, streamBefore + 1,
+    "Historical settlement appends one ordinary movement occurrence.");
+
+  let nextRead = beginGhostRead(traversalTrace, {
+    current: B,
+    frozenStreamEnd: traversalTrace.records.length,
+    range: RANGE,
+    projection: projectionFor(session),
+    stepDistance: { backward: 5, forward: 5 }
+  });
+  const recalled = [];
+  for (const expected of [C, B, A]) {
+    const previous = moveGhostRead(traversalTrace, nextRead, "backward");
+    assert.equal(previous.address, expected);
+    recalled.push(previous.address);
+    nextRead = previous.read;
+  }
+  assert.deepEqual(recalled, [C, B, A],
+    "The newest accepted occurrence is the pivot for a true historical LIFO.");
 }
 
-console.log("Ghost tests passed: the semantic world survives a recall untouched, Focus and Range bound it, a held gesture is one Undo that returns to the Anchor, a round trip retains the extent it crossed, recall lands on recorded Addresses rather than recomputed ones, and severing then replaying anchors an ordinary Section entirely in the past.");
+console.log("Ghost tests passed: the semantic world survives a scan untouched, Focus and Range bound it, a held gesture is one Undo that returns to the Anchor, a round trip retains the extent it crossed, recall lands on recorded Addresses rather than recomputed ones, and historical settlement becomes the newest chronological occurrence.");

@@ -12,9 +12,7 @@ import {
   appendSequenceTraversal,
   appendObservedPassages,
   beginGhostRead,
-  moveGhostRead,
-  latestTracePositionAtAddress,
-  tracePositionIsValid
+  moveGhostRead
 } from "./traversal-trace.js";
 import { projectionForModel } from "./timeline-projection.js";
 import { createGuide, createSectionFromTimes } from "./guide.js";
@@ -49,6 +47,24 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     cursor = moved.read;
   }
   return { addresses: seen, read: cursor };
+}
+
+// A recalled encounter and a future proposal obey exactly the same scope.
+// Pointer and minimum-movement tolerances cannot expand a frozen Range.
+{
+  const trace = appendSequenceTraversal(createTraversalTrace(19.98), {
+    points: [19.98, 40, 80.02, 50], cause: "step"
+  }).traversalTrace;
+  const scan = read(trace, 50, {
+    range: { start: 20, end: 80 },
+    futureEntries: [{ address: 80.02 }, { address: 80 }, { address: 19.98 }, { address: 20 }]
+  });
+  assert.deepEqual(walk(trace, scan, "backward").addresses, [40]);
+  assert.deepEqual(walk(trace, scan, "forward").addresses, [80, 20]);
+  const oldest = walk(trace, scan, "backward").read;
+  assert.equal(moveGhostRead(trace, oldest, "backward").reason, "range-blocked");
+  const latest = walk(trace, scan, "forward").read;
+  assert.equal(moveGhostRead(trace, latest, "forward").reason, "stream-end");
 }
 
 // ---------------------------------------------------------------------------
@@ -109,7 +125,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   assert.deepEqual(backward.addresses, [25, 40, 10],
     "Ghosting backward reverses the reader's own path, whichever way source time runs.");
 
-  const forward = walk(traversalTrace, read(traversalTrace, 10, { continuationPosition: null }), "forward");
+  const forward = walk(traversalTrace, read(traversalTrace, 10), "forward");
   assert.deepEqual(forward.addresses, [40, 25, 70],
     "and forward replays it in the order it happened.");
 
@@ -230,7 +246,78 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     "Expanded ground yields finer recall; the same wheel notch covers less source time.");
 }
 
+// Long watches must stay reachable all the way to the last full quantum.
+// Read both extremes and a pivot in the middle without materializing the grid.
+{
+  const end = 12 * 3600 + 0.125;
+  const range = { start: 0, end };
+  const projection = projectionForModel({ duration: end, range });
+  const trace = appendObservedPassages(createTraversalTrace(), {
+    spans: [{ from: 0, to: end }]
+  }).traversalTrace;
+  const scan = read(trace, end, { projection, range, stepDistance: reach(0.25) });
+  assert.equal(scan.positions.length, 172802);
+  assert.equal(scan.index, 172801);
+  assert.deepEqual(walk(trace, scan, "backward", 3).addresses, [43200, 43199.75, 43199.5]);
+  const middle = read(trace, 21600, { projection, range, stepDistance: reach(0.25) });
+  assert.equal(middle.index, 86400);
+  assert.equal(moveGhostRead(trace, middle, "forward").address, 21600.25);
+  assert.equal(moveGhostRead(trace, middle, "backward").address, 21599.75);
+}
+
+// Compare the compact read with a literal Step grid. The two nested 4×
+// Sections put multiple grid points inside one source tolerance. On leaving
+// dense ground the grid must keep the phase set at the watched boundary.
+{
+  const guide = createGuide("passage");
+  for (const [a, b, weighting] of [[7, 32, 4], [12, 19, 4], [15, 23, 1.25], [31, 37, 0.5]]) {
+    createSectionFromTimes(guide, a, b, { weighting });
+  }
+  const range = { start: 3.125, end: 39.875 };
+  const projection = projectionForModel({ duration: 40, range, guide });
+  const stepDistance = { forward: 0.275, backward: 0.25 };
+  for (const sign of [1, -1]) {
+    const first = sign > 0 ? range.start : range.end;
+    const last = sign > 0 ? range.end : range.start;
+    const trace = appendObservedPassages(createTraversalTrace(), {
+      spans: [{ from: sign > 0 ? 0 : 40, to: sign > 0 ? 40 : 0 }]
+    }).traversalTrace;
+    const scan = read(trace, last, { range, projection, stepDistance });
+    const expected = [first];
+    const distance = sign > 0 ? stepDistance.forward : stepDistance.backward;
+    const origin = projection.sourceToTimeline(first);
+    for (let i = 1; i * distance < projection.timelineDistance(first, last); i += 1) {
+      const address = projection.timelineToSource(origin + sign * i * distance);
+      if (Math.abs(address - last) <= 0.04 + 1e-10) break;
+      if (Math.abs(address - expected.at(-1)) > 0.04 + 1e-10) expected.push(address);
+    }
+    expected.push(last);
+    assert.equal(scan.positions.length, expected.length);
+    const actual = walk(trace, scan, "backward", expected.length).addresses;
+    assert.equal(actual.length, expected.length - 1);
+    actual.forEach((address, i) => assert.ok(Math.abs(address - expected.at(-2 - i)) < 1e-9));
+  }
+}
+
 // ---------------------------------------------------------------------------
+// A tiny focused passage beside a large prefix uses its own Step grid.
+// Compression cannot turn a full viewing into just two boundary visits.
+{
+  const guide = createGuide("compressed");
+  for (let i = 0; i < 16; i++) {
+    createSectionFromTimes(guide, 41600 + i, 42400 - i, { weighting: 0.125 });
+  }
+  const range = { start: 41995, end: 42005 };
+  const projection = projectionForModel({ duration: 43200, range, guide, focus: {} });
+  for (const [from, to] of [[range.start, range.end], [range.end, range.start]]) {
+    const trace = appendObservedPassages(createTraversalTrace(), { spans: [{ from, to }] }).traversalTrace;
+    const scan = read(trace, to, { projection, range, stepDistance: reach(projection.viewSpan / 16) });
+    assert.equal(scan.positions.length, 17);
+    assert.equal(scan.positions.at(8).address, 42000);
+    assert.equal(scan.positions.at(1).address, from + (to - from) / 16);
+  }
+}
+
 // The active Range is the world Ghost is in
 // ---------------------------------------------------------------------------
 {
@@ -251,7 +338,11 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   const { addresses } = walk(traversalTrace, ghostRead, "backward");
   assert.deepEqual(addresses, [30, 10],
     "An Address outside the active Range is unavailable, not approximated.");
-  assert.equal(ghostRead.blocked, true, "and the gesture can say why it stopped.");
+  for (const direction of ["backward", "forward"]) {
+    const edge = walk(traversalTrace, ghostRead, direction).read;
+    assert.equal(moveGhostRead(traversalTrace, edge, direction).reason, "stream-end",
+      "A skipped middle occurrence does not obscure either end.");
+  }
 
   // A span is clipped to what the Range still contains.
   let spanning = createTraversalTrace(80);
@@ -268,6 +359,16 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   const inside = walk(spanning, clipped, "forward");
   assert.equal(inside.addresses.at(-1), 100, "A watched span stops at the edge of the Range.");
   assert.ok(inside.addresses.every(address => address <= 100 + 1e-9));
+  assert.equal(moveGhostRead(spanning, inside.read, "forward").reason, "range-blocked");
+}
+
+{
+  const trace = appendAtomicTraversal(createTraversalTrace(20), { from: 20, to: 30 }).traversalTrace;
+  const anchor = read(trace, 55, { futureEntries: [{ id: "future", address: 90 }] });
+  const past = walk(trace, anchor, "backward");
+  assert.deepEqual(past.addresses, [30, 20]);
+  assert.deepEqual(walk(trace, past.read, "forward").addresses, [30, 55, 90]);
+  assert.equal(trace.records.length, 1, "An Anchor is not traversal evidence.");
 }
 
 // ---------------------------------------------------------------------------
@@ -292,7 +393,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     projection: neutralProjection,
     stepDistance: reach(5)
   });
-  assert.equal(frozen.positions.some(position => position.address === 90), false,
+  assert.equal([...frozen.positions].some(position => position.address === 90), false,
     "A record appended after the boundary is invisible to the gesture.");
   const { addresses } = walk(grown, frozen, "backward");
   assert.deepEqual(addresses, [20, 10, 0],
@@ -306,44 +407,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     projection: neutralProjection,
     stepDistance: reach(5)
   });
-  assert.equal(unfrozen.positions.some(position => position.address === 90), true);
-}
-
-// ---------------------------------------------------------------------------
-// Cursor validity
-// ---------------------------------------------------------------------------
-{
-  let traversalTrace = createTraversalTrace(0);
-  traversalTrace = appendAtomicTraversal(traversalTrace, { from: 0, to: 50, cause: "go" }).traversalTrace;
-  traversalTrace = appendObservedPassages(traversalTrace, {
-    spans: [{ from: 50, to: 90 }],
-    cause: "playback"
-  }).traversalTrace;
-  const [jump, span] = traversalTrace.records;
-
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: jump.id, unitIndex: 0, address: 50 }, {}), true);
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: jump.id, unitIndex: 0, address: 25 }, {}), false,
-    "A jump was never occupied between its endpoints.");
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 70 }, {}), true,
-    "A watched span was occupied throughout.");
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 120 }, {}), false);
-  assert.equal(tracePositionIsValid(traversalTrace, { recordId: 999, unitIndex: 0, address: 50 }, {}), false);
-  assert.equal(tracePositionIsValid(traversalTrace, null, {}), false);
-  assert.equal(
-    tracePositionIsValid(traversalTrace, { recordId: span.id, unitIndex: 0, address: 70 }, { range: { start: 0, end: 60 } }),
-    false,
-    "A cursor the active Range excludes is not usable in this world."
-  );
-
-  assert.equal(
-    latestTracePositionAtAddress(traversalTrace, 50, { range: RANGE, projection: neutralProjection, stepDistance: reach(5) }) >= 0,
-    true
-  );
-  assert.equal(
-    latestTracePositionAtAddress(traversalTrace, 12.5, { range: RANGE, projection: neutralProjection, stepDistance: reach(5) }),
-    -1,
-    "An Address the reader never occupied has no occurrence."
-  );
+  assert.equal([...unfrozen.positions].some(position => position.address === 90), true);
 }
 
 // ---------------------------------------------------------------------------
@@ -372,7 +436,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     futureEntries: futures
   });
   assert.deepEqual(
-    stream.positions.map(position => position.address),
+    Array.from(stream.positions, position => position.address),
     [A, B, C, D, 70, 90],
     "Ripple endpoints are appended after the current Trace without becoming a second reader."
   );
@@ -391,59 +455,5 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   assert.equal(futureAgain.address, 70,
     "and can cross from recorded traversal into Ripple future again without switching modes.");
 }
-
-// A resume cursor describes where the reader is standing
-{
-  let traversalTrace = createTraversalTrace(0);
-  for (const [from, to] of [[0, 10], [10, 20]]) {
-    traversalTrace = appendAtomicTraversal(traversalTrace, { from, to, cause: "go" }).traversalTrace;
-  }
-  const cursor = { recordId: traversalTrace.records[0].id, unitIndex: 0, address: 10 };
-  assert.equal(tracePositionIsValid(traversalTrace, cursor, { current: 10 }), true);
-  assert.equal(tracePositionIsValid(traversalTrace, cursor, { current: 20 }), false,
-    "A reader who has moved on is no longer standing in the moment it describes.");
-
-  // The whole matrix, because a cursor is an offer to replay history and every
-  // way it can go stale is a way to replay somebody else's. Each of these is a
-  // separate reason, and none of them is covered by the others.
-  const sequence = appendSequenceTraversal(traversalTrace, {
-    points: [20, 30, 25],
-    cause: "step-sequence"
-  }).traversalTrace;
-  const sequenceId = sequence.records.at(-1).id;
-  // The two malformed Addresses are aimed at real records whose arithmetic
-  // would otherwise accept them: `null` coerces to 0, which the 0 -> 10 jump
-  // genuinely has an endpoint at, and "30" coerces to 30, which the sequence
-  // genuinely reaches. Only an Address that is a number gets that far.
-  for (const [label, candidate, options] of [
-    ["a cursor with no Address at all",
-      { recordId: traversalTrace.records[0].id, unitIndex: 0, address: null }, {}],
-    ["an Address that is not a number",
-      { recordId: sequenceId, unitIndex: 0, address: "30" }, {}],
-    ["a record the ledger never held", { recordId: 4096, unitIndex: 0, address: 10 }, {}],
-    ["a unit index past the end of its record", { recordId: sequenceId, unitIndex: 7, address: 30 }, {}],
-    ["an Address belonging to a different unit of the same record",
-      { recordId: sequenceId, unitIndex: 0, address: 25 }, {}],
-    ["an Address the active Range excludes",
-      { recordId: sequenceId, unitIndex: 0, address: 30 }, { range: { start: 0, end: 22 } }],
-    ["a reader standing somewhere else",
-      { recordId: sequenceId, unitIndex: 0, address: 30 }, { current: 25 }]
-  ]) {
-    assert.equal(tracePositionIsValid(sequence, candidate, options), false,
-      `A resume cursor is refused for ${label}.`);
-  }
-
-  // And the same cursor, with nothing wrong with it, is accepted -- so the
-  // matrix above is measuring the reasons and not a blanket refusal.
-  assert.equal(
-    tracePositionIsValid(sequence, { recordId: sequenceId, unitIndex: 0, address: 30 }, {
-      current: 30,
-      range: { start: 0, end: 100 }
-    }),
-    true,
-    "A cursor with none of those faults still resumes."
-  );
-}
-
 
 console.log("Traversal Trace tests passed: recorded movement keeps reversals, direction is independent of source order, shared endpoints are one position, watched spans follow the frozen Step law and active Range, and Ripple futures extend the same bidirectional frozen stream.");

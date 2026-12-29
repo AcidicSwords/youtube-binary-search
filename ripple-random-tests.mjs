@@ -7,8 +7,7 @@ import {
   availableTraversalProspects,
   clearTraversalProspects,
   consumeTraversalProspect,
-  createTraversalProspects,
-  removeRippleProspects
+  createTraversalProspects
 } from "./traversal-prospects.js";
 import { createSession, goTo } from "./session.js";
 import {
@@ -33,7 +32,7 @@ let frozenReads = 0;
 let successfulConsumes = 0;
 
 for (let operation = 0; operation < 20_000; operation += 1) {
-  const choice = integer(7);
+  const choice = integer(6);
   if (choice <= 2) {
     const start = address();
     const end = random() < 0.12 ? start : address();
@@ -64,11 +63,6 @@ for (let operation = 0; operation < 20_000; operation += 1) {
       assert.equal(prospects.entries.some(entry => entry.id === id), false);
     }
   } else if (choice === 4) {
-    const entry = prospects.entries[integer(Math.max(1, prospects.entries.length))];
-    const rippleId = entry && random() < 0.8 ? entry.rippleId : `missing-${operation}`;
-    const removed = removeRippleProspects(prospects, rippleId);
-    if (removed.changed) prospects = removed.state;
-  } else if (choice === 5) {
     const first = address();
     const second = address();
     const range = { start: Math.min(first, second), end: Math.max(first, second) };
@@ -89,7 +83,7 @@ for (let operation = 0; operation < 20_000; operation += 1) {
       end: address()
     });
     prospects = appended.state;
-    const frozenReadableIds = read.positions
+    const frozenReadableIds = [...read.positions]
       .filter(position => position.streamKind === "future")
       .map(position => position.prospect.id);
     const walked = [];

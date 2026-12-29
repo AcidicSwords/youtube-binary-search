@@ -1,9 +1,10 @@
 /* Panoramic physical projection of Step Backward | Current | Step Forward. */
 .panorama {
-  --panorama-gap: clamp(7px, 0.72vw, 12px);
+  --panorama-gap: clamp(6px, .55vw, 10px);
   display: grid;
   grid-template-areas: "tail center lead";
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  /* Size the same composition to the viewer, with or without the rail. */
+  grid-template-columns: minmax(0, 1fr) minmax(clamp(15.5rem, 41cqw, 340px), 1.26fr) minmax(0, 1fr);
   gap: var(--panorama-gap);
   align-items: center;
   padding: var(--panorama-gap);
@@ -18,18 +19,14 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: 9px;
   background: #05070a;
 }
 
 .panorama-pane-center {
   grid-area: center;
   border-color: var(--line-strong);
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
-}
-
-.panorama-pane-side {
-  opacity: 0.96;
+  box-shadow: 0 5px 22px rgba(0, 0, 0, .24);
 }
 
 .tail-pane { grid-area: tail; }
@@ -45,18 +42,15 @@
   text-align: right;
 }
 
-.panorama-pane-side .player-wrap {
-  filter: saturate(0.88) brightness(0.88);
-  transition: filter 120ms ease;
-}
-
-.panorama-pane-side:hover .player-wrap,
-.panorama-pane-side:focus-within .player-wrap {
-  filter: saturate(0.98) brightness(0.98);
-}
-
+/* The same image must have the same color in all three panes. Use the
+   surrounding edge to distinguish an actionable side. */
 .side-player-surface {
   cursor: pointer;
+}
+
+.panorama-pane-side:has(.side-player-surface[aria-disabled="false"]:hover),
+.panorama-pane-side:focus-within {
+  border-color: var(--accent);
 }
 
 .side-player-surface iframe {
@@ -70,40 +64,33 @@
 
 .side-player-surface[aria-disabled="true"] {
   cursor: default;
-  filter: saturate(0.7);
-  opacity: 0.72;
 }
 
 .panorama-pane-bar {
   position: relative;
-  /* This bar creates a stacking context, so its Tune popover is capped by this
-     value rather than by its own z-index. It must therefore out-rank
-     .center-transport-surface (z-index 8) or that full-bleed play/pause surface
-     paints over the popover and swallows every click meant for its inputs. */
   z-index: 9;
   display: flex;
-  height: 54px;
-  min-height: 54px;
+  height: 50px;
+  min-height: 50px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 6px 5px 9px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--line);
   background: #0d131b;
 }
 
 .pane-identity {
-  display: flex;
+  display: grid;
   min-width: 0;
-  align-items: baseline;
-  gap: 7px;
+  gap: 3px;
 }
 
 .panorama-pane-role {
   flex: 0 0 auto;
-  color: var(--text);
-  font-size: 0.66rem;
-  font-weight: 760;
+  color: var(--muted);
+  font-size: .66rem;
+  font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
@@ -111,10 +98,26 @@
 .panorama-pane-meta {
   min-width: 0;
   overflow: hidden;
-  color: #c0cad6;
-  font: 600 0.63rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #f0f5fc;
+  font: 600 .875rem/1.15 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Reserve timecode width so the central readout does not jump when the
+   clock crosses an integer second or an hour boundary. */
+.center-bar { container: center-bar / inline-size; }
+.center-bar .panorama-pane-meta { width: 11ch; }
+.panorama:not(.is-preview) .panorama-pane-side .panorama-pane-meta {
+  color: rgb(var(--panorama-rgb));
+}
+.panorama:not(.is-preview) .center-bar .panorama-pane-meta { color: var(--accent-strong); }
+
+/* Make the recovery instruction legible even beside a collapse control. */
+.panorama-pane-side:has(.is-unavailable) .panorama-pane-meta {
+  font: 500 .68rem/1.16 system-ui, sans-serif;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .pane-collapse,
@@ -146,15 +149,16 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
   padding: 0 8px;
-  font-size: 0.67rem;
+  font-size: 0.72rem;
 }
 
 .panorama-visibility-toggle span:last-child { color: var(--muted); }
 .panorama-visibility-toggle[aria-pressed="true"] { border-color: rgba(121, 168, 255, 0.62); }
 
 .panorama-pane .player-wrap {
-  min-height: 200px;
+  min-width: 0;
   aspect-ratio: 16 / 9;
 }
 
@@ -170,90 +174,118 @@
   border-top: 1px solid var(--line);
   background: #0b1119;
 }
+.panorama-pane-side .pane-panorama-controls { container: offset / inline-size; }
 
 .panorama-state-readout {
   display: grid;
-  min-width: 0;
-  gap: 3px;
   align-content: center;
-  padding: 5px 7px;
-  border: 1px solid rgba(116, 134, 157, 0.42);
-  border-radius: 7px;
+  justify-items: center;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  container: frame-summary / inline-size;
   color: var(--muted);
-  background: #101722;
-  font-size: 0.62rem;
+  text-align: center;
+  line-height: 1.18;
+}
+
+.panorama-state-readout strong {
+  font-size: .8rem;
+  font-weight: 660;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.panorama-state-readout small {
+  font-size: .67rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.panorama.is-preview .panorama-state-readout small { display: none; }
+
+@container frame-summary (max-width: 218px) {
+  .panorama-state-readout small { display: none; }
+  .panorama:not(.is-preview) #panorama-transport-state::after {
+    content: attr(data-rate);
+    display: block;
+    color: var(--muted);
+    font-size: .7rem;
+    font-weight: 500;
+  }
+}
+
+@container center-bar (max-width: 298px) {
+  .panorama-pane-meta { font-size: .765rem; }
+}
+@container center-bar (max-width: 328px) {
+  .panorama-visibility-toggle {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    padding-inline: 4px;
+    line-height: 1.1;
+  }
+  .panorama-state-readout strong { font-size: .69rem; }
+}
+
+.center-panorama-controls {
+  container: transport / inline-size;
+  gap: 6px;
 }
 
 .panorama-mode-toggle {
   display: flex;
-  width: min(100%, 210px);
+  width: min(100%, 21rem);
   min-width: 0;
   height: 34px;
   min-height: 34px;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 10px;
   padding: 4px 8px;
-  text-align: center;
+  font-weight: 650;
+  font-size: .77rem;
+  font-variant-numeric: tabular-nums;
+  border-color: rgb(var(--panorama-rgb) / .54);
+  background: rgb(var(--panorama-rgb) / .1);
 }
 
-.panorama-mode-toggle > span,
-.panorama-mode-toggle > small {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.panorama-mode-toggle small {
+  color: #c3d2e8;
+  font: 540 .755rem/1.22 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.panorama-mode-toggle > span {
-  flex: 1 1 0;
+@container transport (max-width: 355px) {
+  .panorama-mode-toggle {
+    flex-direction: column;
+    gap: 0;
+    padding-block: 1px;
+    line-height: 1.2;
+  }
 }
 
-.panorama-mode-toggle > small {
-  flex: 1 1 0;
+.panorama-mode-toggle[aria-pressed="true"] {
+  border-color: rgb(var(--panorama-rgb) / .85);
+  background: rgb(var(--panorama-rgb) / .16);
 }
 
-.panorama-mode-toggle {
-  border-color: rgba(159, 217, 184, 0.48);
-  background: rgba(159, 217, 184, 0.08);
-}
-
-.panorama-mode-toggle[aria-pressed="false"] {
-  border-color: rgba(121, 168, 255, 0.52);
-  background: rgba(121, 168, 255, 0.08);
-}
-
-.panorama-mode-toggle small,
-.panorama-state-readout small {
-  overflow: hidden;
+/* A fixed Frame describes its extent. Only a running cycle offers Freeze. */
+.panorama.is-preview .panorama-mode-toggle:disabled,
+.panorama.is-suspended .panorama-mode-toggle:disabled {
+  border-color: transparent;
+  background: transparent;
   color: var(--muted);
-  font-size: 0.62rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: 1;
+  cursor: default;
 }
+
+.panorama.is-preview .panorama-mode-toggle small { color: var(--text); }
 
 .side-player-surface.is-step-frozen {
   border-color: rgba(121, 168, 255, 0.92);
   background: rgba(121, 168, 255, 0.18);
   box-shadow: inset 0 0 0 1px rgba(121, 168, 255, 0.34);
-}
-
-.panorama-state-readout strong {
-  color: var(--text);
-  font-size: 0.82rem;
-}
-
-.center-panorama-summary {
-  display: flex;
-  min-width: 0;
-  min-height: var(--compact-control-height);
-  align-items: center;
-  gap: 6px;
-  padding: 3px 7px;
-}
-
-.center-panorama-summary small {
-  max-width: clamp(120px, 18vw, 260px);
 }
 
 .panorama-pane-restore {
@@ -281,9 +313,11 @@
   grid-template-areas: "center";
   grid-template-columns: minmax(0, 1fr);
 }
-.panorama.panorama-off .panorama-pane-side { display: none; }
+.panorama.panorama-off .panorama-pane-side,
+.panorama.panorama-off .center-panorama-controls { display: none; }
 .panorama.panorama-off .panorama-pane-center {
-  width: min(1100px, 100%);
+  /* Keep the Timeline in sight on a short screen while preserving 16:9. */
+  width: min(100%, clamp(400px, (100svh - 440px) * 16 / 9, 1100px));
   justify-self: center;
 }
 
@@ -297,32 +331,17 @@
   grid-template-columns: 48px minmax(0, 1fr) 48px;
 }
 
-.panorama.is-suspended .panorama-pane-side .player-wrap {
-  filter: grayscale(0.4) brightness(0.58);
+.panorama.is-suspended:not(.is-preview) .panorama-pane-side .player-wrap,
+.panorama .panorama-pane-side .side-player-surface.is-unavailable {
+  opacity: .42;
 }
 
-.panorama.is-preview .panorama-pane-side .player-wrap {
-  filter: saturate(0.95) brightness(0.95);
+@container viewer (540px < width <= 720px) {
+  .panorama-pane-side .panorama-pane-bar { padding-inline: 3px; gap: 4px; }
+  .panorama-pane-side .panorama-pane-meta { font-size: .68rem; }
 }
 
-@container (max-width: 1440px) {
-  .center-panorama-summary small { max-width: 150px; }
-}
-
-@media (min-width: 1240px) {
-  .panorama:not(.panorama-off) {
-    grid-template-columns:
-      minmax(220px, 0.96fr)
-      minmax(340px, 1.08fr)
-      minmax(220px, 0.96fr);
-  }
-
-  .panorama-pane-side .player-wrap {
-    min-height: 0;
-  }
-}
-
-@container (max-width: 860px) {
+@container viewer (max-width: 540px) {
   .panorama:not(.panorama-off) {
     grid-template-areas:
       "center center"
@@ -351,27 +370,50 @@
   }
 
   .panorama-pane.is-collapsed { min-height: 64px; }
-  .panorama-pane-restore { writing-mode: horizontal-tb; }
+  .panorama-pane-restore { writing-mode: horizontal-tb; flex-direction: column; }
 }
 
 @container (max-width: 680px) {
-  .panorama:not(.tail-collapsed):not(.lead-collapsed):not(.panorama-off),
-  .panorama.tail-collapsed:not(.lead-collapsed):not(.panorama-off),
-  .panorama.lead-collapsed:not(.tail-collapsed):not(.panorama-off),
-  .panorama.tail-collapsed.lead-collapsed:not(.panorama-off) {
-    grid-template-areas:
-      "center"
-      "tail"
-      "lead";
-    grid-template-columns: minmax(0, 1fr);
-    gap: 7px;
-    padding: 7px;
+  .panorama { --panorama-gap: 7px; }
+}
+
+/* The two directions remain a pair even on a phone. Keep the active
+   picture above them, with the two offsets on the same baseline. */
+@container viewer (max-width: 480px) {
+  .panorama {
+    --panorama-gap: 5px;
+  }
+  .panorama-pane-bar { padding-inline: 6px; }
+  .panorama-pane-side .panorama-pane-meta { font-size: .72rem; }
+  .panorama-pane-side .pane-panorama-controls {
+    height: 33px;
+    min-height: 33px;
+    padding-inline: 3px;
+  }
+  .panorama-pane-side .panorama-pane-bar { gap: 3px; }
+}
+
+@media (max-width: 900px) {
+  .panorama-off .panorama-pane-center { width: 100%; }
+  .reader-column:not(.awaiting-video) .panorama-off + .status {
+    height: calc(3lh + 13px);
+  }
+}
+
+@media (max-width: 900px) and (min-height: 40rem) {
+  .panorama-off .center-player-wrap {
+    max-height: max(200px, 100svh - 36.25rem);
   }
 
-  .panorama-pane-side .player-wrap { min-height: 200px; aspect-ratio: auto; }
-  .panorama-pane-bar { min-height: 50px; }
-  .panorama-pane-meta { font-size: 0.59rem; }
-  .center-panorama-summary small { display: none; }
+  /* Leave the square, two control rows, status and one half-width 16:9
+     row in view on short phones. Center stays at least as tall as a side. */
+  @media (pointer: coarse) {
+    @container viewer (max-width: 540px) {
+      .panorama:not(.panorama-off, .tail-collapsed, .lead-collapsed) .center-player-wrap {
+        max-height: max(7rem, 28cqw, 100svh - 32.5rem - 28cqw);
+      }
+    }
+  }
 }
 
 @media (pointer: coarse) {
@@ -390,64 +432,149 @@
     min-height: calc(var(--touch) + 12px);
   }
   .pane-collapse { width: var(--touch); }
+
+  @container viewer (max-width: 540px) {
+    /* All three pictures start below their controls. Keep the same slot
+       for a Frame's extent, Freeze and Stretch, including during Play. */
+    .panorama:not(.panorama-off) .panorama-pane-center {
+      grid-template-columns: minmax(0, 1fr) minmax(8rem, 1.1fr) 4.25rem;
+      grid-template-rows: 29px 23px auto;
+      align-items: center;
+      background: #0d131b;
+    }
+    .panorama:not(.panorama-off) .center-bar,
+    .panorama:not(.panorama-off) .center-bar-actions { display: contents; }
+    .panorama:not(.panorama-off) .center-bar .pane-identity {
+      display: flex;
+      grid-area: 1 / 1;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding-top: 3px;
+    }
+    .panorama:not(.panorama-off) .center-bar .panorama-pane-meta {
+      width: auto;
+      font-size: .785rem;
+    }
+    .panorama:not(.panorama-off) .center-panorama-summary {
+      grid-area: 2 / 1;
+      padding-bottom: 5px;
+      line-height: 1.05;
+    }
+    .panorama:not(.panorama-off) .center-panorama-summary strong { font-size: .69rem; }
+    .panorama:not(.panorama-off) .center-panorama-summary small { display: none; }
+    .panorama:not(.panorama-off, .is-preview) #panorama-transport-state::after {
+      display: inline;
+      content: " " attr(data-rate);
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .panorama:not(.panorama-off) .panorama-visibility-toggle {
+      grid-area: 1 / 3 / span 2;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0;
+      margin-inline-end: 2px;
+      padding-inline: 3px;
+      font-size: .71rem;
+    }
+    .panorama:not(.panorama-off) .center-player-wrap { grid-area: 3 / 1 / auto / -1; }
+    .panorama:not(.panorama-off) .center-panorama-controls {
+      grid-area: 1 / 2 / span 2;
+      padding-inline: 2px;
+      border: 0;
+      background: transparent;
+    }
+    .panorama-mode-toggle { padding-inline: 0; font-size: .75rem; }
+    .panorama-mode-toggle small { min-width: 0; font-size: .675rem; line-height: 1.14; text-wrap: balance; }
+
+    .panorama:not(.panorama-off) .panorama-pane-bar,
+    .panorama:not(.panorama-off) .center-panorama-controls {
+      height: calc(var(--touch) + 4px);
+      min-height: calc(var(--touch) + 4px);
+      padding-block: 1px;
+    }
+    /* Two lines beside the collapse button. Keep the whole picture below
+       the time, with the seam between the readout and the image. */
+    .panorama-pane-side {
+      grid-template-rows: calc(var(--touch) + 4px) auto;
+    }
+    .panorama-pane-side .panorama-pane-bar {
+      grid-area: 1 / 1;
+      z-index: auto;
+      padding-inline: 3px;
+    }
+    .panorama-pane-side .pane-identity {
+      display: flex;
+      align-self: flex-start;
+      align-items: baseline;
+      gap: 5px;
+      padding: 6px 2px 0;
+    }
+    .panorama-pane-side .pane-panorama-controls {
+      grid-area: 1 / 1;
+      place-self: end start;
+      width: calc(100% - var(--touch) - 8px);
+      height: 27px;
+      min-height: 0;
+      justify-content: start;
+      border: 0;
+      background: transparent;
+      padding: 0 2px 3px 5px;
+      pointer-events: none;
+    }
+    .lead-pane .pane-panorama-controls {
+      justify-self: end;
+      justify-content: end;
+      padding-inline: 2px 5px;
+    }
+    .panorama-pane-side .player-wrap { grid-area: 2 / 1; }
+    .panorama-pane-side:has(.is-unavailable) .pane-identity {
+      display: grid;
+      padding-block: 0;
+      align-self: center;
+      gap: 2px;
+    }
+    .panorama:not(.panorama-off) + .status {
+      height: calc(2lh + 7px);
+      padding-block: 3px;
+    }
+  }
+
+  @container viewer (max-width: 370px) {
+    .panorama:not(.panorama-off) .center-bar .pane-identity,
+    .panorama-pane-side:not(:has(.is-unavailable)) .pane-identity {
+      display: grid;
+      gap: 1px;
+      padding: 3px 1px 0;
+      line-height: 1.1;
+    }
+    .panorama:not(.panorama-off) .center-bar .pane-identity { justify-items: center; }
+    .panorama:not(.panorama-off) .center-panorama-summary { padding: 0; }
+    .panorama-pane-side .pane-panorama-controls {
+      width: calc(100% - var(--touch) - 4px);
+      height: 21px;
+      padding: 0 1px 0 4px;
+    }
+    .lead-pane .pane-panorama-controls { padding-inline: 1px 4px; }
+  }
 }
 
-
-/* Directional Panorama transitions.
-
-   Every committed movement produces one transition from the currently displayed
-   Frame to the next, and the semantic commit never waits for it: Session has
-   already changed when these classes appear.
-
-   The chapter is opacity only. Translating the panes read as a shake rather than as
-   travel — three iframes cannot be reparented, so nothing can actually slide
-   between roles, and the movement bought nothing for the jitter it cost. What
-   remains is the one thing the roles genuinely differ in: on forward traversal
-   the trailing pane has just received the address Center was showing, so it is
-   already settled, while the leading pane is receiving material that was not
-   previously visible and rises into place. */
-/* Kept equal to PANORAMA_TRANSITION_MS in panorama.js, which clears the class. */
-.panorama { --panorama-transition-ms: 260ms; }
-
-.panorama.is-traversing-forward .panorama-pane,
-.panorama.is-traversing-backward .panorama-pane {
-  animation-duration: var(--panorama-transition-ms);
-  animation-timing-function: ease-out;
-  animation-fill-mode: both;
+/* A short emphasis arrives on the newly exposed side. Leave all three
+   pictures intact for comparison, including during a quick reversal. */
+.panorama.is-traversing-forward .lead-pane .panorama-pane-bar,
+.panorama.is-traversing-backward .tail-pane .panorama-pane-bar {
+  animation: panorama-arrival 180ms ease-out;
 }
-
-.panorama.is-traversing-forward .tail-pane,
-.panorama.is-traversing-backward .lead-pane {
-  animation-name: panorama-role-settled;
-}
-
-.panorama.is-traversing-forward .panorama-pane-center,
-.panorama.is-traversing-backward .panorama-pane-center {
-  animation-name: panorama-role-center;
-}
-
-.panorama.is-traversing-forward .lead-pane,
-.panorama.is-traversing-backward .tail-pane {
-  animation-name: panorama-role-arriving;
-}
-
-@keyframes panorama-role-settled {
-  from { opacity: 1; }
-  to { opacity: 0.96; }
-}
-@keyframes panorama-role-center {
-  from { opacity: 0.82; }
-  to { opacity: 1; }
-}
-@keyframes panorama-role-arriving {
-  from { opacity: 0.55; }
-  to { opacity: 1; }
+@keyframes panorama-arrival {
+  from { background: #223550; box-shadow: inset 0 -2px var(--accent); }
 }
 
 /* The Panorama cycles between its inner and outer offsets during ordinary
    playback. The marker is informational; the relation itself is physical. */
-.panorama.is-cycling .center-panorama-summary strong {
-  color: var(--accent, #79a8ff);
+.panorama.is-cycling .center-panorama-summary strong,
+.panorama[data-phase="frozen"]:not(.is-preview) .center-panorama-summary strong {
+  color: rgb(var(--panorama-rgb));
 }
 
 .panorama-side-state {
@@ -457,28 +584,54 @@
   justify-content: center;
   gap: 6px;
   margin: 0;
-  padding: 3px 7px;
-  color: var(--muted);
-  font-size: 0.66rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  padding: 0;
+  color: var(--text);
+  font-size: 0.77rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.panorama-side-state > span { font-weight: 720; }
+.panorama-side-state small:not(.pane-bounds) { font-variant-numeric: tabular-nums; }
+
+@container offset (min-width: 135px) {
+  .panorama:not(.is-preview) .panorama-side-state:has(.pane-bounds:not(:empty)) {
+    display: grid;
+    grid-template-columns: 6ch 6ch auto;
+    gap: 9px;
+    text-align: center;
+  }
+  .panorama-side-state:has(.pane-bounds:not(:empty)) > span { text-align: right; }
 }
 
 .panorama-side-state small {
   overflow: hidden;
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 0.62rem;
+  color: #dae5ef;
+  font-weight: 540;
+  font-size: inherit;
   text-overflow: ellipsis;
-  text-transform: none;
-  white-space: nowrap;
+}
+.panorama-side-state .pane-bounds { color: var(--muted); }
+.panorama-side-state :empty { display: none; }
+
+@container offset (max-width: 215px) {
+  .pane-bounds { display: none; }
+  .panorama-side-state { font-size: .73rem; gap: 4px; }
+}
+@container offset (max-width: 128px) {
+  .panorama-side-state { font-size: .6875rem; }
+}
+@container offset (max-width: 102px) {
+  .panorama.is-preview .panorama-side-state span { display: none; }
+  .panorama-side-state { font-size-adjust: ch-width .58; }
 }
 
 
 /* Reduced motion settles directly on the resulting Frame. The controller also
    stops emitting the directional classes, so this is a second guarantee. */
 @media (prefers-reduced-motion: reduce) {
-  .panorama.is-traversing-forward .panorama-pane,
-  .panorama.is-traversing-backward .panorama-pane {
+  .panorama.is-traversing-forward .lead-pane .panorama-pane-bar,
+  .panorama.is-traversing-backward .tail-pane .panorama-pane-bar {
     animation: none;
   }
 }

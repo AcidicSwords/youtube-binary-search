@@ -3,14 +3,16 @@
 // Panorama Frame placement, the slideshow transition lifecycle, the cycling runtime, boundary
 // synchronization, Freeze, and stale-event rejection. It imports neither operator arithmetic nor
 // Guide topology.
+import { setProperty, setAttribute } from "./dom.js";
 import { EPSILON, clamp } from "./range-geometry.js";
-import { playbackAllowsPanorama } from "./transport.js";
+import { playbackAllowsPanorama, resolveCycleStep } from "./transport.js";
 import { YOUTUBE_STATE, createYouTubePlayer, isYouTubeApiReady } from "./youtube.js";
 import {
   PANORAMA_FRAME_OWNER,
   FIELD_FRAME_DIRECTION,
   PANORAMA_FRAME_ACTIVATION,
   classifyDirection,
+  frameIdentity,
   directFrame
 } from "./panorama-frame.js";
 import {
@@ -21,7 +23,6 @@ import {
   DEFAULT_PANORAMA_CYCLE,
   normalizePanoramaCycle,
   panoramaSideRates,
-  panoramaSideRate,
   effectiveCycleBounds,
   createPanoramaCycle,
   advanceCycle,
@@ -29,7 +30,6 @@ import {
   stretchCycle,
   rebasePanoramaCycle,
   restartPanoramaCycle,
-  derivePanoramaBounds,
   derivePanorama,
   normalizePanoramaReach,
   chooseNearestRate,
@@ -60,13 +60,23 @@ export const PANORAMA_SIDE_MODE = Object.freeze({
 
 const REACH_TOLERANCE = FIELD_REACH_TOLERANCE;
 const PARK_TOLERANCE = 0.28;
-const DRIFT_TOLERANCE = 0.48;
-const DIRECT_PLACE_TOLERANCE = 1.35;
-const RATE_RETRY_MS = 550;
+// Give the first shared Play a chance to start all visible players, but
+// never strand Center behind a side iframe which does not answer.
+const SIDE_PREPARE_MS = 5000;
+const COMMAND_RETRY_MS = 550;
 const PLACE_RETRY_MS = 260;
+const RECOVERY_SECONDS = 0.4;
+const MAX_RECOVERY_DRIFT = 2;
 const MAX_CENTER_DELTA = 2.5;
+
+// At Inner Offset a fixed allowance could span the entire gap. A side
+// must hold at least half the requested separation before offering a
+// Step or a Window boundary. Use the same tolerance as rate correction.
+function offsetTolerance(offset) {
+  return Math.min(PARK_TOLERANCE, Math.abs(offset) / 2);
+}
 // One directional slideshow transition. The semantic commit never waits for it.
-export const PANORAMA_TRANSITION_MS = 260;
+export const PANORAMA_TRANSITION_MS = 180;
 
 function defaultPreferences() {
   return {
@@ -96,8 +106,17 @@ function snapshotCycle(snapshot) {
   });
 }
 
+// During voluntary playback an activation settles at the moving Center.
+// Context and all previews still belong to their semantic anchor.
+function stepCenter(snapshot) {
+  const kind = snapshot?.transport?.kind ?? snapshot?.transportKind;
+  return kind === "playback" && Number.isFinite(snapshot.center?.time)
+    ? clamp(snapshot.center.time, snapshot.range.start, snapshot.range.end)
+    : Number(snapshot?.current);
+}
+
 function snapshotCenterRate(snapshot) {
-  const rate = Number(snapshot?.center?.rate);
+  const rate = Number(snapshot?.transport?.actualRate ?? snapshot?.center?.rate);
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
 }
 
@@ -146,6 +165,7 @@ export function createPanoramaController({
   setPreferences = () => {},
   onChange = () => {},
   formatTime = value => String(value),
+  formatClock = formatTime,
   createPlayer = createYouTubePlayer,
   // The cycle is measured against the wall clock, so the clock is a dependency
   // like every other. A suite that needs a deterministic cycle supplies its own.
@@ -155,7 +175,8 @@ export function createPanoramaController({
     "panorama", "panorama-toggle", "panorama-meta",
     "tail-pane", "tail-meta", "tail-player-surface", "tail-collapse", "tail-restore",
     "lead-pane", "lead-meta", "lead-player-surface", "lead-collapse", "lead-restore",
-    "center-meta", "tail-offset-state", "lead-offset-state",
+    "center-meta", "tail-offset-state", "lead-offset-state", "tail-offset-label", "lead-offset-label",
+    "tail-bounds", "lead-bounds",
     "panorama-both-toggle", "panorama-both-toggle-label", "panorama-transport-state", "panorama-rate-state",
     "panorama-span-label", "panorama-cycle-rate"
   ];
@@ -197,12 +218,14 @@ export function createPanoramaController({
       desiredRate: 1,
       actualRate: 1,
       availableRates: [1],
-      rateAskedAt: 0,
+      rateAskedAt: -Infinity,
+      playAskedAt: -Infinity,
       playback: "idle",
       adapter: null,
       ready: false,
       activated: false,
       sourceReady: false,
+      prepareUntil: 0,
       ratesKnown: false,
       pendingPlay: false,
       videoId: null,
@@ -214,6 +237,8 @@ export function createPanoramaController({
       desiredAddress: null,
       lastPlacedAddress: null,
       lastPlaceAt: 0,
+      recovering: false,
+      latePlacement: false,
       waiting: false,
       rateAvailable: true,
       blocked: false,
@@ -230,44 +255,29 @@ export function createPanoramaController({
     const before = preferences();
     setPreferences?.(patch);
     const after = preferences();
-    for (const role of ["tail", "lead"]) {
-      const visibilityKey = `${role}Visible`;
-      if (before[visibilityKey] && !after[visibilityKey]) pauseSide(sides[role]);
-      if (!before[visibilityKey] && after[visibilityKey]) {
-        runtime.restoreRoles.add(role);
-        if (sides[role].error) sides[role].retrySource = true;
-      }
-    }
     if (before.panoramaEnabled && !after.panoramaEnabled) {
       pauseSides({ freeze: false });
       runtime.phase = PANORAMA_STATE.OFF;
       runtime.centerWasRunning = false;
-    } else if (!before.panoramaEnabled && after.panoramaEnabled) {
-      for (const role of ["tail", "lead"]) {
-        if (after[`${role}Visible`]) {
-          runtime.restoreRoles.add(role);
-          if (sides[role].error) sides[role].retrySource = true;
-        }
+    }
+    for (const role of ["tail", "lead"]) {
+      if (before[`${role}Visible`] && !after[`${role}Visible`]) pauseSide(sides[role]);
+      if (panoramaPreferenceRequiresEstablish(patch)
+        && sideIsVisible(role, after) && !sideIsVisible(role, before)) {
+        runtime.restoreRoles.add(role);
+        const side = sides[role];
+        if (side.error || (!side.sourceReady && now() >= side.prepareUntil)) side.retrySource = true;
       }
     }
-    if (panoramaPreferenceRequiresEstablish(patch) && patch?.panoramaEnabled === true) {
-      runtime.forceEstablish = true;
-    }
-    publish(getSnapshot?.());
+    tick();
   }
 
   function directionFor(role) {
     return role === "tail" ? "backward" : "forward";
   }
 
-  // The configured Outer Offset is the Panorama-level cycling bound. Both sides
-  // share it; there is no independent per-side configured Offset.
-  function configuredOffset(role, snapshot = getSnapshot?.()) {
-    return snapshotCycle(snapshot).outer;
-  }
-
   function effectiveOffset(role, center, snapshot = getSnapshot?.()) {
-    const configured = configuredOffset(role, snapshot);
+    const configured = snapshotCycle(snapshot).outer;
     if (!snapshot?.range) return configured;
     const available = role === "tail"
       ? Math.max(0, center - snapshot.range.start)
@@ -346,28 +356,6 @@ export function createPanoramaController({
     return runtime.preview || snapshotFrame(snapshot);
   }
 
-  // Retained for the existing call sites that describe a Frame by its extent.
-  function activePreview(snapshot = getSnapshot?.()) {
-    const frame = activeFrame(snapshot);
-    if (!frame) return null;
-    return {
-      ...frame,
-      start: frame.tail,
-      end: frame.lead
-    };
-  }
-
-  function frameIdentityOf(frame) {
-    if (!frame) return null;
-    return [
-      frame.owner,
-      frame.kind,
-      frame.tail.toFixed(3),
-      frame.lead.toFixed(3),
-      frame.activation?.kind || "observe"
-    ].join("|");
-  }
-
   function panoramaIsEnabled(prefs = preferences()) {
     return Boolean(prefs.panoramaEnabled);
   }
@@ -386,7 +374,7 @@ export function createPanoramaController({
     prefs = preferences()
   ) {
     const side = sides[role];
-    const center = Number(snapshot?.current);
+    const center = stepCenter(snapshot);
     return Boolean(
       snapshot?.videoLoaded
       && snapshot?.range
@@ -394,6 +382,7 @@ export function createPanoramaController({
       && sideIsVisible(role, prefs)
       && !sideIsTransitioning(role)
       && sideCanRun(side)
+      && !side.blocked
       && side.sourceReady
       && effectiveOffset(role, center, snapshot) > EPSILON
     );
@@ -416,6 +405,8 @@ export function createPanoramaController({
     const side = sides[role];
     return sideIsVisible(role, prefs)
       && runtime.centerWasRunning
+      && (snapshot?.center?.state !== YOUTUBE_STATE.BUFFERING || side.playback === YOUTUBE_STATE.BUFFERING)
+      && side.desiredAddress !== snapshot?.range?.end
       && !runtime.suspended
       && !suspensionRequired(snapshot)
       && !sideIsTransitioning(role)
@@ -450,11 +441,22 @@ export function createPanoramaController({
     elements["panorama-both-toggle"]?.addEventListener?.("click", toggleBoth);
   }
 
+  // An iframe is reused across video changes. A delayed event from the
+  // preceding video has no authority over the new source or its Frame.
+  // Some adapters report no ID until metadata arrives.
+  function ownsSideSource(side, observed = side.adapter?.read?.()) {
+    if (!side.videoId) return false;
+    const loaded = observed?.videoId;
+    return !loaded || loaded === side.videoId;
+  }
+
   function createSide(role) {
     const side = sides[role];
     if (side.adapter || !isYouTubeApiReady() || !document?.getElementById?.(side.elementId)) return;
+    side.prepareUntil = now() + SIDE_PREPARE_MS;
     side.adapter = createPlayer(side.elementId, {
       accessible: false,
+      mutedProjection: true,
       playerVars: { controls: 0, disablekb: 1, fs: 0, playsinline: 1 },
       events: {
         onReady: adapter => {
@@ -463,27 +465,36 @@ export function createPanoramaController({
           side.blocked = false;
           adapter.mute?.();
           refreshSideSnapshot(side);
-          runtime.forceEstablish = true;
+          runtime.restoreRoles.add(role);
         },
         onStateChange: name => {
+          if (!ownsSideSource(side)) {
+            if (name === YOUTUBE_STATE.PLAYING) side.adapter?.pause?.();
+            return;
+          }
+          if (name === YOUTUBE_STATE.CUED && side.sourceReady) return;
           side.playback = name;
           if (name === YOUTUBE_STATE.CUED) {
             side.sourceReady = true;
             // parkSide records the newest desired address before any early
             // return, so a late callback always decodes the current Frame and
             // never replays an obsolete one.
+            const playing = side.pendingPlay && sidePlaybackAllowed(role);
             if (Number.isFinite(side.desiredAddress)) {
-              side.adapter?.place?.(side.desiredAddress);
+              side.adapter?.place?.(side.desiredAddress, { playing });
+              side.lastPlacedAddress = side.desiredAddress;
+              side.lastPlaceAt = now();
             }
-            if (side.pendingPlay && sidePlaybackAllowed(role)) {
-              side.adapter?.play?.();
-              side.playback = "starting";
+            if (playing) {
+              requestPlay(side);
             } else {
               side.pendingPlay = false;
               side.adapter?.pause?.();
             }
           }
           if ([YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(name)) {
+            // A short stall can begin and end between two controller ticks.
+            if (name === YOUTUBE_STATE.BUFFERING) side.recovering = true;
             side.sourceReady = true;
             side.ratesKnown = true;
             side.pendingPlay = false;
@@ -493,30 +504,38 @@ export function createPanoramaController({
             populateCycleRateControl(preferences());
             // Delayed iframe events cannot revive a hidden, disabled, suspended,
             // or no-longer-playing projection after its owner has changed.
-            if (!sidePlaybackAllowed(role)) {
+            const snapshot = getSnapshot?.();
+            if (!sidePlaybackAllowed(role, preferences(), snapshot)) {
               side.pendingPlay = false;
               side.adapter?.pause?.();
               side.playback = YOUTUBE_STATE.PAUSED;
+            } else if (snapshot.center?.state === YOUTUBE_STATE.PLAYING
+              && (name === YOUTUBE_STATE.PLAYING) !== (runtime.panorama?.[role]?.stepAddress != null)) {
+              // Recheck both pictures as soon as one leaves or rejoins the
+              // Window. No seek or Cycle advancement belongs to this event.
+              publish(snapshot);
             }
           }
         },
         onPlaybackRateChange: rate => {
+          if (!ownsSideSource(side)) return;
           if (Number.isFinite(Number(rate))) side.actualRate = Number(rate);
         },
         onAutoplayBlocked: () => {
+          if (!ownsSideSource(side)) return;
           side.pendingPlay = false;
           side.blocked = true;
           side.playback = "blocked";
           side.adapter?.pause?.();
         },
         onError: () => {
+          if (!ownsSideSource(side)) return;
           side.pendingPlay = false;
           side.sourceReady = false;
           side.ratesKnown = false;
           side.error = true;
-          // The IFrame adapter remains usable after a media error. Keeping the
-          // player ready allows an explicit pane restore or video reload to chapter
-          // the source again instead of leaving this projection permanently dead.
+          // Keep the adapter available so restoring the pane or reloading
+          // the source can recover from a media error.
           side.ready = Boolean(side.adapter);
           side.playback = "error";
         }
@@ -524,8 +543,13 @@ export function createPanoramaController({
     });
   }
 
-  function ensurePlayers(prefs) {
-    if (!prefs.panoramaEnabled) return;
+  function ensurePlayers(snapshot, prefs) {
+    if (!snapshot.videoLoaded || !prefs.panoramaEnabled) return;
+    // A new YT.Player measures its host on construction. Once it exists
+    // publish() alone paints the result of a tick, after advancing the Cycle.
+    if ((prefs.tailVisible && !sides.tail.adapter) || (prefs.leadVisible && !sides.lead.adapter)) {
+      render(snapshot);
+    }
     if (prefs.tailVisible) createSide("tail");
     if (prefs.leadVisible) createSide("lead");
   }
@@ -541,7 +565,7 @@ export function createPanoramaController({
 
   function refreshSideSnapshot(side) {
     const snapshot = readSide(side);
-    side.playback = snapshot.state;
+    if (side.playback !== "loading" && !side.blocked) side.playback = snapshot.state;
     if (Number.isFinite(snapshot.rate)) side.actualRate = snapshot.rate;
     if (Array.isArray(snapshot.availableRates) && snapshot.availableRates.length) {
       side.availableRates = [...new Set(snapshot.availableRates)]
@@ -556,73 +580,80 @@ export function createPanoramaController({
   }
 
   function requestRate(side, rate, force = false) {
-    if (!sideCanRun(side)) return false;
-    const now = Date.now();
+    if (!sideCanRun(side) || !side.sourceReady) return false;
+    const at = now();
     const changed = Math.abs(side.desiredRate - rate) > 0.001;
     side.desiredRate = rate;
-    if (!force && Math.abs(side.actualRate - rate) <= 0.001) return true;
-    if (!force && !changed && now - side.rateAskedAt < RATE_RETRY_MS) return false;
-    side.rateAskedAt = now;
+    // A queued command can still arrive after a reversal. Supersede it
+    // even if the player is already reporting the newly requested rate.
+    if (!force && !changed) {
+      if (Math.abs(side.actualRate - rate) <= 0.001) return true;
+      if (at - side.rateAskedAt < COMMAND_RETRY_MS) return false;
+    }
+    side.rateAskedAt = at;
     side.adapter?.setRate?.(rate);
     return true;
   }
 
-  function pauseSide(side, { force = false } = {}) {
+  function pauseSide(side, { preserveRate = false } = {}) {
     side.pendingPlay = false;
-    if (!sideCanRun(side)) return false;
-    const alreadyPaused = side.playback === YOUTUBE_STATE.PAUSED
-      && Math.abs(side.desiredRate - 1) <= 0.001
-      && Math.abs(side.actualRate - 1) <= 0.001;
-    if (!force && alreadyPaused) return false;
-    side.adapter?.pause?.();
-    requestRate(side, 1, true);
-    side.desiredRate = 1;
-    if (!["blocked", "error"].includes(side.playback)) side.playback = YOUTUBE_STATE.PAUSED;
-    return true;
+    if (!sideCanRun(side) || !side.sourceReady) return;
+    if (![YOUTUBE_STATE.PAUSED, YOUTUBE_STATE.ENDED].includes(side.playback)) {
+      side.adapter?.pause?.();
+      if (!side.blocked) side.playback = YOUTUBE_STATE.PAUSED;
+    }
+    if (!preserveRate) requestRate(side, 1);
+  }
+
+  // A side that is also buffering is already stationary. Let it finish
+  // its seek. If it starts before Center, its Play callback or the next
+  // sample holds the picture. A second Pause can interrupt the decoder.
+  function waitForCenter(side, sample) {
+    if ((sample ?? refreshSideSnapshot(side)).state !== YOUTUBE_STATE.BUFFERING) {
+      pauseSide(side, { preserveRate: true });
+    }
+    side.recovering = true;
   }
 
   function parkSide(side, address, { force = false } = {}) {
     if (!sideCanRun(side) || !side.videoId || !Number.isFinite(address)) return false;
+    side.recovering = side.latePlacement = false;
     const target = Math.max(0, address);
-    const now = Date.now();
+    const at = now();
+    // Retry tolerance absorbs decoder drift only for the same request. A
+    // Nudge to a new Address must reach both sides, even a frame away.
+    const sameTarget = side.lastPlacedAddress === target;
     side.desiredAddress = target;
-    side.adapter?.mute?.();
-    // A parked side is an observation at one Address, not a moving relation.
-    // Reset it to neutral playback before placing and pausing it.
-    requestRate(side, 1, true);
-
+    // syncVideo is the only source loader. Until CUED, supersede the
+    // pending destination in memory without restarting the iframe.
+    if (!side.sourceReady) return true;
+    requestRate(side, 1);
     const snapshot = readSide(side);
-    const alreadyThere = Math.abs(snapshot.time - target) <= PARK_TOLERANCE;
-    const recentlyPlaced = side.lastPlacedAddress !== null
-      && Math.abs(side.lastPlacedAddress - target) <= PARK_TOLERANCE
-      && now - side.lastPlaceAt < PLACE_RETRY_MS;
-    if (!force && (alreadyThere || recentlyPlaced)) {
+    const alreadyThere = Math.abs(snapshot.time - target) <= (sameTarget ? PARK_TOLERANCE : 1e-6);
+    const recentlyPlaced = sameTarget && at - side.lastPlaceAt < PLACE_RETRY_MS;
+    // A seek on an ended player starts it again, even at the same time.
+    // Neither an explicit reframe nor settling Playback should restart End.
+    const atEnd = snapshot.state === YOUTUBE_STATE.ENDED && Math.abs(snapshot.time - target) <= 1e-6;
+    if (atEnd || (!force && (alreadyThere || recentlyPlaced))) {
       pauseSide(side);
       return false;
     }
 
-    // Source loading and playback are separate phases. Never issue a fresh chapter in
-    // the same stack as playVideo(): YouTube may process that chapter after play and
-    // leave the iframe paused. Parking records the target while the one preload chapter
-    // settles, then CUED places the decoded frame.
-    if (!side.sourceReady) {
-      if (side.playback !== "loading") {
-        side.playback = "loading";
-        side.adapter?.chapter?.(side.videoId, target);
-      }
-      side.lastPlacedAddress = target;
-      side.lastPlaceAt = now;
-      return true;
-    }
     side.adapter?.place?.(target);
     side.adapter?.pause?.();
     side.playback = YOUTUBE_STATE.PAUSED;
     side.lastPlacedAddress = target;
-    side.lastPlaceAt = now;
+    side.lastPlaceAt = at;
     return true;
   }
 
   function parkAtRelation(side, center, snapshot, { force = false } = {}) {
+    // A Frame already owns exact addresses. Pause here and let renderPreview
+    // place each side once, without first seeking to a dormant Cycle offset.
+    if (activeFrame(snapshot)) {
+      pauseSide(side);
+      return false;
+    }
     const maximum = effectiveOffset(side.role, center, snapshot);
     side.offset = clamp(side.offset, 0, maximum);
     side.progressOffset = clamp(side.progressOffset, 0, maximum);
@@ -680,9 +711,7 @@ export function createPanoramaController({
     }
   }
 
-  // One combined cycling-rate pair. The configured value is the symmetric
-  // fraction of Center rate; the inward phase exchanges the sides without
-  // rewriting that relation.
+  // Each pair names the outward rates at 1×. Contraction swaps the rates.
   function populateCycleRateControl(prefs) {
     const select = elements["panorama-cycle-rate"];
     if (!select) return;
@@ -691,7 +720,7 @@ export function createPanoramaController({
     // falls between the provided presets. Otherwise assigning `select.value`
     // would leave a real HTML select with no selected option while the Panorama
     // continued to use the preserved value.
-    const steps = PANORAMA_SIDE_RATE_STEPS.some(rate => Math.abs(rate - current) <= EPSILON)
+    const steps = PANORAMA_SIDE_RATE_STEPS.includes(current)
       ? [...PANORAMA_SIDE_RATE_STEPS]
       : [...PANORAMA_SIDE_RATE_STEPS, current].sort((first, second) => first - second);
     const key = steps.join("|");
@@ -706,7 +735,7 @@ export function createPanoramaController({
       }
       select.dataset.rates = key;
     }
-    select.value = String(current);
+    setProperty(select, "value", String(current));
   }
 
   function establishSide(side, center, snapshot) {
@@ -718,7 +747,7 @@ export function createPanoramaController({
     side.offset = offset;
     side.progressOffset = offset;
     side.waiting = false;
-    side.configuredOffset = configuredOffset(side.role, snapshot);
+    side.configuredOffset = snapshotCycle(snapshot).outer;
     side.beforeStretchOffset = offset;
     runtime.cycle.sides[side.role].offset = offset;
     runtime.cycle.sides[side.role].waiting = false;
@@ -751,7 +780,7 @@ export function createPanoramaController({
     const snapshot = getSnapshot?.();
     if (!snapshot?.videoLoaded || !snapshot.range || !Number.isFinite(current)) return;
     const prefs = preferences();
-    const preview = activePreview(snapshot);
+    const preview = activeFrame(snapshot);
     const nextCenter = clamp(current, snapshot.range.start, snapshot.range.end);
     runtime.semanticCurrent = nextCenter;
     runtime.lastCenterTime = nextCenter;
@@ -770,7 +799,7 @@ export function createPanoramaController({
       side.offset = offset;
       side.progressOffset = offset;
       side.waiting = false;
-      side.configuredOffset = configuredOffset(side.role, snapshot);
+      side.configuredOffset = snapshotCycle(snapshot).outer;
       runtime.cycle.sides[side.role].offset = offset;
       runtime.cycle.sides[side.role].waiting = false;
       pauseSide(side);
@@ -802,12 +831,8 @@ export function createPanoramaController({
     if (!snapshot?.videoLoaded || !snapshot.range) return false;
     const roles = role === "both" || !sides[role] ? ["tail", "lead"] : [role];
     const prefs = preferences();
-    const preview = activePreview(snapshot);
-    const center = clamp(
-      Number(snapshot.current),
-      snapshot.range.start,
-      snapshot.range.end
-    );
+    const preview = activeFrame(snapshot);
+    const center = stepCenter(snapshot);
     if (!Number.isFinite(center)) return false;
 
     for (const name of roles) {
@@ -822,7 +847,7 @@ export function createPanoramaController({
         side.offset - previousMaximum
       ) <= REACH_TOLERANCE;
       const bounds = sideCycleBounds(name, center, snapshot);
-      side.configuredOffset = configuredOffset(name, snapshot);
+      side.configuredOffset = snapshotCycle(snapshot).outer;
       const attained = followedConfiguredTarget
         ? bounds.outer
         : clamp(side.offset, Math.min(bounds.inner, bounds.outer), bounds.outer);
@@ -836,7 +861,7 @@ export function createPanoramaController({
       }
     }
 
-    runtime.semanticCurrent = center;
+    runtime.semanticCurrent = semanticAddress(snapshot, center);
     runtime.structuralKey = structuralKey(snapshot);
     if (preview) renderPreview(snapshot, preview);
     else publish(snapshot);
@@ -845,7 +870,7 @@ export function createPanoramaController({
 
   // Direct manipulation temporarily supplies an exact Panorama Frame. It never
   // mutates the configured cycling relation or the ambient Frame.
-  function previewExtent(config = {}) {
+  function previewExtent(config = {}, { place = true } = {}) {
     const snapshot = getSnapshot?.();
     if (!snapshot?.videoLoaded || !snapshot.range) return false;
     const frame = directFrame({
@@ -857,14 +882,14 @@ export function createPanoramaController({
     });
     if (!frame) return false;
     runtime.preview = frame;
-    renderPreview(snapshot, frame);
+    renderPreview(snapshot, frame, place);
     return true;
   }
 
   // One visual event attached to one semantic movement. The commit has already
   // happened; this only classifies and marks the direction it should read as.
   function beginFrameTransition(frame) {
-    const identity = frameIdentityOf(frame);
+    const identity = frameIdentity(frame);
     if (identity === runtime.frameIdentity) {
       // Context transport moves Center inside a frame it already owns. That is
       // not a reframing and must not trigger another Tail/Lead reassignment.
@@ -872,11 +897,11 @@ export function createPanoramaController({
       return false;
     }
     const previous = runtime.frame;
-    const direction = Number.isFinite(frame.outgoing)
-      ? classifyDirection(frame.outgoing, frame.center)
-      : previous
-        ? classifyDirection(previous.center, frame.center)
-        : frame.direction || FIELD_FRAME_DIRECTION.NONE;
+    const from = Number.isFinite(frame.outgoing) ? frame.outgoing : previous?.center;
+    // A grip already moves continuously. Traversal cues belong to arrivals.
+    const direction = frame.owner === PANORAMA_FRAME_OWNER.DIRECT
+      ? FIELD_FRAME_DIRECTION.NONE
+      : Number.isFinite(from) ? classifyDirection(from, frame.center) : frame.direction;
     runtime.frame = frame;
     runtime.frameIdentity = identity;
     // Repeated same-direction movements coalesce: the generation advances while
@@ -913,26 +938,18 @@ export function createPanoramaController({
 
   function renderPreview(
     snapshot = getSnapshot?.(),
-    frame = activeFrame(snapshot)
+    frame = activeFrame(snapshot),
+    place = true
   ) {
     if (!frame || !snapshot?.videoLoaded || !snapshot.range) return null;
-    const preview = { ...frame, start: frame.tail, end: frame.lead };
     const prefs = preferences();
-    // Immediate semantic transitions can request a Frame before the next
-    // polling render. Make the hosts measurable before creating side players.
-    if (Object.values(sides).some(side => !side.adapter)) {
-      render(snapshot, runtime.panorama);
-    }
-    ensurePlayers(prefs);
+    ensurePlayers(snapshot, prefs);
     beginFrameTransition(frame);
-    const addresses = {
-      tail: preview.start,
-      lead: preview.end
-    };
     for (const role of ["tail", "lead"]) {
       if (!sideIsVisible(role, prefs)) continue;
       pauseSide(sides[role]);
-      parkSide(sides[role], addresses[role]);
+      if (place) parkSide(sides[role], frame[role]);
+      else sides[role].desiredAddress = frame[role];
     }
     const hasVisiblePanorama = ["tail", "lead"].some(role =>
       sideIsVisible(role, prefs)
@@ -943,15 +960,15 @@ export function createPanoramaController({
       : PANORAMA_STATE.OFF;
     runtime.centerWasRunning = false;
     const reach = {
-      backward: Math.max(0, preview.center - preview.start),
-      forward: Math.max(0, preview.end - preview.center),
+      backward: Math.max(0, frame.center - frame.tail),
+      forward: Math.max(0, frame.lead - frame.center),
       linked: false
     };
     // A direct-manipulation preview may momentarily collapse onto either
     // endpoint. Step Distance is strictly positive, so keep its geometry contract
     // intact while sideStates below preserve the collapsed side truthfully.
     const targets = derivePanorama(
-      preview.center,
+      frame.center,
       {
         backward: Math.max(reach.backward, EPSILON),
         forward: Math.max(reach.forward, EPSILON),
@@ -994,29 +1011,21 @@ export function createPanoramaController({
     );
   }
 
-  // A fresh playback gesture begins the cycle at the inner boundary: x → expand
-  // → y → contract → x. The deliberate Stretch control instead resumes from the
-  // attained relation and its preserved direction.
-  // A fresh leg from the inner offset. This is for genuine discontinuities only
-  // -- a native scrub, a Range wrap, or Panorama returning after Center played
-  // alone at an extreme rate -- where the sides freeze positions that no longer
-  // relate to anything on screen. An ordinary Weight bucket change is not one of
-  // these and must never arrive here: it keeps its phase and its deadline.
-  // What the sides are actually showing, which is what a Freeze or a Stretch must
-  // continue from. The two are symmetric, so either answers for the pair.
+  // A deliberate Stretch resumes the offset on screen. Ignore hidden and
+  // Range-parked sides, which can still hold an old, unrelated Address.
   function attainedCycleOffset() {
-    // The side's own offset, not the cycle's mirror of it. Establishing a Panorama
-    // places the sides from Step geometry, which can be much wider than the
-    // cycle's inner bound; resuming from the mirror would snap them inward and
-    // read as the Panorama collapsing the moment Stretch was pressed.
-    for (const role of ["tail", "lead"]) {
-      const offset = sides[role]?.offset;
-      if (Number.isFinite(offset) && offset > 0) return offset;
-    }
-    return null;
+    const snapshot = getSnapshot?.();
+    const center = stepCenter(snapshot);
+    // The two decoders can stop a frame apart. Resume the shared clock
+    // at half their separation without preferring Tail or moving either.
+    const offsets = controllableRoles(snapshot)
+      .filter(role => sideCycleBounds(role, center, snapshot).operational)
+      .map(role => sides[role].offset).filter(offset => offset > 0);
+    return offsets.length ? offsets.reduce((sum, offset) => sum + offset, 0) / offsets.length : null;
   }
 
-  function startCycleCycle(center, snapshot = getSnapshot?.()) {
+  // Reserve a fresh inner leg for Play and genuine discontinuities.
+  function startCycle(center, snapshot = getSnapshot?.()) {
     const configured = snapshotCycle(snapshot);
     const fresh = restartPanoramaCycle(runtime.cycle, configured, now());
     runtime.cycle = {
@@ -1034,6 +1043,7 @@ export function createPanoramaController({
   // behind Center and Lead always ahead; neither reaches Center.
   function beginStretch(side, center, snapshot, { play = false } = {}) {
     if (!sideCanRun(side)) return false;
+    side.recovering = side.latePlacement = false;
     side.beforeStretchOffset = side.offset;
     side.mode = PANORAMA_SIDE_MODE.STRETCHING;
     const bounds = sideCycleBounds(side.role, center, snapshot);
@@ -1048,7 +1058,7 @@ export function createPanoramaController({
     runtime.cycle.sides[side.role].waiting = false;
     side.offset = offset;
     side.progressOffset = offset;
-    side.configuredOffset = configuredOffset(side.role, snapshot);
+    side.configuredOffset = snapshotCycle(snapshot).outer;
     side.waiting = false;
     side.blocked = false;
     side.adapter?.mute?.();
@@ -1056,26 +1066,27 @@ export function createPanoramaController({
     // Center exactly so acquiring the Panorama cannot alter the attained offset.
     requestSideRateStep(side, snapshotCenterRate(snapshot), true);
 
-    // The source must already be cued before the trusted play gesture; a chapter and
-    // play issued together race in the YouTube iframe.
+    // A new cue and play issued together race in the YouTube iframe.
     const address = exactAddress(side.role, center, offset, snapshot.range);
+    if (address === snapshot.range.end) {
+      parkSide(side, address);
+      return false;
+    }
+    // A Frame can already be parked at the opening Address. Re-seeking
+    // that picture can put a stationary decoder back into Buffering.
+    const held = play && side.sourceReady && side.lastPlacedAddress === address ? readSide(side) : null;
+    const aligned = held?.state === YOUTUBE_STATE.PAUSED && held.videoId === side.videoId
+      && Number.isFinite(held.time) && Math.abs(held.time - address) <= 1e-6;
     side.desiredAddress = address;
     side.lastPlacedAddress = address;
-    side.lastPlaceAt = Date.now();
+    side.lastPlaceAt = now();
     side.pendingPlay = Boolean(play);
-    if (side.sourceReady) {
-      side.adapter?.place?.(address);
-    } else if (side.playback !== "loading") {
-      side.playback = "loading";
-      side.adapter?.chapter?.(side.videoId, address);
-    }
-    if (play && side.sourceReady) {
-      side.adapter?.play?.();
-      side.playback = "starting";
-    } else if (!play) {
-      side.pendingPlay = false;
+    if (!side.sourceReady) return false;
+    if (!aligned) side.adapter?.place?.(address, { playing: play });
+    if (play) requestPlay(side);
+    else {
       side.adapter?.pause?.();
-      side.playback = side.sourceReady ? YOUTUBE_STATE.PAUSED : "loading";
+      side.playback = YOUTUBE_STATE.PAUSED;
     }
     return true;
   }
@@ -1096,110 +1107,30 @@ export function createPanoramaController({
       snapshot.range.end
     );
     const started = { tail: false, lead: false };
+    // A synchronous PLAYING acknowledgement already belongs to this gesture.
     runtime.centerWasRunning = true;
     // Ordinary playback hands presentation to the Panorama Cycle. Preview and
     // Cycle are mutually exclusive presentation owners. A fresh play gesture
     // starts the cycle at the inner boundary and expands outward.
     runtime.preview = null;
-    startCycleCycle(center, snapshot);
+    startCycle(center, snapshot);
     for (const role of ["tail", "lead"]) {
       const side = sides[role];
-      if (
-        !sideIsVisible(role, prefs)
-        || !sideCanRun(side)
-        || effectiveOffset(role, center, snapshot) <= EPSILON
-      ) continue;
+      if (!sideIsVisible(role, prefs) || !sideCanRun(side)) continue;
+      if (!sideCycleBounds(role, center, snapshot).operational) {
+        pauseSide(side);
+        continue;
+      }
       started[role] = beginStretch(side, center, snapshot, { play: true });
     }
     runtime.semanticCurrent = semanticAddress(snapshot, center);
     runtime.lastCenterTime = center;
-    runtime.centerWasRunning = true;
     publish(snapshot);
     return started;
   }
 
-  // An internal proper-Range wrap continues an existing Panorama relation. Rebase each
-  // side around the wrapped Center, retain its mode/offset, and resume without
-  // performing the fresh refold owned by ordinary Play.
-  function resumeAt(options = {}) {
-    const snapshot = getSnapshot?.();
-    const prefs = preferences();
-    const suspendedNow = suspensionRequired(snapshot);
-    if (!snapshot?.videoLoaded || !prefs.panoramaEnabled || suspendedNow) {
-      return { tail: false, lead: false };
-    }
-
-    runtime.suspended = false;
-    const center = clamp(
-      Number.isFinite(options.center)
-        ? options.center
-        : Number(snapshot.center?.time ?? snapshot.current),
-      snapshot.range.start,
-      snapshot.range.end
-    );
-    const started = { tail: false, lead: false };
-    const centerRate = snapshotCenterRate(snapshot);
-    runtime.centerWasRunning = true;
-    // Panorama is returning after being unavailable -- Center played alone at an
-    // extreme rate, or the adapter only just confirmed a rate the sides can sit
-    // either side of. The sides freeze offsets from before or during that stretch
-    // which no longer describe anything, so the leg restarts at the inner offset
-    // rather than restoring a stale relation. This is the one resumption that
-    // discards phase; an ordinary Weight-bucket change never reaches here.
-    startCycleCycle(center, snapshot);
-
-    for (const role of ["tail", "lead"]) {
-      const side = sides[role];
-      if (!sideIsVisible(role, prefs) || !sideCanRun(side)) continue;
-      const maximum = effectiveOffset(role, center, snapshot);
-      if (!(maximum > EPSILON)) {
-        pauseSide(side);
-        continue;
-      }
-
-      side.offset = clamp(side.offset, 0, maximum);
-      side.progressOffset = clamp(side.progressOffset, side.offset, maximum);
-      side.configuredOffset = configuredOffset(role, snapshot);
-      side.desiredAddress = exactAddress(
-        role,
-        center,
-        side.offset,
-        snapshot.range
-      );
-      side.adapter?.mute?.();
-      side.adapter?.place?.(side.desiredAddress);
-      // Resuming after a wrap continues the preserved cycling phase. The
-      // outward pair is only correct while expanding; a contracting Panorama needs
-      // the exchanged rates immediately, not one controller tick later.
-      if (side.mode === PANORAMA_SIDE_MODE.STRETCHING) {
-        requestSideRateStep(side, panoramaSideRate({
-          role,
-          phase: runtime.cycle.phase,
-          rate: snapshotCycle(snapshot).rate,
-          waiting: runtime.cycle.sides[role].waiting,
-          frozen: runtime.cycle.frozen,
-          centerRate
-        }), true);
-      } else {
-        requestSideRateStep(side, centerRate, true);
-      }
-      side.pendingPlay = true;
-      side.adapter?.play?.();
-      side.playback = "starting";
-      started[role] = true;
-    }
-
-    runtime.semanticCurrent = semanticAddress(snapshot, center);
-    runtime.lastCenterTime = center;
-    runtime.centerWasRunning = true;
-    publish(snapshot);
-    return started;
-  }
-
-  function activationState() {
-    const prefs = preferences();
+  function activationState(snapshot = getSnapshot?.(), prefs = preferences()) {
     if (!prefs.panoramaEnabled) return { ready: true, pending: [], available: {} };
-    const snapshot = getSnapshot?.();
     const center = Number(snapshot?.current);
     const visible = ["tail", "lead"].filter(role =>
       sideIsVisible(role, prefs)
@@ -1209,7 +1140,8 @@ export function createPanoramaController({
     const sourceId = snapshot?.videoId || null;
     const pending = visible.filter(role => {
       const side = sides[role];
-      return !side.error && (!side.ready || side.videoId !== sourceId || !side.sourceReady);
+      return !side.error && now() < side.prepareUntil
+        && (!side.ready || side.videoId !== sourceId || !side.sourceReady);
     });
     return {
       ready: pending.length === 0,
@@ -1242,28 +1174,41 @@ export function createPanoramaController({
       now(),
       attainedCycleOffset()
     );
-    for (const name of roles) {
-      beginStretch(sides[name], center, snapshot, { play: centerRunning && !suspendedNow });
-    }
+    // A moving, frozen picture is already in place. Resume its rates in
+    // this tick. Seeking again would interrupt both decoders at once.
+    if (centerRunning) return tick();
+    for (const name of roles) beginStretch(sides[name], center, snapshot);
     publish(snapshot);
+  }
+
+  // A cued entry or an incomplete seek may still report the old clock.
+  // Only a picture on this source can supply a live Step or a held offset.
+  function hasPicture(side, observed, snapshot) {
+    return snapshot.center?.state !== YOUTUBE_STATE.BUFFERING
+      && (snapshot.transport?.phase !== "starting" || snapshot.center?.state === YOUTUBE_STATE.PLAYING)
+      && !side.pendingPlay && !side.blocked && !side.error
+      && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.PAUSED, YOUTUBE_STATE.ENDED].includes(observed.state)
+      && side.videoId === snapshot.videoId && ownsSideSource(side, observed)
+      && Number.isFinite(observed.time)
+      && observed.time >= snapshot.range.start && observed.time <= snapshot.range.end;
   }
 
   function measuredOffset(side, center, snapshot) {
     const maximum = effectiveOffset(side.role, center, snapshot);
     const observed = refreshSideSnapshot(side);
-    if (!Number.isFinite(observed.time)) return clamp(side.progressOffset, 0, maximum);
+    if (!hasPicture(side, observed, snapshot)) return clamp(side.progressOffset, 0, maximum);
     const measured = offsetFromAddress(
       side.role,
       center,
       observed.time,
       maximum
     );
-    const plausible = Math.abs(measured - side.progressOffset) <= DIRECT_PLACE_TOLERANCE
-      || [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(observed.state);
+    const plausible = Math.abs(measured - side.progressOffset) <= PARK_TOLERANCE
+      || observed.state === YOUTUBE_STATE.PLAYING;
     return plausible ? measured : clamp(side.progressOffset, 0, maximum);
   }
 
-  // Freeze alone stops the cycling cycle. It preserves each attained offset
+  // Freeze holds the Cycle. It preserves each attained offset
   // within [x, y], sets every frozen side to Center rate, and preserves the
   // cycling direction for later resumption. It writes no Session state.
   function freeze(role = "both") {
@@ -1295,19 +1240,13 @@ export function createPanoramaController({
       runtime.cycle.sides[name].offset = offset;
       side.offset = offset;
       side.progressOffset = offset;
-      side.configuredOffset = configuredOffset(name, snapshot);
+      side.configuredOffset = snapshotCycle(snapshot).outer;
       side.waiting = false;
-      if (runtime.centerWasRunning) {
-        requestSideRateStep(side, centerRate, true);
-      } else {
-        requestRate(side, 1, true);
-      }
       side.desiredAddress = exactAddress(name, center, offset, snapshot.range);
-      if (runtime.centerWasRunning) {
-        if (Math.abs(readSide(side).time - side.desiredAddress) > DRIFT_TOLERANCE) {
-          side.adapter?.place?.(side.desiredAddress);
-        }
-        side.adapter?.play?.();
+      if (snapshot.center?.state === YOUTUBE_STATE.BUFFERING) {
+        waitForCenter(side);
+      } else if (runtime.centerWasRunning) {
+        followSide(side, center, centerRate, snapshot);
       } else {
         parkSide(side, side.desiredAddress, { force: true });
       }
@@ -1328,7 +1267,7 @@ export function createPanoramaController({
     const maximum = effectiveOffset(side.role, center, snapshot);
     const observed = refreshSideSnapshot(side);
     let offset = side.offset;
-    if ([YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING, YOUTUBE_STATE.PAUSED].includes(observed.state)) {
+    if (hasPicture(side, observed, snapshot)) {
       const measured = offsetFromAddress(
         side.role,
         center,
@@ -1346,8 +1285,7 @@ export function createPanoramaController({
     // configured pair or the direction the cycle would resume in.
     runtime.cycle.sides[side.role].offset = offset;
     runtime.cycle.sides[side.role].waiting = false;
-    requestRate(side, 1, true);
-    parkAtRelation(side, center, snapshot, { force: true });
+    parkAtRelation(side, center, snapshot);
   }
 
   // One combined Stretch/Freeze control. Cycling is a coordinated Panorama
@@ -1360,58 +1298,132 @@ export function createPanoramaController({
     else freeze("both");
   }
 
-  function ensureSidePlaying(side) {
-    if (!sideCanRun(side)) return false;
-    side.adapter?.mute?.();
-    if (!side.sourceReady) {
-      side.pendingPlay = true;
-      if (side.playback !== "loading" && side.videoId) {
-        side.playback = "loading";
-        side.adapter?.chapter?.(side.videoId, side.desiredAddress ?? runtime.semanticCurrent ?? 0);
-      }
-      return false;
-    }
-    const state = refreshSideSnapshot(side).state;
-    if (![YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(state)) {
-      side.pendingPlay = true;
-      side.playback = "starting";
-      side.adapter?.play?.();
-      return false;
-    }
-    side.pendingPlay = false;
-    return true;
+  function requestPlay(side) {
+    side.pendingPlay = true;
+    side.playAskedAt = now();
+    side.playback = "starting";
+    side.adapter?.play?.();
   }
 
-  function correctRunningSide(side, desiredAddress) {
-    const observed = refreshSideSnapshot(side);
-    const error = observed.time - desiredAddress;
-    if (Math.abs(error) > DIRECT_PLACE_TOLERANCE) {
-      side.adapter?.place?.(desiredAddress);
-      ensureSidePlaying(side);
-      return true;
+  function followSide(side, center, rate, snapshot, sample) {
+    const { range } = snapshot;
+    // At the closing edge Lead's address is stationary. A further Play
+    // would go outside a focused Range or rewind an ended source to zero.
+    if (side.desiredAddress === range.end) {
+      parkSide(side, range.end);
+      return;
     }
-    return false;
+    if (!side.sourceReady) {
+      side.pendingPlay = true;
+      return;
+    }
+    let observed = sample ?? refreshSideSnapshot(side);
+    // A decoder can arrive a frame or a poll before the Cycle. Hold that
+    // final picture while the reference catches up, including after a stall.
+    if (side.role === "lead" && observed.time >= range.end - EPSILON
+      && observed.time <= range.end
+      && (observed.state === YOUTUBE_STATE.ENDED || (observed.state === YOUTUBE_STATE.PAUSED
+        && range.end - side.desiredAddress <= PARK_TOLERANCE))) {
+      side.desiredAddress = range.end;
+      pauseSide(side);
+      return;
+    }
+    if ([YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(observed.state)) {
+      side.pendingPlay = false;
+    } else if (!side.pendingPlay || now() - side.playAskedAt >= COMMAND_RETRY_MS) {
+      side.adapter.mute?.();
+      if (observed.state === YOUTUBE_STATE.ENDED) {
+        side.lastPlacedAddress = side.desiredAddress;
+        side.lastPlaceAt = now();
+        side.adapter.place(side.desiredAddress, { playing: true });
+      }
+      requestPlay(side);
+      observed = refreshSideSnapshot(side);
+    }
+    if (observed.state === YOUTUBE_STATE.BUFFERING) {
+      side.recovering = true;
+      // The first placement still needs its directional rate. Once
+      // moving, keep the current correction through a second wait.
+      if (observed.time > side.lastPlacedAddress + EPSILON) return observed;
+    }
+    const requested = observed.state === YOUTUBE_STATE.PLAYING
+      && Number.isFinite(observed.time) && ownsSideSource(side, observed)
+      ? alignSide(side, center, observed, rate, snapshot)
+      : rate;
+    requestSideRateStep(side, requested ?? rate);
+    // A correction seeks. Only then must publication read the player
+    // again to learn whether a new picture is already in place.
+    return requested === null ? null : observed;
+  }
+
+  // The Cycle is the reference clock. After buffering, a small rate trim
+  // recovers the lost distance while the picture keeps playing. Re-seeking
+  // every late frame can keep a decoder permanently behind a moving target.
+  function alignSide(side, center, observed, rate, snapshot) {
+    const separation = side.desiredAddress - center;
+    const error = side.desiredAddress - observed.time;
+    const crossed = (observed.time - center) * separation <= 0;
+    const slack = offsetTolerance(separation);
+    const at = now();
+    const sincePlacement = Number.isFinite(side.lastPlacedAddress)
+      ? Math.abs(observed.time - side.lastPlacedAddress) : Infinity;
+    const atPlacement = sincePlacement <= EPSILON;
+    const settling = at - side.lastPlaceAt < PLACE_RETRY_MS;
+    // A delayed rate change can accumulate as much lag as a short stall.
+    // Give a moving side the same recovery path. Limit a trim to two rungs.
+    if (!settling && !atPlacement && !crossed && Math.abs(error) > slack) side.recovering = true;
+    // If a fresh placement was already too far behind to trim, another
+    // seek can cost the entire gain. Allow twice the drift on that retry.
+    const limit = side.latePlacement && error > 0 ? 2 * MAX_RECOVERY_DRIFT : MAX_RECOVERY_DRIFT;
+    if (side.recovering && !crossed && Math.abs(error) < limit
+      && Math.abs(error) > EPSILON) {
+      const trim = clamp(error / RECOVERY_SECONDS, -0.5, 0.5);
+      const correction = chooseNearestRate(side.availableRates, rate + trim);
+      if ((correction - rate) * error > 0) return correction;
+    }
+
+    if (Math.abs(error) <= slack) {
+      side.recovering = side.latePlacement = false;
+      return rate;
+    }
+    if (settling && !(crossed && atPlacement)) return rate;
+
+    // Predict only from observed lag. Lead can fall behind Center while
+    // a seek buffers. Tail can buy time up to Inner Offset, never past it.
+    side.latePlacement = side.recovering && error >= MAX_RECOVERY_DRIFT
+      && sincePlacement <= PARK_TOLERANCE;
+    let advance = 0;
+    if (side.recovering && crossed && separation > 0) advance = error;
+    else if (side.latePlacement && separation < 0) {
+      advance = Math.max(0, -separation - snapshotCycle(snapshot).inner);
+    }
+    const target = Math.min(snapshot.range.end, side.desiredAddress + Math.min(advance, limit));
+    side.recovering = false;
+    side.lastPlacedAddress = target;
+    side.lastPlaceAt = at;
+    side.adapter.place(target, { playing: true });
+    return null;
   }
 
   // Cycling rates change with the phase, so the request is a nearest match to
   // the state machine's intent rather than a fixed per-side preference.
   function requestSideRateStep(side, desiredRate, force = false) {
-    refreshSideSnapshot(side);
-    const rates = [...new Set(side.availableRates || [1])]
-      .filter(rate => Number.isFinite(rate) && rate > 0);
-    const chosen = rates.length ? chooseNearestRate(rates, desiredRate) : 1;
+    if (force) refreshSideSnapshot(side);
+    const chosen = chooseNearestRate(side.availableRates, desiredRate);
     // getAvailablePlaybackRates commonly reports only 1× until the iframe has
     // actually entered playback. Unknown is not the same as unsupported.
     side.rateAvailable = !side.ratesKnown
       || Math.abs(chosen - desiredRate) <= 0.001;
     side.requestedRate = desiredRate;
-    requestRate(side, chosen, force);
-    return chosen;
+    if (requestRate(side, chosen, force) && side.actualRate !== chosen) {
+      // An adapter may apply the rate before its callback is delivered.
+      refreshSideSnapshot(side);
+    }
   }
 
   // The whole Panorama cycles as one relation, so the state machine advances once
   // per tick and both sides are placed from its authoritative offsets.
-  function drivePanorama(center, centerDelta, snapshot, centerRunning) {
+  function drivePanorama(center, snapshot, centerRunning) {
     const prefs = preferences();
     const configured = snapshotCycle(snapshot);
     const participation = Object.fromEntries(["tail", "lead"].map(role => {
@@ -1420,38 +1432,42 @@ export function createPanoramaController({
         operational: Boolean(
           prefs[`${role}Visible`]
           && sideCanRun(sides[role])
+          && !sides[role].blocked
           && effectiveCycleBounds(configured, available).operational
         ),
         available
       }];
     }));
-    // The cycle is measured against the wall clock, so it opens at the same
-    // speed whatever rate Center is playing at, and a tick that never ran costs
-    // nothing: the next one derives the offset the phase always intended.
+    const centerRate = snapshotCenterRate(snapshot);
+    if (centerRunning && !runtime.cycle.frozen) {
+      const ladders = [snapshot.availableRates ?? snapshot.center?.availableRates];
+      for (const role of ["tail", "lead"]) {
+        const participant = participation[role];
+        if (!participant.operational) continue;
+        participant.sample = refreshSideSnapshot(sides[role]);
+        ladders.push(participant.sample.availableRates);
+      }
+      configured.rate = resolveCycleStep(centerRate, configured.rate, ladders) ?? configured.rate;
+    }
+    const buffering = centerRunning && snapshot.center?.state === YOUTUBE_STATE.BUFFERING;
+    const at = now();
+    // A Buffering notification can carry the last fraction of motion.
+    // Resolve it once, then leave the leg without an origin until Center
+    // actually resumes. There may be no polls at all during the stall.
     const advanced = advanceCycle(runtime.cycle, {
       cycle: configured,
-      now: now(),
-      running: centerRunning,
-      centerRate: snapshotCenterRate(snapshot),
+      now: at,
+      running: centerRunning && (!buffering || center > runtime.lastCenterTime),
+      centerRate,
       sides: participation
     });
-    runtime.cycle = {
-      phase: advanced.phase,
-      frozen: advanced.frozen,
-      startedAt: advanced.startedAt,
-      startingOffset: advanced.startingOffset,
-      offset: advanced.offset,
-      sides: {
-        tail: {
-          offset: advanced.sides.tail.offset,
-          waiting: advanced.sides.tail.waiting
-        },
-        lead: {
-          offset: advanced.sides.lead.offset,
-          waiting: advanced.sides.lead.waiting
-        }
-      }
-    };
+    // With Lead held at Range End, Tail = 2 × Center − End. Track the
+    // moving mirror at the closest offered rate instead of seeking every tick.
+    if (!advanced.frozen && participation.lead.operational && participation.tail.operational
+      && center + advanced.sides.lead.offset >= snapshot.range.end) {
+      advanced.sides.tail.rate = chooseNearestRate(sides.tail.availableRates, 2 * centerRate);
+    }
+    runtime.cycle = buffering ? rebasePanoramaCycle(advanced, null) : advanced;
     return Object.fromEntries(["tail", "lead"].map(role => [
       role,
       driveSide(role, center, snapshot, centerRunning, advanced.sides[role], participation[role])
@@ -1465,6 +1481,7 @@ export function createPanoramaController({
       pauseSide(side);
       return { available: false, frozen: false, offset: 0 };
     }
+    if (side.blocked) return { available: false, frozen: false, offset: 0 };
     if (!participation.operational) {
       // The side cannot preserve the configured inner offset, so it does not
       // cycle and takes no part in the barrier. It still shows the frame the
@@ -1474,14 +1491,14 @@ export function createPanoramaController({
       side.offset = parked;
       side.progressOffset = parked;
       side.waiting = false;
-      side.configuredOffset = configuredOffset(role, snapshot);
+      side.configuredOffset = snapshotCycle(snapshot).outer;
       runtime.cycle.sides[role].offset = parked;
       pauseSide(side);
       parkSide(side, exactAddress(role, center, parked, snapshot.range));
       return { available: false, frozen: true, offset: parked };
     }
 
-    side.configuredOffset = configuredOffset(role, snapshot);
+    side.configuredOffset = snapshotCycle(snapshot).outer;
     side.waiting = Boolean(cycleSide.waiting);
     side.mode = runtime.cycle.frozen
       ? PANORAMA_SIDE_MODE.FROZEN
@@ -1496,8 +1513,6 @@ export function createPanoramaController({
       };
     }
 
-    ensureSidePlaying(side);
-    requestSideRateStep(side, cycleSide.rate);
     // The pure state machine owns the offset; the physical side is corrected
     // toward it, so a missing directional rate degrades to placement instead of
     // leaving the relation stuck at a boundary.
@@ -1506,23 +1521,28 @@ export function createPanoramaController({
     side.progressOffset = offset;
     const desired = exactAddress(role, center, offset, snapshot.range);
     side.desiredAddress = desired;
-    correctRunningSide(side, desired);
+    let sample;
+    if (snapshot.center?.state === YOUTUBE_STATE.BUFFERING) {
+      waitForCenter(side, participation.sample);
+    } else {
+      sample = followSide(side, center, cycleSide.rate, snapshot, participation.sample);
+    }
     return {
       available: true,
+      sample,
       frozen: runtime.cycle.frozen || Boolean(cycleSide.waiting),
       offset
     };
   }
 
-  function stepSelection(role) {
-    const snapshot = getSnapshot?.();
-    const preview = activePreview(snapshot);
+  function stepSelection(role, snapshot = getSnapshot?.(), sample = null) {
+    const preview = activeFrame(snapshot);
     if (preview) {
       if (
         preview.activation?.kind !== PANORAMA_FRAME_ACTIVATION.STEP_TO_ADDRESS
         || !sideIsOperational(role, snapshot)
       ) return null;
-      const address = role === "tail" ? preview.start : preview.end;
+      const address = preview[role];
       const sourceOffset = Math.abs(preview.center - address);
       if (!(sourceOffset > EPSILON)) return null;
       const declaredDistance = role === "tail"
@@ -1545,55 +1565,61 @@ export function createPanoramaController({
       return null;
     }
     const side = sides[role];
-    const center = Number(snapshot.current);
+    const center = stepCenter(snapshot);
     const availableDistance = effectiveOffset(role, center, snapshot);
     if (!(availableDistance > EPSILON)) return null;
-    const visibleOffset = clamp(side.offset, 0, effectiveOffset(role, center, snapshot));
-    const distance = visibleOffset > REACH_TOLERANCE
-      ? visibleOffset
-      : availableDistance;
-    if (!(distance > EPSILON)) return null;
+    // During playback Step takes the picture the reader can actually see.
+    // A stale side on the wrong side of Center cannot offer that direction.
+    const live = (snapshot.transport?.kind ?? snapshot.transportKind) === "playback";
+    const observed = live ? sample ?? readSide(side) : null;
+    if (live && !hasPicture(side, observed, snapshot)) return null;
+    const address = live ? observed.time : exactAddress(role, center, side.offset, snapshot.range);
+    const visibleOffset = role === "tail" ? center - address : address - center;
+    if (!(visibleOffset > EPSILON) || Math.abs(visibleOffset - side.offset) > offsetTolerance(side.offset)) {
+      return null;
+    }
     return {
       role,
       direction: directionFor(role),
       mode: "step",
-      distance,
+      center,
+      distance: visibleOffset,
       offset: visibleOffset,
-      target: configuredOffset(role, snapshot),
-      address: exactAddress(
-        role,
-        snapshot.current,
-        distance,
-        snapshot.range
-      )
+      target: snapshotCycle(snapshot).outer,
+      address
     };
   }
 
   function formatOffset(value) {
     if (!Number.isFinite(value)) return "—";
-    const rounded = value >= 10 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, "");
-    return `${rounded}s`;
+    return `${Number(value.toFixed(2))}s`;
   }
 
-  function sideMeta(role, snapshot = getSnapshot?.()) {
+  // Retain can land between two ticks. Re-read both sides against one
+  // Center before the command settles playback and replaces the Window.
+  function frozenWindow() {
+    const span = runtime.panorama?.span;
+    if (!span?.frozen || !span.available) return null;
+    const snapshot = getSnapshot?.();
+    const start = stepSelection("tail", snapshot)?.address;
+    const end = stepSelection("lead", snapshot)?.address;
+    return end - start > EPSILON ? { start, center: stepCenter(snapshot), end } : null;
+  }
+
+  function sideMeta(role, preview, selection, clock) {
     const side = sides[role];
-    if (activePreview(snapshot) && Number.isFinite(side.desiredAddress)) {
-      return formatTime(side.desiredAddress);
-    }
-    if (runtime.suspended) return "Panorama suspended";
-    if (!side.sourceReady && !side.error) return "Preparing video";
-    if (side.blocked) return "Playback blocked — retry Play";
     if (side.error) return "Player unavailable";
-    if (!side.rateAvailable && side.mode === PANORAMA_SIDE_MODE.STRETCHING) return "Rate unavailable — frozen at target";
-    return Number.isFinite(side.desiredAddress)
-      ? formatTime(side.desiredAddress)
-      : "Preparing frame";
+    if (side.blocked) return "Playback blocked — retry Play";
+    if (!side.sourceReady) return "Preparing video";
+    if (preview) return clock(preview[role]);
+    if (runtime.suspended) return "Panorama suspended";
+    return selection ? clock(selection.address) : "Preparing frame";
   }
 
   function publish(snapshot = getSnapshot?.(), live = null, sideStates = null) {
     if (!snapshot?.range) return null;
     const prefs = preferences();
-    const preview = activePreview(snapshot);
+    const preview = activeFrame(snapshot);
     const center = clamp(
       Number(
         preview?.center
@@ -1611,17 +1637,26 @@ export function createPanoramaController({
       tail: { available: targets.tail.available, frozen: sides.tail.mode === PANORAMA_SIDE_MODE.FROZEN, offset: sides.tail.offset },
       lead: { available: targets.lead.available, frozen: sides.lead.mode === PANORAMA_SIDE_MODE.FROZEN, offset: sides.lead.offset }
     };
+    // A moving Window is bounded by the two pictures that Step would take.
+    // Keep targets for the Cycle, but never publish a pending seek as a
+    // retainable Section or give it a different label from its side.
+    const moving = (snapshot.transport?.kind ?? snapshot.transportKind) === "playback";
+    const selections = {
+      tail: stepSelection("tail", snapshot, states.tail.sample),
+      lead: stepSelection("lead", snapshot, states.lead.sample)
+    };
+    const samples = moving && !preview ? selections : null;
     const observed = deriveObservedPanorama({
       targets,
       phase: runtime.phase,
       centerAddress: center,
-      tailAddress: exactAddress(
+      tailAddress: samples?.tail?.address ?? exactAddress(
         "tail",
         center,
         states.tail.offset,
         snapshot.range
       ),
-      leadAddress: exactAddress(
+      leadAddress: samples?.lead?.address ?? exactAddress(
         "lead",
         center,
         states.lead.offset,
@@ -1635,30 +1670,35 @@ export function createPanoramaController({
     for (const role of ["tail", "lead"]) {
       const side = sides[role];
       observed[role].mode = side.mode;
-      observed[role].requestedRate = Number(prefs[`${role}Rate`]);
+      observed[role].requestedRate = side.requestedRate;
       observed[role].actualRate = side.actualRate;
       observed[role].playback = side.playback;
-      observed[role].ready = side.ready;
+      observed[role].ready = side.ready && side.sourceReady && !side.error && !side.blocked;
       observed[role].activated = side.activated;
       observed[role].error = side.error;
       observed[role].rateAvailable = side.rateAvailable;
-      observed[role].offset = states[role].offset;
+      observed[role].offset = samples?.[role]?.offset ?? states[role].offset;
       observed[role].targetDistance = targets[role].distance;
       observed[role].desiredAddress = side.desiredAddress;
+      observed[role].stepAddress = selections[role]?.address ?? null;
     }
-    observed.activation = activationState();
+    observed.activation = activationState(snapshot, prefs);
     observed.span = {
       start: observed.tail.address,
       end: observed.lead.address,
       duration: Math.max(0, observed.lead.address - observed.tail.address),
-      available: observed.tail.visible && observed.lead.visible && observed.lead.address - observed.tail.address > EPSILON,
-      frozen: observed.tail.frozen && observed.lead.frozen
+      available: !preview && observed.tail.visible && observed.lead.visible
+        && observed.tail.ready && observed.lead.ready
+        && (!samples || Boolean(samples.tail && samples.lead))
+        && observed.lead.address - observed.tail.address > EPSILON,
+      frozen: !runtime.suspended && runtime.cycle.frozen && observed.tail.frozen && observed.lead.frozen
     };
     const key = JSON.stringify({
       phase: observed.phase,
       center: Number(center.toFixed(2)),
       tail: Number(observed.tail.offset.toFixed(2)),
       lead: Number(observed.lead.offset.toFixed(2)),
+      steps: [observed.tail.stepAddress, observed.lead.stepAddress],
       modes: [observed.tail.mode, observed.lead.mode],
       rates: [observed.tail.actualRate, observed.lead.actualRate],
       playback: [observed.tail.playback, observed.lead.playback],
@@ -1681,20 +1721,20 @@ export function createPanoramaController({
     runtime.panorama = observed;
     if (key !== runtime.panoramaKey) {
       runtime.panoramaKey = key;
-      onChange?.(observed);
+      onChange?.(observed, snapshot.sample);
     }
-    render(snapshot, observed, states);
+    render(snapshot, observed, selections);
     return observed;
   }
 
   function setText(element, value) {
-    if (element) element.textContent = value;
+    if (element && element.textContent !== value) element.textContent = value;
   }
 
-  function render(snapshot = getSnapshot?.(), panoramaState = runtime.panorama) {
+  function render(snapshot = getSnapshot?.(), panoramaState = runtime.panorama, selections = null) {
     if (!snapshot || !elements["panorama"]) return;
     const prefs = preferences();
-    const preview = activePreview(snapshot);
+    const preview = activeFrame(snapshot);
     const loaded = Boolean(snapshot.videoLoaded);
     const root = elements["panorama"];
     const shown = loaded && prefs.panoramaEnabled;
@@ -1703,15 +1743,15 @@ export function createPanoramaController({
     root.classList.toggle("lead-collapsed", !prefs.leadVisible);
     root.classList.toggle("is-suspended", runtime.suspended);
     root.classList.toggle("is-preview", Boolean(preview));
-    root.dataset.phase = runtime.phase;
+    setProperty(root.dataset, "phase", runtime.phase);
     // The directional slideshow class is presentation only. Reduced motion
     // settles on the resulting Frame without the travelling transition.
     const transitionDirection = prefs.reducedMotion
       ? FIELD_FRAME_DIRECTION.NONE
       : runtime.transition.direction;
-    root.dataset.transition = transitionDirection;
-    root.dataset.frameOwner = preview?.owner || "operator";
-    root.dataset.frameRevision = String(runtime.frameGeneration);
+    setProperty(root.dataset, "transition", transitionDirection);
+    setProperty(root.dataset, "frameOwner", preview?.owner || "operator");
+    setProperty(root.dataset, "frameRevision", String(runtime.frameGeneration));
     root.classList.toggle(
       "is-traversing-forward",
       transitionDirection === FIELD_FRAME_DIRECTION.FORWARD
@@ -1720,23 +1760,23 @@ export function createPanoramaController({
       "is-traversing-backward",
       transitionDirection === FIELD_FRAME_DIRECTION.BACKWARD
     );
-    root.classList.toggle("is-cycling", !runtime.cycle.frozen && !preview);
+    root.classList.toggle("is-cycling",
+      shown && !runtime.cycle.frozen && !runtime.suspended && !preview);
 
-    elements["tail-pane"]?.classList?.toggle("is-collapsed", !prefs.tailVisible);
-    elements["lead-pane"]?.classList?.toggle("is-collapsed", !prefs.leadVisible);
-    if (elements["tail-restore"]) elements["tail-restore"].hidden = prefs.tailVisible;
-    if (elements["lead-restore"]) elements["lead-restore"].hidden = prefs.leadVisible;
-    if (elements["tail-collapse"]) elements["tail-collapse"].hidden = !prefs.tailVisible;
-    if (elements["lead-collapse"]) elements["lead-collapse"].hidden = !prefs.leadVisible;
-
-    if (elements["panorama-toggle"]) elements["panorama-toggle"].disabled = !loaded;
-    elements["panorama-toggle"]?.setAttribute?.("aria-pressed", String(shown));
-    elements["panorama-toggle"]?.setAttribute?.("aria-label", `${shown ? "Hide" : "Show"} Panorama`);
+    const toggle = elements["panorama-toggle"];
+    if (toggle) {
+      setProperty(toggle, "disabled", !loaded);
+      setAttribute(toggle, "aria-pressed", shown);
+      setAttribute(toggle, "aria-label", `${shown ? "Hide" : "Show"} Panorama`);
+    }
     setText(elements["panorama-meta"], !loaded ? "Load video" : shown ? "On" : "Off");
+    const moving = snapshot.transport?.kind === "playback" || preview?.owner === PANORAMA_FRAME_OWNER.DIRECT;
+    const clock = moving ? formatClock : formatTime;
+    const centerClock = snapshot.transport?.kind === "context" ? formatClock : clock;
     setText(
       elements["center-meta"],
       loaded
-        ? formatTime(Number(
+        ? centerClock(Number(
             preview?.kind === "context"
               ? snapshot.center?.time ?? preview.center
               : preview?.center ?? snapshot.center?.time ?? snapshot.current
@@ -1745,25 +1785,68 @@ export function createPanoramaController({
     );
 
     const configuredCycle = snapshotCycle(snapshot);
+    const rates = {};
     for (const role of ["tail", "lead"]) {
+      const visible = prefs[`${role}Visible`];
+      const pane = elements[`${role}-pane`];
+      pane?.classList?.toggle("is-collapsed", !visible);
+      const restore = elements[`${role}-restore`];
+      const collapse = elements[`${role}-collapse`];
+      if (restore) setProperty(restore, "hidden", visible);
+      if (collapse) setProperty(collapse, "hidden", !visible);
       const side = sides[role];
       const actual = panoramaState?.[role]?.offset ?? side.offset;
-      const availableDistance = effectiveOffset(role, snapshot.current, snapshot);
-      const canStep = Boolean(stepSelection(role));
-      setText(
-        elements[`${role}-offset-state`],
-        `${formatOffset(actual)} in ${formatOffset(configuredCycle.inner)}–${formatOffset(configuredCycle.outer)}`
-      );
+      const availableDistance = effectiveOffset(role, stepCenter(snapshot), snapshot);
+      const selection = selections ? selections[role] : stepSelection(role, snapshot);
+      const canStep = Boolean(selection);
+      const direction = role === "tail" ? "earlier" : "later";
+      const displacement = preview
+        ? Math.abs(preview.center - preview[role])
+        : selection?.offset ?? actual;
+      const meta = sideMeta(role, preview, selection, clock);
+      // Show the shared clock along the existing seam. The picture and its
+      // hit target stay put. A structural Frame has no cycling phase.
+      const { inner, outer } = configuredCycle;
+      const spread = !preview && canStep && outer > inner
+        ? clamp((displacement - inner) / (outer - inner), 0, 1)
+        : 0;
+      pane?.style?.setProperty?.("--panorama-spread", spread.toFixed(4));
+      // A Frame can be much wider than the cycling offsets. They describe
+      // different observations and must never be shown as one constraint.
+      // A paused decoder retains its last rate. Report motion only when
+      // the visible side is actually playing.
+      if (!preview && canStep && side.playback === YOUTUBE_STATE.PLAYING) {
+        rates[role] = `${side.actualRate}×`;
+      }
+      setText(elements[`${role}-offset-label`], preview
+        ? canStep ? "Step" : ""
+        : runtime.suspended || !canStep ? "" : rates[role] ?? "Paused");
+      const inCycle = !preview && canStep && displacement >= inner && displacement <= outer;
+      setText(elements[`${role}-bounds`], inCycle ? `in ${formatOffset(inner)}–${formatOffset(outer)}` : "");
+      setText(elements[`${role}-offset-state`], preview
+        ? displacement <= EPSILON ? "At Center" : `${formatOffset(displacement)} ${direction}`
+        : runtime.suspended ? "Paused"
+        : !canStep ? availableDistance > EPSILON ? "" : "At Center"
+        : inCycle ? `${displacement.toFixed(2)}s` : `${formatOffset(displacement)} ${direction}`);
       const surface = elements[`${role}-player-surface`];
-      surface?.setAttribute?.("aria-disabled", String(!canStep));
-      if (surface) surface.tabIndex = canStep ? 0 : -1;
+      surface?.classList?.toggle("is-unavailable", side.error || side.blocked
+        || (!preview && !runtime.suspended && availableDistance > EPSILON && !canStep));
+      if (surface) {
+        setAttribute(surface, "aria-disabled", !canStep);
+        setProperty(surface, "tabIndex", canStep ? 0 : -1);
+        const label = canStep
+          ? `Step ${role === "tail" ? "Backward" : "Forward"} to ${formatTime(selection.address)}`
+          : `${role === "tail" ? "Tail" : "Lead"} · ${meta}`;
+        setAttribute(surface, "aria-label", label);
+        setProperty(surface, "title", label);
+      }
       setText(
         elements[`${role}-meta`],
         !loaded
           ? "—"
-          : availableDistance <= EPSILON
+          : preview?.owner !== PANORAMA_FRAME_OWNER.DIRECT && availableDistance <= EPSILON
             ? role === "tail" ? "Range start" : "Range end"
-            : sideMeta(role, snapshot)
+            : meta
       );
     }
 
@@ -1776,16 +1859,16 @@ export function createPanoramaController({
     const bothLabel = availableRoles.length === 1
       ? visibleRoles.length === 1 ? "visible side" : "available side"
       : "both";
-    setText(elements["panorama-both-toggle-label"], frozen ? "Stretch Panorama" : "Freeze Panorama");
-    elements["panorama-both-toggle"]?.setAttribute?.("aria-pressed", String(frozen));
-    if (elements["panorama-both-toggle"]) {
-      elements["panorama-both-toggle"].disabled = runtime.suspended
-        || !shown
-        || !availableRoles.length;
-      elements["panorama-both-toggle"].setAttribute(
-        "aria-label",
-        `${frozen ? "Panorama is frozen; resume" : "Panorama is cycling; freeze"} ${bothLabel}`
-      );
+    const modeLabel = preview ? "Frame span"
+      : runtime.suspended ? "Center only"
+      : frozen ? "Stretch Panorama" : "Freeze Panorama";
+    setText(elements["panorama-both-toggle-label"], modeLabel);
+    const both = elements["panorama-both-toggle"];
+    if (both) {
+      setAttribute(both, "aria-pressed", frozen);
+      setProperty(both, "disabled", runtime.suspended || !shown || !availableRoles.length);
+      setAttribute(both, "aria-label", preview || runtime.suspended
+        ? modeLabel : `${modeLabel} · ${bothLabel}`);
     }
     const frameLabel = {
       step: "Step",
@@ -1795,10 +1878,11 @@ export function createPanoramaController({
       go: "Go",
       context: "Context",
       current: "Current",
+      range: "Range",
       pin: "Pin",
       section: "Section"
     }[preview?.kind] || "Step";
-    setText(elements["panorama-transport-state"], preview
+    setText(elements["panorama-transport-state"], !shown ? "Center only" : preview
       ? `${frameLabel} Frame`
       : runtime.suspended
       ? "Panorama suspended"
@@ -1807,24 +1891,26 @@ export function createPanoramaController({
         : runtime.cycle.phase === PANORAMA_DIRECTION.CONTRACTING
           ? "Cycling in"
           : "Cycling out");
-    setText(
-      elements["panorama-rate-state"],
-      `Tail ${sides.tail.actualRate}× · Center ${snapshotCenterRate(snapshot)}× · Lead ${sides.lead.actualRate}×`
-    );
-    setText(elements["panorama-span-label"], preview
-      ? `${formatTime(preview.start)}–${formatTime(preview.end)}`
-      : panoramaState?.span?.frozen && panoramaState.span.available
-      ? `${formatTime(panoramaState.span.start)}–${formatTime(panoramaState.span.end)}`
-      : `Current ${loaded ? formatTime(snapshot.current) : "—"}`);
+    if (elements["panorama-transport-state"]) {
+      setProperty(elements["panorama-transport-state"].dataset, "rate", `${snapshotCenterRate(snapshot)}×`);
+    }
+    setText(elements["panorama-rate-state"], [
+      rates.tail && `Tail ${rates.tail}`,
+      `Center ${snapshotCenterRate(snapshot)}×`,
+      rates.lead && `Lead ${rates.lead}`
+    ].filter(Boolean).join(" · "));
+    const span = panoramaState?.span;
+    const extent = preview ? { start: preview.tail, end: preview.lead } : span?.available ? span : null;
+    setText(elements["panorama-span-label"], extent
+      ? `${clock(extent.start)}–${clock(extent.end)}`
+      : `Center ${loaded ? clock(stepCenter(snapshot)) : "—"}`);
   }
 
-  function tick() {
+  function tick(sample) {
     const prefs = preferences();
-    const snapshot = getSnapshot?.();
+    const snapshot = getSnapshot?.(sample);
     if (!snapshot?.range) return;
-    // Side hosts must be measurable before YT.Player replaces them.
-    render(snapshot);
-    if (snapshot.videoLoaded) ensurePlayers(prefs);
+    ensurePlayers(snapshot, prefs);
     syncVideo(snapshot);
     populateCycleRateControl(prefs);
 
@@ -1862,16 +1948,29 @@ export function createPanoramaController({
     if (runtime.forceEstablish || runtime.structuralKey !== structuralKey(snapshot)) {
       establish(snapshot, snapshot.current);
     } else if (runtime.restoreRoles.size) {
-      const center = clamp(snapshot.current, snapshot.range.start, snapshot.range.end);
-      for (const role of runtime.restoreRoles) establishSide(sides[role], center, snapshot);
-      runtime.restoreRoles.clear();
-      runtime.semanticCurrent = center;
+      const center = stepCenter(snapshot);
+      const running = !suspensionRequired(snapshot) && !activeFrame(snapshot)
+        && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(snapshot.center?.state);
+      // A restored pane joins the leg already in progress. Only a complete
+      // return from Center alone begins a new leg at the inner boundary.
+      if (running && !runtime.centerWasRunning) {
+        startCycle(center, snapshot);
+        runtime.centerWasRunning = true;
+      }
+      for (const role of [...runtime.restoreRoles]) {
+        runtime.restoreRoles.delete(role);
+        if (running && sideCycleBounds(role, center, snapshot).operational) {
+          runtime.cycle.sides[role].offset = runtime.cycle.offset;
+          beginStretch(sides[role], center, snapshot, { play: true });
+        } else establishSide(sides[role], center, snapshot);
+      }
+      runtime.semanticCurrent = semanticAddress(snapshot, center);
       runtime.lastCenterTime = center;
     } else if (Math.abs((runtime.semanticCurrent ?? snapshot.current) - snapshot.current) > EPSILON) {
       translateToCurrent(snapshot.current, { preserve: true });
     }
 
-    const preview = activePreview(snapshot);
+    const preview = activeFrame(snapshot);
     if (preview) {
       renderPreview(snapshot, preview);
       return;
@@ -1882,8 +1981,6 @@ export function createPanoramaController({
     const centerRunning = !runtime.suspended
       && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(snapshot.center?.state);
     const centerPlaying = !runtime.suspended && snapshot.center?.state === YOUTUBE_STATE.PLAYING;
-    const rawDelta = Number.isFinite(runtime.lastCenterTime) ? center - runtime.lastCenterTime : 0;
-    const centerDelta = centerPlaying && rawDelta > 0 && rawDelta <= MAX_CENTER_DELTA ? rawDelta : 0;
     const discontinuity = centerPlaying
       && hasCenterDiscontinuity(runtime.lastCenterTime, center, MAX_CENTER_DELTA);
     const centerWasRunning = runtime.centerWasRunning;
@@ -1896,13 +1993,29 @@ export function createPanoramaController({
     } else if (discontinuity) {
       // A native scrub or clock jump starts a fresh cycling cycle at the new
       // Center without creating a semantic Interval here.
-      startCycleCycle(center, snapshot);
+      startCycle(center, snapshot);
       for (const role of ["tail", "lead"]) {
         const side = sides[role];
         if (sideIsOperational(role, snapshot, prefs)) {
           beginStretch(side, center, snapshot, { play: true });
         }
       }
+    } else if (!centerRunning && centerWasRunning && snapshot.transport?.phase === "starting") {
+      // A rate change or a poll can precede Center's first Play confirmation.
+      // Leave the original three requests in flight. Hold only a side that
+      // has actually advanced beyond its allowance while Center waits.
+      runtime.cycle = rebasePanoramaCycle(runtime.cycle, null);
+      for (const side of Object.values(sides)) {
+        if (!sidePlaybackAllowed(side.role, prefs, snapshot)) continue;
+        const observed = refreshSideSnapshot(side);
+        if (observed.state === YOUTUBE_STATE.PLAYING
+          && observed.time - side.desiredAddress > offsetTolerance(side.offset)) {
+          pauseSide(side, { preserveRate: true });
+          side.recovering = true;
+        }
+      }
+      publish(snapshot);
+      return;
     } else if (!centerRunning && centerWasRunning) {
       // Native pause freezes the visible Panorama once. It does not write Session
       // Interval or Step Distance; the next Play refolds and stretches anew.
@@ -1916,12 +2029,7 @@ export function createPanoramaController({
       snapshotReach(snapshot),
       snapshot.range
     );
-    const sideStates = drivePanorama(
-      relationalCenter,
-      centerDelta,
-      snapshot,
-      centerRunning && !runtime.suspended
-    );
+    const sideStates = drivePanorama(relationalCenter, snapshot, centerRunning);
     runtime.phase = runtime.suspended
       ? PANORAMA_STATE.SUSPENDED
       : resolvePanoramaPhase({
@@ -1944,6 +2052,7 @@ export function createPanoramaController({
       if (!side.ready || (side.videoId === snapshot.videoId && !side.retrySource)) continue;
       side.retrySource = false;
       side.videoId = snapshot.videoId;
+      side.prepareUntil = now() + SIDE_PREPARE_MS;
       side.error = false;
       side.blocked = false;
       side.activated = false;
@@ -1957,16 +2066,19 @@ export function createPanoramaController({
       side.mode = PANORAMA_SIDE_MODE.FROZEN;
       side.offset = 0;
       side.progressOffset = 0;
-      side.configuredOffset = configuredOffset(side.role, snapshot);
-      side.desiredAddress = snapshot.current;
+      side.configuredOffset = snapshotCycle(snapshot).outer;
+      side.desiredAddress = stepCenter(snapshot);
       side.lastPlacedAddress = null;
+      side.recovering = side.latePlacement = false;
+      side.rateAskedAt = side.playAskedAt = -Infinity;
       side.adapter.mute?.();
-      side.adapter.chapter?.(snapshot.videoId, snapshot.current);
-      runtime.forceEstablish = true;
+      side.adapter.prepareVideo?.(snapshot.videoId, side.desiredAddress);
+      runtime.restoreRoles.add(side.role);
     }
   }
 
   function resetSources() {
+    elements.panorama?.classList.toggle("panorama-off", true);
     for (const side of Object.values(sides)) {
       pauseSide(side);
       side.videoId = null;
@@ -1976,7 +2088,6 @@ export function createPanoramaController({
       side.blocked = false;
       side.error = false;
       side.retrySource = true;
-      side.ready = Boolean(side.adapter);
       side.playback = side.adapter ? "idle" : YOUTUBE_STATE.UNSTARTED;
     }
     runtime.forceEstablish = true;
@@ -2014,8 +2125,7 @@ export function createPanoramaController({
       return;
     }
     const prefs = preferences();
-    render(snapshot);
-    ensurePlayers(prefs);
+    ensurePlayers(snapshot, prefs);
     syncVideo(snapshot);
     populateCycleRateControl(prefs);
     establish(snapshot, snapshot.current);
@@ -2025,7 +2135,7 @@ export function createPanoramaController({
       : runtime.suspended
         ? PANORAMA_STATE.SUSPENDED
         : PANORAMA_STATE.FROZEN;
-    const preview = activePreview(snapshot);
+    const preview = activeFrame(snapshot);
     if (preview) renderPreview(snapshot, preview);
     else publish(snapshot);
   }
@@ -2042,12 +2152,13 @@ export function createPanoramaController({
       runtime.suspended = suspensionRequired(snapshot);
       if (runtime.suspended) runtime.phase = PANORAMA_STATE.SUSPENDED;
       runtime.centerWasRunning = false;
-      const preview = activePreview(snapshot);
+      const preview = activeFrame(snapshot);
       if (preview) renderPreview(snapshot, preview);
       else publish(snapshot);
     },
     playFromGesture,
-    resumeAt,
+    // Wrap, native start, and return from Center-only need the same fresh inner placement.
+    resumeAt: playFromGesture,
     activationState,
     resetAtCurrent,
     resetSources,
@@ -2056,6 +2167,7 @@ export function createPanoramaController({
     previewExtent,
     clearPreview,
     getStepSelection: stepSelection,
+    frozenWindow,
     freeze,
     stretch,
     togglePanorama: toggleBoth,

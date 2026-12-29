@@ -106,8 +106,8 @@ function makeControllerHarness() {
     const adapter = {
       commands,
       mute() { commands.push(["mute"]); },
-      chapter(_videoId, address) {
-        commands.push(["chapter", address]);
+      prepareVideo(_videoId, address) {
+        commands.push(["prepareVideo", address]);
         time = address;
         state = YOUTUBE_STATE.CUED;
         config.events.onStateChange?.(state);
@@ -230,7 +230,8 @@ function makeControllerHarness() {
   const app = readFileSync("app.js", "utf8");
   const panoramaSource = readFileSync("panorama.js", "utf8");
   assert.match(app, /function setRange\([\s\S]*?settleBeforeAction\(\);[\s\S]*?setSessionRange/);
-  assert.match(app, /function focusSection\([\s\S]*?settleBeforeAction\(\);[\s\S]*?focusSessionSection/);
+  assert.match(app, /function focusOrUnfocus\([\s\S]*?settleBeforeAction\(\);[\s\S]*?applySectionFocus\(selected\.id\)/);
+  assert.match(app, /if \(focus\) \{\s*settleBeforeAction\(\);\s*return applySectionFocus\(focus\.dataset\.focusSection\)/);
   assert.match(app, /function unfocus\([\s\S]*?settleBeforeAction\(\);[\s\S]*?unfocusSession/);
   assert.match(panoramaSource, /export function panoramaShouldSuspend\(snapshot\)/);
   assert.match(panoramaSource, /transportKind === "context"/);

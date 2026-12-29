@@ -64,6 +64,8 @@ await flush();
 dispatchDocument("keydown", { key: ",", code: "Comma" });
 await flush();
 assert.equal(currentText(), "Current 0:45");
+assert.match(byId.get("section-window").textContent, /0:45.+0:45\.5/);
+assert.equal(byId.get("return-meta").textContent, "Step Reversal");
 await env.delay(600);
 await flush();
 assert.match(byId.get("section-window").textContent, /0:45.+0:45\.5/,
@@ -71,7 +73,7 @@ assert.match(byId.get("section-window").textContent, /0:45.+0:45\.5/,
 assert.equal(byId.get("return-meta").textContent, "Step Reversal",
   "and settles through the same one-transaction Step reversal consequence.");
 
-// Current drag is an exact Go gesture, not a Pin move. A stationary press
+// Current drag uses Step law and does not move a Pin. A stationary press
 // performs no movement at all.
 byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 500 });
 await flush();
@@ -136,7 +138,7 @@ assert.equal(byId.get("preview-neighborhood-fill"), undefined,
   "A preview has no neighbourhood chrome left to draw.");
 assert.equal(byId.get("preview-current-marker").hidden, false,
   "It draws the destination the movement lands on.");
-const previewedInterval = {
+const previewedActiveSpan = {
   left: byId.get("action-preview-fill").style.left,
   width: byId.get("action-preview-fill").style.width
 };
@@ -167,7 +169,7 @@ assert.deepEqual(
     left: byId.get("active-span-fill").style.left,
     width: byId.get("active-span-fill").style.width
   },
-  previewedInterval,
+  previewedActiveSpan,
   "What the drag previewed is exactly what the release commits."
 );
 assert.ok(
@@ -307,8 +309,11 @@ const pinMarker = descendants(byId.get("pin-lane"))
 assert.ok(pinMarker, "The retained Pin must be an exact manipulable object.");
 const currentBeforePinNudge = currentText();
 assert.equal(currentBeforePinNudge, "Current 0:30");
+const beforeEdit = env.center().commands.length;
 wheel(-24, pinMarker);
 await flush();
+assert.deepEqual(env.center().commands.slice(beforeEdit), [],
+  "A Pin edit that leaves Current in place never interrupts Center.");
 assert.equal(currentText(), currentBeforePinNudge,
   "Nudging a Pin must not move Current.");
 const pinAddress = () => descendants(byId.get("pins-list"))
@@ -371,6 +376,8 @@ byId.get("pins-list").dispatch("pointerup", {
 await flush();
 assert.equal(pinAddress(), "1:07.5",
   "Guide increments and Timeline Shift-wheel are one operation.");
+assert.ok(descendants(byId.get("pins-list")).includes(guideNudgeForward),
+  "The pressed Guide increment stays mounted while its readout changes.");
 // Let that gesture settle so the hold below is a separate transaction.
 await env.delay(600);
 await flush();
@@ -455,6 +462,30 @@ assert.equal(committedPinAddress(), addressBeforePreview);
   await flush();
   assert.equal(byId.get("return-meta").textContent, historyBeforeRoundTrip,
     "A Section Nudge round trip creates no no-op history entry.");
+
+  byId.get("focus-toggle").click();
+  await flush();
+  const beforeFocusEdit = byId.get("return-meta").textContent;
+  const adjustStart = direction => {
+    const list = byId.get("sections-list");
+    const target = descendants(list).find(node =>
+      node.dataset.nudgeTarget === "section-start" && node.dataset.nudgeDirection === direction);
+    assert.ok(target);
+    list.dispatch("pointerdown", { target, button: 0, pointerId: 92 });
+    list.dispatch("pointerup", { target, pointerId: 92 });
+  };
+  adjustStart("1");
+  await flush();
+  assert.equal(byId.get("range-label").textContent, "0:20.5–0:40");
+  adjustStart("-1");
+  await flush();
+  assert.equal(byId.get("range-label").textContent, "0:20–0:40");
+  assert.deepEqual(sectionBounds(), boundsBeforeRoundTrip);
+  await env.delay(500);
+  assert.equal(byId.get("return-meta").textContent, beforeFocusEdit,
+    "Nudge may reverse through an intermediate Focus resize without leaving a checkpoint.");
+  byId.get("focus-toggle").click();
+  await flush();
 
   const wire = descendants(byId.get("section-lane"))
     .find(node => node.dataset.sectionGo);

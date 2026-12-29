@@ -94,19 +94,6 @@ export function consumeTraversalProspect(state, id) {
   };
 }
 
-export function removeRippleProspects(state, rippleId) {
-  const source = state?.entries ? state : createTraversalProspects();
-  const entries = source.entries.filter(entry => entry.rippleId !== rippleId);
-  if (entries.length === source.entries.length) {
-    return { changed: false, state: source, prospects: [] };
-  }
-  return {
-    changed: true,
-    state: createState(entries, source.nextId),
-    prospects: source.entries.filter(entry => entry.rippleId === rippleId)
-  };
-}
-
 export function clearTraversalProspects() {
   return createTraversalProspects();
 }

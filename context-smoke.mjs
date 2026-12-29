@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createSmokeEnvironment } from "./smoke-harness.mjs";
+import { createSmokeEnvironment, fakeScheduler } from "./smoke-harness.mjs";
 
-const env = createSmokeEnvironment();
+const env = createSmokeEnvironment({ scheduler: fakeScheduler() });
 const { byId, flush, poll, currentText, dispatchDocument } = env;
 
 await import("./app.js");
@@ -303,5 +303,68 @@ await env.delay(300);
 await flush(4);
 assert.equal(currentText(), originAfterClick,
   "Undo returns to the state the whole sequence departed from.");
+
+// Context stays coupled to the action while the reader works lower on
+// the page. Scrolling cannot change a movement's observation policy.
+const rect = byId.get("center-player-wrap").rect;
+rect.top = -rect.height;
+rect.bottom = 0;
+byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 830 });
+await flush();
+assert.equal(currentText(), "Current 1:23");
+assert.equal(center.currentTime, 80.5);
+assert.equal(center.state, 1);
+byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 470, shiftKey: true });
+await flush();
+assert.equal(center.currentTime, 44.5);
+assert.equal(currentText(), "Current 1:23");
+rect.top = 80;
+rect.bottom = rect.top + rect.height;
+
+// A seek can land just before the first requested frame. Do not report
+// that we left through Start before we have even entered the window.
+const seek = center.seekTo;
+center.seekTo = time => seek.call(center, time - 0.18);
+byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 500 });
+center.seekTo = seek;
+await flush();
+assert.equal(center.currentTime, 47.32);
+await poll();
+assert.equal(center.state, 1);
+center.currentTime = 47.55;
+await poll();
+center.currentTime = 52.48;
+await poll();
+assert.equal(center.state, 1, "The last 20 ms still belong to Context.");
+center.currentTime = 52.5;
+await poll();
+assert.equal(center.currentTime, 50);
+assert.equal(center.state, 2);
+
+// A missed seek cannot replay a stale passage on a timer forever.
+{
+  const clock = Date.now;
+  const start = clock();
+  try {
+    const attempts = [];
+    Date.now = () => start;
+    center.seekTo = time => attempts.push(time);
+    byId.get("timeline").dispatch("click", {
+      target: byId.get("timeline"), clientX: 820, shiftKey: true
+    });
+    await flush();
+    Date.now = () => start + 3000;
+    await poll();
+    Date.now = () => start + 6000;
+    await poll();
+    assert.deepEqual(attempts, [79.5, 79.5, 50], "One retry, then return to Current.");
+    assert.equal(center.state, 2);
+    assert.equal(currentText(), "Current 0:50");
+    assert.match(byId.get("status").textContent, /Context stopped/);
+  } finally {
+    Date.now = clock;
+    center.seekTo = seek;
+  }
+}
 
 console.log("Context smoke passed: automatic post-traversal observation, held-key Step deferral, delayed placement, Panorama suspension, replacement traversal, Step during Context, reversed-sequence observation and naming, Off, and Undo isolation.");

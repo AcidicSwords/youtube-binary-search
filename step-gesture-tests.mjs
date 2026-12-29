@@ -1,32 +1,6 @@
 import assert from "node:assert/strict";
 import { createStepGestureController } from "./step-gesture.js";
-
-function fakeScheduler() {
-  let nextId = 1;
-  const pending = new Map();
-  return {
-    schedule(callback, delay) {
-      const id = nextId;
-      nextId += 1;
-      pending.set(id, { callback, delay });
-      return id;
-    },
-    cancel(id) {
-      pending.delete(id);
-    },
-    runNext() {
-      const entry = pending.entries().next().value;
-      if (!entry) return false;
-      const [id, task] = entry;
-      pending.delete(id);
-      task.callback();
-      return task.delay;
-    },
-    count() {
-      return pending.size;
-    }
-  };
-}
+import { fakeScheduler } from "./smoke-harness.mjs";
 
 {
   const scheduler = fakeScheduler();
@@ -35,6 +9,8 @@ function fakeScheduler() {
   const active = [];
   const controller = createStepGestureController({
     perform: (selection, detail) => {
+      assert.equal(scheduler.count(), 1,
+        "The deadline for the next onset includes the cost of this movement.");
       performed.push({ ...selection, ...detail });
       return true;
     },

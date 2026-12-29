@@ -4,6 +4,7 @@
 // a navigable contiguous partition, and nothing in this module ever produces a
 // Pin, a Section, or anything the projection can see.
 import assert from "node:assert/strict";
+import { formatTime, parseAddress } from "./format.js";
 import {
   parseTimestamp,
   parseChapters,
@@ -23,6 +24,24 @@ import {
   assert.equal(parseTimestamp("1:2:3:4"), null);
   assert.equal(parseTimestamp(""), null);
   assert.equal(parseTimestamp(null), null);
+  for (const invalid of [":", "1::03", "1e1:30", "0:60", "1:2.5:00", "9".repeat(310) + ":00"]) {
+    assert.equal(parseTimestamp(invalid), null);
+    assert.equal(parseAddress(invalid), null);
+  }
+  for (const address of [0.042, 21.875, 59.999, 3600.025, 43199.998]) {
+    assert.equal(parseAddress(formatTime(address, 3)), address);
+  }
+  assert.equal(formatTime(3599.9996, 3), "1:00:00");
+  for (const address of [0, 0.04, 59.99, 60, 3600, 43199.99]) {
+    const label = formatTime(address);
+    assert.equal(parseAddress(label), address);
+    assert.equal(parseTimestamp(label), address);
+    assert.equal(parseChapters(`${label} Start`)[0].time, address);
+  }
+  assert.deepEqual(
+    parseChapters("90:00.25 Part A\n90:00.75 Part B").map(chapter => [chapter.time, chapter.label]),
+    [[5400.25, "Part A"], [5400.75, "Part B"]]
+  );
 }
 
 // --- A description is not a file format ---------------------------------------

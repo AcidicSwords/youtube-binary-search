@@ -5,7 +5,7 @@
 // the resulting piecewise-constant density yields one continuous, strictly
 // increasing timeline coordinate. Overlapping Section scales compose by
 // multiplication.
-import { EPSILON, clamp } from "./range-geometry.js";
+import { EPSILON, clamp, contains, stepTarget } from "./range-geometry.js";
 import {
   DEFAULT_SECTION_WEIGHTING,
   normalizeSectionWeighting,
@@ -21,7 +21,7 @@ import {
  */
 export function timelineAllocationFactor(projectedExtent, sourceExtent) {
   if (!Number.isFinite(projectedExtent) || !Number.isFinite(sourceExtent)) return null;
-  if (!(sourceExtent > EPSILON)) return null;
+  if (!(sourceExtent > 0)) return null;
   const factor = projectedExtent / sourceExtent;
   return Number.isFinite(factor) && factor > 0 ? factor : null;
 }
@@ -30,9 +30,21 @@ function activeWeight(section) {
   return normalizeSectionWeighting(section?.weighting, DEFAULT_SECTION_WEIGHTING);
 }
 
-function sectionActsOnSegment(section, start, end) {
-  return section.start < end - EPSILON
-    && section.end > start + EPSILON;
+// Use direct multiplication for ordinary overlaps. A large stack can
+// exhaust the exponent range before later contributions cancel them.
+// In that case sum the exponents for the whole interval before bounding it.
+const MIN_NORMAL = Number.MIN_VALUE / Number.EPSILON;
+
+function segmentWeight(contributors, maximum) {
+  let weight = 1;
+  for (const section of contributors) {
+    weight *= activeWeight(section);
+    if (!Number.isFinite(weight) || weight < MIN_NORMAL) {
+      const power = contributors.reduce((sum, s) => sum + Math.log2(activeWeight(s)), 0);
+      return clamp(2 ** power, MIN_NORMAL, maximum);
+    }
+  }
+  return Math.min(weight, maximum);
 }
 
 function resolvedWeightRelaxation(guide, weightRelaxation) {
@@ -54,21 +66,18 @@ function resolvedWeightRelaxation(guide, weightRelaxation) {
 
 function buildSegments(duration, guide, weightRelaxation = null) {
   // A Section deforms the map only while its Group is active. Nothing is
-  // frozen: an inactive Group simply stops contributing to the density product,
+  // frozen: a Group with Use Weights off stops contributing to Effective Weight,
   // so toggling it is exact and instantaneous in both directions.
   const source = guide || { sections: [], pins: [], groups: [] };
   // A weight relaxation changes only the effective projection. Stored Weight
   // remains visible and untouched; every consumer receives this same compiled
   // set instead of independently deciding which Sections count.
   const bypass = resolvedWeightRelaxation(source, weightRelaxation);
-  const sections = sortedSections(source)
-    .filter(section => bypass?.kind !== "all")
-    .filter(section => !(
-      bypass?.kind === "section"
-      && section.id === bypass.sectionId
-    ))
-    .filter(section => sectionWeightIsUsed(source, section))
-    .filter(section => Math.abs(activeWeight(section) - 1) > EPSILON);
+  const sections = bypass?.kind === "all" ? [] : sortedSections(source).filter(section =>
+    section.id !== bypass?.sectionId
+    && sectionWeightIsUsed(source, section)
+    && activeWeight(section) !== 1
+  );
   const boundaries = [...new Set([
     0,
     duration,
@@ -78,19 +87,24 @@ function buildSegments(duration, guide, weightRelaxation = null) {
     ])
   ])].sort((first, second) => first - second);
 
+  // Leave room for a full integral and its conversion to percentages.
+  const maximumWeight = Number.MAX_VALUE / 128 / Math.max(1, duration);
   let timeline = 0;
+  let next = 0;
+  let contributors = [];
   const segments = [];
   for (let index = 0; index < boundaries.length - 1; index += 1) {
     const start = boundaries[index];
     const end = boundaries[index + 1];
-    if (end - start <= EPSILON) continue;
-    const contributors = sections.filter(section =>
-      sectionActsOnSegment(section, start, end)
-    );
-    const weight = contributors.reduce(
-      (product, section) => product * activeWeight(section),
-      1
-    );
+    // Distinct boundaries partition the source exactly. A 20 ms gap still
+    // has an integral, even if it is too short for a navigation gesture.
+    // Sections arrive in Start order. Visit only those crossing this
+    // interval, keeping their canonical order for both product and identity.
+    while (next < sections.length && sections[next].start < end) {
+      contributors.push(sections[next++]);
+    }
+    contributors = contributors.filter(section => section.end > start);
+    const weight = segmentWeight(contributors, maximumWeight);
     const timelineStart = timeline;
     timeline += (end - start) * weight;
     segments.push(Object.freeze({
@@ -103,18 +117,6 @@ function buildSegments(duration, guide, weightRelaxation = null) {
     }));
   }
 
-  if (!segments.length && duration > 0) {
-    segments.push(Object.freeze({
-      start: 0,
-      end: duration,
-      weight: 1,
-      timelineStart: 0,
-      timelineEnd: duration,
-      sectionIds: Object.freeze([])
-    }));
-    timeline = duration;
-  }
-
   return {
     segments: Object.freeze(segments),
     timelineExtent: timeline,
@@ -123,40 +125,17 @@ function buildSegments(duration, guide, weightRelaxation = null) {
   };
 }
 
-// Which segment a coordinate falls in is a question with an exact answer, and
-// it is asked in whichever space the coordinate is expressed in.
-//
-// Both of these used to widen the segment by EPSILON before testing it. EPSILON
-// is the semantic tolerance between two Addresses — 40 ms of source time — so in
-// the source lookup it swallowed any segment shorter than 40 ms, and in the
-// Timeline lookup it was not even a source quantity: 0.04 Timeline units, which
-// under compression is longer than several whole segments.
-//
-// The two lookups then disagreed, and that is worse than either being wrong on
-// its own: `sourceToTimeline` would measure a distance using the correct
-// segment while `timelineToSource` inverted it with an earlier segment's weight,
-// so the round trip that every Step and Nudge depends on stopped closing. Inside
-// a doubly-compressed Section a Nudge asked to advance one quantum and came back
-// having advanced a fiftieth of one, which then read as no movement at all.
-//
-// Segments tile the source exactly and share their boundaries, so the interval
-// is half-open: a coordinate on a boundary belongs to the segment starting
-// there, and both neighbours map it to the same place. The final segment owns
-// the closing edge.
-function findSourceSegment(segments, source) {
-  if (!segments.length) return null;
-  for (const segment of segments) {
-    if (source < segment.end) return segment;
+// Both coordinates use the same half-open partition. The final segment
+// owns the closing edge. Do not widen boundaries by the movement tolerance.
+function segmentIndex(segments, value, endKey) {
+  let low = 0;
+  let high = segments.length - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (value < segments[middle][endKey]) high = middle;
+    else low = middle + 1;
   }
-  return segments.at(-1);
-}
-
-function findTimelineSegment(segments, coordinate) {
-  if (!segments.length) return null;
-  for (const segment of segments) {
-    if (coordinate < segment.timelineEnd) return segment;
-  }
-  return segments.at(-1);
+  return low;
 }
 
 /**
@@ -178,7 +157,7 @@ export function createTimelineProjection({
 
   function sourceToTimeline(value) {
     const source = clamp(Number(value) || 0, 0, end);
-    const segment = findSourceSegment(segments, source);
+    const segment = segments[segmentIndex(segments, source, "end")];
     if (!segment) return 0;
     return clamp(
       segment.timelineStart
@@ -194,7 +173,8 @@ export function createTimelineProjection({
       0,
       timelineExtent
     );
-    const segment = findTimelineSegment(segments, coordinate);
+    if (coordinate === timelineExtent) return end;
+    const segment = segments[segmentIndex(segments, coordinate, "timelineEnd")];
     if (!segment) return 0;
     return clamp(
       segment.start
@@ -204,16 +184,54 @@ export function createTimelineProjection({
     );
   }
 
+  // The integral between two Addresses is independent of everything
+  // before them. Subtracting large absolute coordinates can erase a whole
+  // compressed passage. Integrate and invert from the occupied Address
+  // instead, using exactly the same segments as the full map.
+  function displacement(from, to) {
+    if (from === to) return 0;
+    if (to < from) return -displacement(to, from);
+    if (from >= end) return 0;
+    if (from <= 0) return sourceToTimeline(to);
+    let distance = 0;
+    for (let i = segmentIndex(segments, from, "end"); i < segments.length; i++) {
+      const segment = segments[i];
+      const edge = Math.min(to, segment.end);
+      distance += (edge - from) * segment.weight;
+      if (edge === to) break;
+      from = edge;
+    }
+    return distance;
+  }
+
+  function sourceAtOffset(from, delta) {
+    const origin = clamp(from, 0, end);
+    if (!delta) return origin;
+    if (origin === 0) return timelineToSource(delta);
+    const sign = Math.sign(delta);
+    let remaining = Math.abs(delta);
+    let source = origin;
+    let i = segmentIndex(segments, origin, "end");
+    for (; i >= 0 && i < segments.length; i += sign) {
+      const segment = segments[i];
+      const edge = sign > 0 ? segment.end : segment.start;
+      const width = Math.abs(edge - source) * segment.weight;
+      if (remaining === width) return edge;
+      if (remaining < width) {
+        return clamp(source + sign * remaining / segment.weight, segment.start, segment.end);
+      }
+      remaining -= width;
+      source = edge;
+    }
+    return sign > 0 ? end : 0;
+  }
+
   function timelineDistance(first, second) {
-    return Math.abs(sourceToTimeline(second) - sourceToTimeline(first));
+    return Math.abs(displacement(first, second));
   }
 
   function timelineMidpoint(first, second) {
-    const firstCoordinate = sourceToTimeline(first);
-    const secondCoordinate = sourceToTimeline(second);
-    return timelineToSource(
-      firstCoordinate + (secondCoordinate - firstCoordinate) / 2
-    );
+    return sourceAtOffset(first, displacement(first, second) / 2);
   }
 
   function stepSourceByTimeline(current, seconds, direction, range) {
@@ -224,24 +242,14 @@ export function createTimelineProjection({
     if (direction !== "backward" && direction !== "forward") {
       throw new TypeError(`Unknown direction: ${direction}`);
     }
-    const sign = direction === "backward" ? -1 : 1;
-    const minimum = sourceToTimeline(range.start);
-    const maximum = sourceToTimeline(range.end);
-    const destination = clamp(
-      sourceToTimeline(current) + sign * amount,
-      minimum,
-      maximum
-    );
-    return clamp(
-      timelineToSource(destination),
-      range.start,
-      range.end
-    );
+    return amount === 0
+      ? clamp(current, range.start, range.end)
+      : stepTarget(current, amount, direction, range, metric);
   }
 
   function effectiveWeightAtSource(value) {
     const source = clamp(Number(value) || 0, 0, end);
-    return findSourceSegment(segments, source)?.weight ?? 1;
+    return segments[segmentIndex(segments, source, "end")]?.weight ?? 1;
   }
 
   function projectExtent(extent) {
@@ -254,10 +262,7 @@ export function createTimelineProjection({
 
   function orderedPinStops(range, sourceGuide = guide) {
     return orderedPins(sourceGuide || { pins: [] })
-      .filter(pin =>
-        pin.t >= range.start - EPSILON
-        && pin.t <= range.end + EPSILON
-      )
+      .filter(pin => contains(range, pin.t))
       .map(pin => ({
         ...pin,
         sourcePin: pin,
@@ -274,7 +279,10 @@ export function createTimelineProjection({
 
   const metric = Object.freeze({
     toCoordinate: sourceToTimeline,
-    fromCoordinate: timelineToSource
+    fromCoordinate: timelineToSource,
+    displacement,
+    sourceAtOffset,
+    midpoint: timelineMidpoint
   });
 
   // The viewport is the source extent the map is drawn across. It is a
@@ -291,7 +299,17 @@ export function createTimelineProjection({
   );
   const viewStart = sourceToTimeline(viewExtent.start);
   const viewEnd = sourceToTimeline(viewExtent.end);
-  const viewSpan = Math.max(viewEnd - viewStart, 0);
+  const viewSpan = displacement(viewExtent.start, viewExtent.end);
+
+  function sourceToFraction(source) {
+    return viewSpan > 0 ? displacement(viewExtent.start, source) / viewSpan : 0;
+  }
+
+  function fractionToSource(fraction) {
+    const part = clamp(Number(fraction) || 0, 0, 1);
+    return part === 1 ? viewExtent.end
+      : sourceAtOffset(viewExtent.start, part * viewSpan);
+  }
 
   function coordinateToFraction(coordinate) {
     if (!(viewSpan > 0)) return 0;
@@ -299,7 +317,8 @@ export function createTimelineProjection({
   }
 
   function fractionToCoordinate(fraction) {
-    return viewStart + clamp(Number(fraction) || 0, 0, 1) * viewSpan;
+    const part = clamp(Number(fraction) || 0, 0, 1);
+    return part === 1 ? viewEnd : viewStart + part * viewSpan;
   }
 
   // A pixel-space length converted into timeline units. Widths and distances
@@ -309,8 +328,11 @@ export function createTimelineProjection({
   }
 
   function withinView(source) {
-    return source >= viewExtent.start - EPSILON
-      && source <= viewExtent.end + EPSILON;
+    return source >= viewExtent.start && source <= viewExtent.end;
+  }
+
+  function overlapsView(extent) {
+    return extent.end > viewExtent.start && extent.start < viewExtent.end;
   }
 
   return Object.freeze({
@@ -320,15 +342,20 @@ export function createTimelineProjection({
     viewStart,
     viewEnd,
     viewSpan,
+    sourceToFraction,
+    fractionToSource,
     coordinateToFraction,
     fractionToCoordinate,
     fractionToDistance,
     withinView,
+    overlapsView,
     segments,
     weightContributors,
     weightRelaxation: effectiveWeightRelaxation,
     sourceToTimeline,
     timelineToSource,
+    displacement,
+    sourceAtOffset,
     timelineDistance,
     timelineMidpoint,
     stepSourceByTimeline,

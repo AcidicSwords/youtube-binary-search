@@ -1,140 +1,222 @@
 # Video Cartography Clockwork
 
-This index names the owner and bounded consequence of each cross-module
-relation. Detailed behavior remains in `SPEC.md` and `IMPLEMENTATION.md`.
+This is the compact authority for how state crosses module boundaries. Every
+relation has one owner, one consequence, and explicit protected dimensions.
+`LEXICON.md` owns names; `SPEC.md` and `IMPLEMENTATION.md` expand the laws here.
 
-## Freeze Panorama
+## Governing relation
 
-- **Owner** `panorama.js`
-- **Inputs** current Cycle, attained Tail/Lead offsets, available sides
-- **Relation** stop the Cycle at the attained relation
-- **Outputs** Frozen Panorama, stable Panorama Window
-- **Allowed mutations** Panorama runtime Cycle and side modes
-- **Protected non-effects** Current, preferences, projection, Section
-  Weightings, history, Traversal Trace
-- **Tests** `panorama-runtime-tests.mjs`, `panorama-bounds-tests.mjs`,
-  `panorama-render-smoke.mjs`
+Preserve consequencefully different state; compress consequence-equivalent
+machinery; route equivalent interactions through one relation; and expose
+across module boundaries every distinction required by downstream composition.
 
-## Stretch Panorama
+Source Time is authoritative. The Session describes one reader in Source Time;
+the Guide retains named structure in it; Effective Projection maps it into
+positive, invertible Timeline Space; operators transform exactly one declared
+relation; transports observe without silently rewriting semantics; Panorama
+presents that observation. Multiple routes to one consequence converge before
+mutation.
 
-- **Owner** `panorama.js` with the pure Cycle in `panorama-geometry.js`
-- **Inputs** Frozen Panorama and its attained offsets
-- **Relation** continue expansion or contraction from the frozen relation
-- **Outputs** stretching Panorama Cycle
-- **Allowed mutations** Panorama runtime Cycle and side modes
-- **Protected non-effects** Current, Step Distance, projection, Section
-  Weightings, history, Traversal Trace
-- **Tests** `panorama-cycle-tests.mjs`, `panorama-runtime-tests.mjs`,
-  `panorama-render-smoke.mjs`
+## Session commitment
 
-## Panorama Window retention
+- **Owner** `session.js`
+- **Inputs** canonical operator intent, current Session, Range
+- **Relation** validate, checkpoint once, apply one semantic transaction
+- **Outputs** committed Current, Current Neighborhood, Active Span, selections
+- **Allowed mutations** only the dimensions named by the invoked operator
+- **Protected non-effects** media state, preferences, Guide unless retention is
+  explicit, projection inputs unless Weighting is edited
+- **Proofs** `tests.mjs`, `semantic-boundary-tests.mjs`, `state-integrity-tests.mjs`
 
-- **Owner** `panorama.js` for observation; `session.js` for retention
-- **Inputs** Frozen positive Panorama Window
-- **Relation** offer the Window as an ordinary Section source
-- **Outputs** ordinary Guide Section
-- **Allowed mutations** ordinary Session/Guide retention transaction
-- **Protected non-effects** no Panorama identity enters the Guide schema
-- **Tests** `panorama-layout-tests.mjs`, `panorama-bounds-tests.mjs`
+## Guide retention
 
-## Timeline Allocation Factor
+- **Owner** `guide.js`; transaction boundary in `session.js`
+- **Inputs** explicit Retain Pin or Retain Section, existing canonical identity
+- **Relation** reuse exact Pins and duplicates; otherwise create retained state
+- **Outputs** Group, Pin, or Section identity and synchronized selections
+- **Allowed mutations** Guide and the corresponding retained selection
+- **Protected non-effects** Current, Range, Active Span, projection geometry
+  except when a Section Weighting or Group Use Weights state changes
+- **Proofs** `group-tests.mjs`, `guide-session-completion-tests.mjs`,
+  `guide-composition-smoke.mjs`
 
-- **Owner** `timeline-projection.js`; formatted by `view.js`
-- **Inputs** effective projected extent and positive Source-Time extent
-- **Relation** projected Timeline-Space extent divided by Source-Time extent
-- **Outputs** qualified derived allocation factor
-- **Allowed mutations** none
-- **Protected non-effects** stored Section Weighting and Effective Weight remain
-  distinct; arithmetic and projection are unchanged
-- **Tests** `timeline-projection-tests.mjs`, `section-weighting-smoke.mjs`
+Group presentation and participation are independent: **Show on Timeline**
+selects at most one drawn Group, while any number of Groups may **Use Weights**.
 
-## Active playback policy
+## Effective Projection
 
-- **Owner** `transport.js`; orchestrated by `app.js`
-- **Inputs** Shift Playback, textured setting, fixed wish, Effective Weight,
-  offered rates, actual rate, Panorama availability
-- **Relation** derive observation policy, rate policy, requested rate, and
-  Panorama eligibility atomically
-- **Outputs** one coherent active Playback transport policy
-- **Allowed mutations** active Playback policy and environmental rate request
-- **Protected non-effects** Current, Active Span, history, Traversal Trace,
-  transport identity unless existing replacement law requires it
-- **Tests** `transport-tests.mjs`, `transport-coherence-smoke.mjs`
+- **Owner** `timeline-projection.js`
+- **Inputs** Range, Group Use Weights state, Section Weightings, transient Weight
+  relaxation
+- **Relation** compile one positive, invertible Source-Time↔Timeline-Space map
+- **Outputs** segments, effective contributors, forward and inverse transforms
+- **Allowed mutations** none; the projection is derived and immutable
+- **Protected non-effects** stored Weightings, Guide identity, Current, history
+- **Consumers** geometry, Weight Gradient, Source-Time Grid, hit testing, drag
+  conversion, Step, Refine, adaptive Reach, spatial readouts, Textured Playback
+- **Proofs** `timeline-projection-tests.mjs`, `weighting-invariance-tests.mjs`,
+  `section-weighting-smoke.mjs`
 
-## Automatic Context
+## Step and Refine
 
-- **Owner** Context transport in `transport.js`; orchestration in `app.js`
-- **Inputs** committed Current, Context Duration, Range
-- **Relation** derive one clipped Context Window and observe it
-- **Outputs** Context transport, Cursor, Panorama Context Frame
-- **Allowed mutations** environmental observation state
-- **Protected non-effects** Current, history, Traversal Trace
-- **Tests** `context-smoke.mjs`, `transport-tests.mjs`
+- **Owner** `session.js`; projection supplied by `app.js`
+- **Inputs** Current Neighborhood, direction, Effective Projection; Step also
+  reads Step Distance
+- **Relation** Refine chooses a projected midpoint; Step advances a projected
+  distance. Refine keeps the departure until it reaches or crosses it. Step
+  edits the arrival about that departure. Shift selects Local Refine or
+  retained-Pin Step traversal.
+- **Outputs** Current, Current Neighborhood, Active Span
+- **Allowed mutations** those three Session dimensions and one history entry
+- **Protected non-effects** Range, Guide structure, Weighting, preferences
+- **Proofs** `operator-coherence-tests.mjs`, `semantic-composition-tests.mjs`,
+  `step-gesture-tests.mjs`
 
-## Ghost scan and settlement
+## Direct manipulation and Nudge
 
-- **Owner** `app.js`; historical evidence in `traversal-trace.js`; future
-  addresses in `traversal-prospects.js`
-- **Inputs** fixed Anchor, one frozen Trace stream with appended future entries,
-  wheel direction
-- **Relation** scan a provisional Ghost Candidate; commit only on settlement
-- **Outputs** preview Active Span/Neighborhood, then one settled movement
-- **Allowed mutations** preview state during scan; one canonical settlement
-- **Protected non-effects** scan and cancellation change neither Current,
-  history, nor Traversal Trace
-- **Tests** `ghost-tests.mjs`, `ghost-smoke.mjs`, `ripple-smoke.mjs`
+- **Owner** gesture orchestration in `app.js`; canonical mutation in `session.js`
+  or `guide.js`
+- **Inputs** pointer/keyboard displacement, one acquired object, projection when
+  the gesture is spatial
+- **Relation** preview freely, then resolve once to the same exact operation used
+  by buttons and keys
+- **Outputs** Current, Range boundary, Pin, Section endpoint, or whole Section
+  displacement. The held map and Frame read the same candidate. Release
+  accepts the last displacement once. Cancel restores the opening pictures.
+- **Allowed mutations** only the acquired object and linked canonical relations
+- **Protected non-effects** unrelated Guide objects, playback policy, Weighting
+- **Proofs** `nudge-tests.mjs`, `interaction-smoke.mjs`,
+  `transaction-integrity-smoke.mjs`, `timeline-render-smoke.mjs`,
+  `transport-coherence-smoke.mjs`
 
-## Traversal Prospect
+## Focus
 
-- **Owner** `traversal-prospects.js`
-- **Inputs** Ripple identity, source generation, resolved Context boundaries
-- **Relation** push distinct Start then End occurrences onto Ghost's forward
-  side newest first; the last completed Ripple is traversed first; consume by
-  identity
-- **Outputs** Ripple Start Prospect and Ripple End Prospect
-- **Allowed mutations** transient source-scoped prospect collection
-- **Protected non-effects** no persistence, Guide, history, or Traversal Trace
-- **Tests** `traversal-prospects-tests.mjs`, `ripple-random-tests.mjs`, Ripple
-  semantic/browser proofs
+- **Owner** `session.js`; viewport derivation in `timeline-projection.js`
+- **Inputs** acquired Timeline Section or positive Active Span, Range, Current,
+  Effective Projection
+- **Relation** save the previous Range, install the extent as Range and viewport,
+  and reopen the Current Neighborhood within it. Keep Current when inside.
+  Unfocus restores the saved Range and keeps Current within its bounds.
+- **Outputs** Focus, Range, Current Neighborhood and the corresponding viewport
+- **Allowed mutations** those dimensions, any Active Span falling outside the
+  new Range, and one semantic-history entry
+- **Protected non-effects** source duration and order, Guide, Weighting,
+  Weight relaxation, prospect identity
+- **Proofs** `focus-viewport-tests.mjs`, `system-coherence-tests.mjs`
 
-## Ripple observation
+## Carry
 
-- **Owner** active identity in `app.js`; observation in the shared Context
-  transport
-- **Inputs** Shift-clicked bare-Timeline Address, Context Duration, Range,
-  source generation
-- **Relation** invert through the effective Timeline Projection, derive the
-  ordinary clipped Context Window, and observe without moving Current
-- **Outputs** status-only observation feedback and two transient future
-  Addresses after successful completion; no Timeline projection
-- **Allowed mutations** transient Ripple observation and prospect state
+- **Owner** `app.js` orchestration over canonical Guide movement
+- **Inputs** acquired retained Pin or Section and the exact Timeline-Space
+  displacement produced by a compatible navigation operation
+- **Relation** translate the retained object through the same displacement,
+  clipped by its structural and source bounds
+- **Outputs** moved retained object plus the ordinary navigation result
+- **Allowed mutations** acquired object and navigation-owned Session dimensions
+- **Protected non-effects** all other Guide objects and operator laws
+- **Proofs** `semantic-boundary-tests.mjs`, `cross-interaction-stress.mjs`
+
+## Relax and Restore Weights
+
+- **Owner** transient state in `app.js`; resolution in `timeline-projection.js`
+- **Inputs** acquired Section or complete-map scope
+- **Relation** omit the scoped Weighting contribution, or restore it, without
+  editing retained data
+- **Outputs** a newly compiled Effective Projection
+- **Allowed mutations** transient weight-relaxation state only
+- **Protected non-effects** Section Weightings, Guide, semantic history,
+  playback transport identity
+- **Proofs** `section-weighting-smoke.mjs`, `semantic-boundary-tests.mjs`
+
+## Playback
+
+- **Owner** `transport.js`; orchestration in `app.js`; actual rate in `youtube.js`
+- **Inputs** ordinary/Shift invocation, Fixed or Textured setting, fixed wish,
+  Effective Weight, offered and actual rates, complete symmetric Panorama rates
+- **Relation** resolve observation policy and rate policy atomically. Fixed Shift
+  is Center-only. Textured Shift reads Effective Weight and retains Panorama only
+  when a complete symmetric side-rate triplet exists.
+- **Outputs** one Playback transport. Sample Center before paint during
+  visible playback. The rate policy, Panorama, Cursor and projected operator
+  targets share that sample. A redraw between samples uses the same
+  observation. Activation or a new seek can require a fresh sample.
+- **Allowed mutations** transport and environmental player request
+- **Protected non-effects** Current until observation settles, Active Span,
+  Guide, Weighting, semantic history
+- **Proofs** `transport-tests.mjs`, `transport-coherence-smoke.mjs`,
+  `panorama-runtime-tests.mjs`
+
+## Panorama
+
+- **Owner** `panorama.js`; pure cycle in `panorama-geometry.js`
+- **Inputs** Center observation, available symmetric rates, Inner/Outer Offsets,
+  Side Rate Step, Range
+- **Relation** both offsets open or close by the same Side Rate Step per
+  second of running wall time. Resolve elapsed motion before a turn or change
+  to the shared bounds. Freeze holds the offsets. Stretch resumes from them.
+- **Outputs** Panorama Cycle, panes, and the Panorama Window between the
+  two currently available Step destinations. Freeze makes it retainable.
+- **Allowed mutations** Panorama runtime state; an explicit Retain may create an
+  ordinary Section from a frozen positive Window
+- **Protected non-effects** Current, projection, Weightings, history, Trace
+- **Proofs** `panorama-*-tests.mjs`, `panorama-render-smoke.mjs`
+
+## Context
+
+- **Owner** `transport.js`; orchestration in `app.js`
+- **Inputs** observation Address, Context Duration, Range
+- **Relation** independently clip both Context Window boundaries and observe it
+- **Outputs** Context transport, ordinary Cursor, Panorama Context Frame
+- **Allowed mutations** transient observation state
+- **Protected non-effects** Current, Active Span, Guide, history, Traversal Trace
+- **Proofs** `context-smoke.mjs`, `transport-tests.mjs`
+
+## Ghost
+
+- **Owner** `app.js`; evidence in `traversal-trace.js`; prospects in
+  `traversal-prospects.js`
+- **Inputs** fixed Ghost Anchor, newest matching historical occurrence, frozen
+  valid prospects, wheel direction
+- **Relation** `past LIFO ← Current → future LIFO`. Each gesture freezes one
+  stream and scans a provisional Candidate. Gestures never continue one
+  another. Historical settlement appends the ordinary Anchor→Candidate movement,
+  making that new occurrence the next pivot. Future settlement uses canonical Go
+  and consumes the exact prospect only after success.
+- **Outputs** scan preview, then one ordinary committed movement and Active Span
+- **Allowed mutations** preview state during scan; canonical Go/Trace/history at
+  settlement; exact prospect consumption for a future
+- **Protected non-effects** scanning and cancellation change no semantic state;
+  Ghost restores no historical world
+- **Proofs** `traversal-trace-tests.mjs`, `ghost-tests.mjs`, `ghost-smoke.mjs`,
+  `ripple-random-tests.mjs`
+
+## Ripple
+
+- **Owner** identity and settlement in `app.js`; shared Context transport in
+  `transport.js`; prospects in `traversal-prospects.js`
+- **Inputs** bare-Timeline Shift-click Address, Context Duration, Range, source
+  generation
+- **Relation** invert with Effective Projection, retarget ordinary Context, and
+  show its ordinary Cursor. Publish End then Start as newest-first prospects only
+  after successful completion. Cancellation, retarget, takeover, or source
+  replacement publishes nothing.
+- **Outputs** transient observation identity and, on completion, two exact
+  source-scoped prospects
+- **Allowed mutations** Context/Cursor/Panorama observation, then prospect state
 - **Protected non-effects** Current, Neighborhood, Active Span, Focus, Guide,
-  selections, Weightings, relaxation, history, Traversal Trace
-- **Tests** Ripple pure, randomized, semantic, transport, browser, and render
-  proofs
-
-## Ripple prospect settlement
-
-- **Owner** canonical Go in `app.js`/`session.js`
-- **Inputs** one selected valid Traversal Prospect
-- **Relation** settle through ordinary Go, then consume that prospect
-- **Outputs** Current movement, ordinary Active Span, one history checkpoint,
-  one ordinary Traversal Trace movement
-- **Allowed mutations** exactly the canonical Go transaction plus prospect
-  consumption after success
-- **Protected non-effects** no synthetic Ghost action, parallel movement
-  operation, Ripple-specific history, transport, projection, player, or Active
-  Span
-- **Tests** Ripple Ghost/semantic/browser proofs
+  Weightings, history, Traversal Trace; no Ripple-specific Timeline object
+- **Proofs** `traversal-prospects-tests.mjs`, `ripple-random-tests.mjs`,
+  `ripple-smoke.mjs`, `ripple-render-smoke.mjs`
 
 ## Source replacement
 
-- **Owner** `app.js`
-- **Inputs** new loaded-source generation
-- **Relation** invalidate callbacks, cancel active observation, clear
-  source-scoped transient state
-- **Outputs** clean source boundary
-- **Allowed mutations** transport cancellation, Ripple/Ghost preview cleanup,
-  Traversal Prospect clear
-- **Protected non-effects** no stale callback may mutate the replacement source
-- **Tests** `source-boundary-smoke.mjs`, Ripple lifecycle proofs
+- **Owner** generation boundary in `app.js`; loaded identity in `youtube.js`
+- **Inputs** one accepted new loaded-source generation
+- **Relation** invalidate stale callbacks, settle observation owners, and clear
+  every source-scoped semantic and transient object exactly once
+- **Outputs** a clean Session/Guide/transport/Panorama/Trace/prospect generation
+- **Allowed mutations** the complete declared source transition
+- **Protected non-effects** no callback or player event from the old generation
+  may mutate the new one
+- **Proofs** `youtube-tests.mjs`, `source-boundary-smoke.mjs`,
+  `state-integrity-tests.mjs`

@@ -1,5 +1,5 @@
 // Transient physical playback state. Transport never enters Undo history directly.
-import { EPSILON, clamp } from "./range-geometry.js";
+import { EPSILON, clamp, sameAddress } from "./range-geometry.js";
 
 export const TRANSPORT_KIND = Object.freeze({
   IDLE: "idle",
@@ -26,6 +26,7 @@ export const RATE_POLICY_KIND = Object.freeze({
 // a Center anywhere on the ladder still has neighbours one step away.
 export const CENTER_RATE_OCTAVE_STEP = 0.25;
 export const PANORAMA_SIDE_STEP = 0.25;
+export const PANORAMA_SIDE_RATE_STEPS = Object.freeze([PANORAMA_SIDE_STEP, 0.5, 0.75]);
 const RATE_EPSILON = 1e-9;
 
 export function idleTransport() {
@@ -36,7 +37,7 @@ export function isTransportActive(transport) {
   return Boolean(transport && transport.kind !== TRANSPORT_KIND.IDLE);
 }
 
-export function transportPanoramaRange(transport, range) {
+export function transportPanoramaRange(_transport, range) {
   if (
     !range
     || !Number.isFinite(range.start)
@@ -52,8 +53,8 @@ export function isProperRange(range, duration) {
     && Number.isFinite(range.end)
     && Number.isFinite(duration)
     && (
-      range.start > EPSILON
-      || range.end < duration - EPSILON
+      !sameAddress(range.start, 0)
+      || !sameAddress(range.end, duration)
     )
   );
 }
@@ -74,6 +75,16 @@ export function deriveContextWindow(anchor, range, seconds) {
   return end - start > EPSILON ? { start, end } : null;
 }
 
+// Before a seek enters its pass, the decoder may still show a preceding
+// keyframe or the End of the previous lap. Neither is watched on this pass.
+// Once entered, every sample (including the last one before Pause) counts.
+export function playbackPosition(transport, time) {
+  if (transport?.kind !== TRANSPORT_KIND.PLAYBACK || transport.enteredPath) return time;
+  if (transport.cycles && time >= transport.returnModel?.range?.end) return null;
+  return time >= transport.entry - EPSILON && time <= transport.entry + 1.5
+    ? time : null;
+}
+
 export function createContextTransport({ anchor, range, seconds }) {
   const window = deriveContextWindow(anchor, range, seconds);
   if (!window) return idleTransport();
@@ -87,6 +98,7 @@ export function createContextTransport({ anchor, range, seconds }) {
     // turning automatic recognition into Traversal Trace evidence.
     entry: window.start,
     enteredWindow: false,
+    retries: 0,
     startedAt: Date.now()
   };
 }
@@ -197,13 +209,13 @@ export function resolveTexturedRate(weight, rates) {
 // neighbour yields no triplet rather than an asymmetric substitute, because
 // unequal side steps would break the one relation the Panorama rests on — Tail and
 // Lead equally displaced from Center, cycling at one shared speed.
-export function panoramaTriplet(centerRate, rates) {
+export function panoramaTriplet(centerRate, rates, step = PANORAMA_SIDE_STEP) {
   const center = positiveRate(centerRate);
-  const tail = center - PANORAMA_SIDE_STEP;
-  const lead = center + PANORAMA_SIDE_STEP;
+  if (!(step > 0 && step < 1)) return null;
+  const tail = center - step;
+  const lead = center + step;
   if (!(tail > 0)) return null;
-  const offered = normalizedOfferedRates(rates);
-  const offers = rate => offered.some(value => Math.abs(value - rate) <= RATE_EPSILON);
+  const offers = rate => Array.isArray(rates) && rates.some(value => Math.abs(Number(value) - rate) <= RATE_EPSILON);
   if (!offers(center) || !offers(tail) || !offers(lead)) return null;
   return { tail, center, lead };
 }
@@ -215,6 +227,25 @@ export function panoramaTriplet(centerRate, rates) {
 export function offerIsKnown(rates) {
   return Array.isArray(rates)
     && rates.filter(rate => Number.isFinite(Number(rate)) && Number(rate) > 0).length > 1;
+}
+
+// Resolve one pair for both directions. A side may need either rate after
+// the next turn. Independent rounding can make one side drift into Center.
+// Keep the stored preference intact when a different Center needs a narrower
+// pair. Before the player reports its ladder, run the intended relation.
+export function resolveCycleStep(center, wish, ladders) {
+  const known = ladders.filter(offerIsKnown);
+  if (!known.length) return wish;
+  const candidates = [...new Set([...PANORAMA_SIDE_RATE_STEPS, wish])];
+  candidates.sort((a, b) => Math.abs(a - wish) - Math.abs(b - wish) || a - b);
+  return candidates.find(step =>
+    known.every(rates => panoramaTriplet(center, rates, step))
+  ) ?? null;
+}
+
+function supportsPanoramaRate(actual, offeredRates) {
+  if (!offerIsKnown(offeredRates)) return Math.abs(actual - 1) <= RATE_EPSILON;
+  return resolveCycleStep(actual, PANORAMA_SIDE_STEP, [offeredRates]) !== null;
 }
 
 // All mutable policy inputs for one running Playback resolve through this one
@@ -241,11 +272,7 @@ export function derivePlaybackPolicy({
     : resolveOfferedRate(ratePolicy.wish, offeredRates);
   const confirmedRate = positiveRate(actualRate);
   const panoramaEligibility = observationPolicy === OBSERVATION_POLICY.PANORAMA
-    && (
-      offerIsKnown(offeredRates)
-        ? panoramaTriplet(confirmedRate, offeredRates) !== null
-        : Math.abs(confirmedRate - 1) <= RATE_EPSILON
-    );
+    && supportsPanoramaRate(confirmedRate, offeredRates);
 
   return {
     observationPolicy,
@@ -268,7 +295,7 @@ export function resolvePlaybackRate(
 export function createPlaybackTransport({
   departure,
   parentNeighborhood,
-  parentResolutionBasis,
+  parentNeighborhoodBasis,
   returnModel,
   label = "Playback",
   operator = "playback",
@@ -285,7 +312,7 @@ export function createPlaybackTransport({
     departure,
     entry: departure,
     parentNeighborhood,
-    parentResolutionBasis,
+    parentNeighborhoodBasis,
     returnModel,
     label,
     operator,
@@ -336,6 +363,10 @@ export function withPlaybackRatePolicy(transport, ratePolicy, options = {}) {
 export function withDerivedPlaybackPolicy(transport, inputs = {}) {
   if (transport?.kind !== TRANSPORT_KIND.PLAYBACK) return transport;
   const policy = derivePlaybackPolicy(inputs);
+  if (transport.observationPolicy === policy.observationPolicy
+    && transport.ratePolicy.kind === policy.ratePolicy.kind
+    && transport.ratePolicy.wish === policy.ratePolicy.wish
+    && transport.requestedRate === policy.requestedRate) return transport;
   return {
     ...transport,
     observationPolicy: policy.observationPolicy,
@@ -353,11 +384,7 @@ export function withDerivedPlaybackPolicy(transport, inputs = {}) {
 export function playbackAllowsPanorama(transport, { offeredRates = null } = {}) {
   if (transport?.kind !== TRANSPORT_KIND.PLAYBACK) return false;
   if (transport.observationPolicy !== OBSERVATION_POLICY.PANORAMA) return false;
-  const actual = positiveRate(transport.actualRate);
-  if (!offerIsKnown(offeredRates)) {
-    return Math.abs(actual - 1) <= RATE_EPSILON;
-  }
-  return panoramaTriplet(actual, offeredRates) !== null;
+  return supportsPanoramaRate(positiveRate(transport.actualRate), offeredRates);
 }
 
 export function rebasePlaybackTransport(
@@ -371,6 +398,7 @@ export function rebasePlaybackTransport(
     phase: "starting",
     entry,
     enteredPath: false,
+    retries: 0,
     cycles: (transport.cycles || 0) + 1,
     startedAt
   };

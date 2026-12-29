@@ -99,7 +99,7 @@ assert.notEqual(afterFirstRefine, startedAt, "Refine forward moves Current.");
 await press("e");
 await press("q");
 assert.match(byId.get("section-window").textContent, /\d/,
-  "Refining establishes a Active Span, which is what every later operator consumes.");
+  "Refining establishes an Active Span, which is what every later operator consumes.");
 const surveyed = byId.get("section-window").textContent;
 
 // ==============================================================================
@@ -190,7 +190,7 @@ const beforeCompose = sectionRows().length;
 byId.get("retain").dispatch("click", { detail: 1, shiftKey: true });
 await flush();
 assert.equal(sectionRows().length, beforeCompose + 1,
-  "A composed span is an ordinary extent, so Tag retains it as a parent.");
+  "A composed span is an ordinary extent, so Retain retains it as a parent.");
 assert.match(composed, /\d:\d\d–\d:\d\d/);
 
 // ==============================================================================

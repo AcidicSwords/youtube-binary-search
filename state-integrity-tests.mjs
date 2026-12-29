@@ -16,8 +16,10 @@ import {
 } from "./guide.js";
 import {
   createSession,
+  moveGuideSection,
   saveExtentAsSection,
-  step
+  step,
+  undo
 } from "./session.js";
 import { projectionForModel } from "./timeline-projection.js";
 
@@ -96,6 +98,30 @@ const clone = value => structuredClone(value);
   const invalidMembership = clone(valid);
   invalidMembership.sections[0].groupId = "missing";
   assert.equal(validateGuide(invalidMembership, 10), false);
+}
+
+// A drag amends one origin many times. Linked endpoints follow inside each
+// draft. None of the three tables, or nested imported data, can leak back.
+{
+  const guide = createGuide("drag-origin");
+  const section = createSectionFromTimes(guide, 5, 15).section;
+  const neighbor = createSectionFromTimes(guide, 15, 30).section;
+  assert.equal(neighbor.startPinId, section.endPinId);
+  section.provenance = { source: { position: 5 } };
+  guide.pins[1].provenance = { parts: [15] };
+  const before = clone(guide);
+  const origin = createSession({ duration: 40, guide });
+  const draft = moveGuideSection(origin, section.id, 4, { amend: true }).session;
+  assert.deepEqual(draft.model.guide.pins.map(pin => pin.t), [9, 19, 30]);
+  assert.equal(draft.history.length, 0);
+  draft.model.guide.sections[0].provenance.source.position = 9;
+  draft.model.guide.pins[1].provenance.parts.push(19);
+  draft.model.guide.groups[0].weightsEnabled = false;
+  assert.deepEqual(origin.model.guide, before);
+  const moved = moveGuideSection(origin, section.id, -2).session;
+  assert.deepEqual(moved.model.guide.pins.map(pin => pin.t), [3, 13, 30]);
+  assert.equal(moved.history.length, 1);
+  assert.deepEqual(undo(moved).session.model.guide, before);
 }
 
 // Every Group mutation updates the retained object it changes.
@@ -202,6 +228,13 @@ const clone = value => structuredClone(value);
   const moved = step(session, "forward", distance);
   assert.equal(moved.changed, true);
   assert.ok(Math.abs(moved.session.model.neighborhood.C - target) < 1e-6);
+  const addressed = step(session, "forward", null, { address: target, projection });
+  assert.equal(addressed.session.model.neighborhood.C, target);
+  assert.deepEqual(addressed.session.model.neighborhood, moved.session.model.neighborhood);
+  assert.deepEqual(
+    { ...addressed.session.model.activeSpan, createdAt: null },
+    { ...moved.session.model.activeSpan, createdAt: null }
+  );
 }
 
 // Composition-root guards ensure alternate routes retain the same owner.
@@ -218,8 +251,8 @@ const clone = value => structuredClone(value);
   assert.ok(app.includes("resetSourceScopedState();"));
   assert.ok(app.includes("state.chapters = [];"));
   assert.ok(app.includes("return orderedPins(sourceGuide)"));
-  assert.ok(app.includes("timelineProjection().timelineDistance("));
-  assert.ok(app.includes("selection.address"));
+  assert.match(app, /stepInSequence\(state\.session, direction, state\.pendingStep, \{\s*seconds: distance, address: options\.address/);
+  assert.ok(app.includes("address: selection.address"));
   assert.ok(app.includes("accept(moved, {"));
   assert.ok(app.includes("accept(result, {"));
   assert.ok(app.includes("accept(created, {"));

@@ -16,15 +16,13 @@
   <main class="app-shell">
     <header id="load-bar" class="load-bar">
       <div class="brand-block">
-        <div>
-          <h1>Video Cartography</h1>
-          <p>Resolve a video spatially, link Addresses as Pins and Sections, and weight how much of the Timeline each Section receives.</p>
-        </div>
+        <img src="favicon.svg" width="32" height="32" alt="">
+        <h1>Video Cartography</h1>
       </div>
       <div class="load-actions">
         <div class="url-row">
           <label class="sr-only" for="youtube-url">YouTube URL</label>
-          <input id="youtube-url" type="url" inputmode="url" autocomplete="off" placeholder="Paste a YouTube link">
+          <input id="youtube-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="YouTube link or video ID">
           <button id="load-video" class="primary" type="button">Load</button>
         </div>
         <div class="rail-toggle-group" aria-label="Workspace panels">
@@ -39,8 +37,19 @@
     </header>
 
     <div class="workspace">
-      <section id="reader-column" class="reader-column" aria-label="Video reader">
+      <section id="reader-column" class="reader-column awaiting-video" aria-label="Video reader">
         <section id="player-panel" class="player-panel" aria-label="Panorama">
+          <div class="reader-start">
+            <img src="panorama.svg" width="620" height="210" alt="">
+            <h2>Resolve a video spatially</h2>
+            <p>Refine backward or forward to find an Address. Retain a moment as a Pin or a passage as a Section in your Guide.</p>
+            <div class="start-keys">
+              <span><kbd>Q</kbd> Refine Backward</span>
+              <span><kbd>E</kbd> Refine Forward</span>
+              <span><kbd>T</kbd> Retain Pin</span>
+              <span><kbd>⇧T</kbd> Retain Section</span>
+            </div>
+          </div>
           <div id="panorama" class="panorama panorama-off" data-phase="off" aria-label="Panorama">
             <section id="tail-pane" class="panorama-pane panorama-pane-side tail-pane" aria-label="Tail panorama view">
               <div class="panorama-pane-bar">
@@ -52,9 +61,9 @@
                   <button id="tail-collapse" class="pane-collapse" type="button" aria-label="Collapse Tail" title="Collapse Tail"><span aria-hidden="true">‹</span></button>
                 </div>
               </div>
-              <div id="tail-player-surface" class="player-wrap side-player-surface" role="button" tabindex="0" aria-label="Step Backward"><div id="player-tail"></div></div>
+              <div id="tail-player-surface" data-preview-action="stepBackward" data-preview-side="tail" class="player-wrap side-player-surface" role="button" tabindex="0" aria-label="Step Backward"><div id="player-tail"></div></div>
               <div class="pane-panorama-controls tail-panorama-controls" aria-label="Tail panorama state">
-                <p class="panorama-side-state"><span>Tail</span><small id="tail-offset-state">0 s in 0.25–2.5 s</small></p>
+                <p class="panorama-side-state"><span id="tail-offset-label"></span><small id="tail-offset-state">—</small><small id="tail-bounds" class="pane-bounds"></small></p>
               </div>
               <button id="tail-restore" class="panorama-pane-restore" type="button" aria-label="Show Tail" hidden>
                 <span aria-hidden="true">←</span><span>Tail</span>
@@ -77,11 +86,11 @@
                   </button>
                 </div>
               </div>
-              <div class="player-wrap center-player-wrap">
+              <div id="center-player-wrap" class="player-wrap center-player-wrap">
                 <div id="player"></div>
                 <div class="center-transport-overlay">
-                  <button id="center-transport-surface" class="center-transport-surface" type="button" aria-label="Play Panorama" aria-pressed="false" disabled>
-                    <span id="center-transport-icon" class="center-transport-icon" aria-hidden="true">▶</span>
+                  <button id="center-transport-surface" class="center-transport-surface" type="button" aria-label="Play Panorama" aria-pressed="false" aria-keyshortcuts="Space Shift+Space" disabled>
+                    <span id="center-transport-icon" class="center-transport-icon" aria-hidden="true"></span>
                     <span id="center-transport-label" class="sr-only">Play Panorama</span>
                   </button>
                 </div>
@@ -103,9 +112,9 @@
                   <button id="lead-collapse" class="pane-collapse" type="button" aria-label="Collapse Lead" title="Collapse Lead"><span aria-hidden="true">›</span></button>
                 </div>
               </div>
-              <div id="lead-player-surface" class="player-wrap side-player-surface" role="button" tabindex="0" aria-label="Step Forward"><div id="player-lead"></div></div>
+              <div id="lead-player-surface" data-preview-action="stepForward" data-preview-side="lead" class="player-wrap side-player-surface" role="button" tabindex="0" aria-label="Step Forward"><div id="player-lead"></div></div>
               <div class="pane-panorama-controls" aria-label="Lead panorama state">
-                <p class="panorama-side-state"><span>Lead</span><small id="lead-offset-state">0 s in 0.25–2.5 s</small></p>
+                <p class="panorama-side-state"><span id="lead-offset-label"></span><small id="lead-offset-state">—</small><small id="lead-bounds" class="pane-bounds"></small></p>
               </div>
               <button id="lead-restore" class="panorama-pane-restore" type="button" aria-label="Show Lead" hidden>
                 <span>Lead</span><span aria-hidden="true">→</span>
@@ -116,380 +125,385 @@
           <div id="status" class="status" role="status" aria-live="polite">Load a YouTube video to begin.</div>
         </section>
 
-        <section id="timeline-panel" class="panel timeline-panel" aria-label="Range and Timeline">
-          <div class="panel-heading timeline-heading">
-            <div>
-              <span class="eyebrow">Range</span>
-              <h2>Timeline</h2>
-            </div>
-            <div class="timeline-legend" aria-label="Timeline layers">
-              <span id="timeline-key-sections" class="timeline-key key-sections" title="Sections: retained weighted extents"><i aria-hidden="true"></i>Sections</span>
-              <span id="timeline-key-range" class="timeline-key key-range" title="Range: navigable boundary"><i aria-hidden="true"></i>Range</span>
-              <span id="timeline-key-resolution" class="timeline-key key-resolution" title="Current Neighborhood: current neighborhood"><i aria-hidden="true"></i>Current Neighborhood</span>
-              <span id="timeline-key-active-span" class="timeline-key key-interval" title="Active Span: ordered movement extent"><i aria-hidden="true"></i>Active Span</span>
-              <span id="timeline-key-panorama" class="timeline-key key-panorama" title="Panorama Window: frozen relation"><i aria-hidden="true"></i>Panorama Window</span>
-              <span id="timeline-key-pins" class="timeline-key key-pins" title="Pins: retained source Addresses"><i aria-hidden="true"></i>Pins</span>
-            </div>
-            <div class="timeline-header">
-              <span><small>Cursor</small><strong id="cursor-time" aria-label="Observed position">—</strong></span>
-              <span><small>Duration</small><strong id="duration-time">0:00</strong></span>
-            </div>
-          </div>
-
-          <div id="timeline" class="timeline" aria-label="Weighted Timeline. Click inside Range to go directly to an Address.">
-            <div id="timeline-ruler" class="timeline-ruler" aria-hidden="true"></div>
-            <div class="track">
-              <div id="topography-layer" class="topography-layer" aria-hidden="true"></div>
-              <div id="range-fill" class="range-fill"></div>
-              <div id="neighborhood-fill" class="neighborhood-fill"></div>
-              <div id="active-span-fill" class="active-span-fill" hidden></div>
-              <div id="section-preview-fill" class="section-preview-fill" hidden></div>
-              <div id="pin-preview-marker" class="pin-preview-marker" hidden></div>
-              <div id="action-preview-fill" class="action-preview-fill" hidden></div>
-              <div id="panorama-window-fill" class="panorama-window-fill" hidden></div>
-            </div>
-            <div id="chapter-lane" class="chapter-lane" aria-hidden="true"></div>
-            <div id="section-lane" class="section-lane" aria-label="Sections"></div>
-            <div id="pin-lane" class="pin-lane" aria-label="Pins"></div>
-            <div id="pin-cluster-menu" class="pin-cluster-menu" role="menu" aria-label="Nearby Pins" hidden></div>
-
-            <button id="range-start-handle" class="marker range-handle" type="button" role="slider" aria-label="Range Start" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
-            <button id="range-end-handle" class="marker range-handle" type="button" role="slider" aria-label="Range End" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
-            <span id="neighborhood-backward-bound" class="marker resolution-marker" aria-hidden="true"></span>
-            <span id="neighborhood-forward-bound" class="marker resolution-marker" aria-hidden="true"></span>
-            <span id="backward-target-marker" class="marker target-marker" aria-hidden="true"></span>
-            <span id="forward-target-marker" class="marker target-marker" aria-hidden="true"></span>
-            <span id="current-departure-marker" class="marker current-departure-marker" aria-hidden="true" hidden></span>
-            <button id="current-marker" class="marker current-marker" type="button" role="slider" aria-label="Current; drag to Step, Shift-drag for precision" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
-            <span id="cursor-marker" class="marker cursor-marker" aria-hidden="true" hidden></span>
-            <span id="preview-current-marker" class="marker preview-current-marker" aria-hidden="true" hidden></span>
-          </div>
-        </section>
-
-        <div id="command-workspace" class="command-workspace">
-          <aside id="parameter-panel" class="panel parameter-panel" aria-labelledby="parameters-heading">
-            <div class="panel-heading compact-heading">
-              <div>
-                <span class="eyebrow">Inputs and state</span>
-                <h2 id="parameters-heading">State & Settings</h2>
+        <div class="reader-tools">
+          <section id="timeline-panel" class="panel timeline-panel" aria-label="Range and Timeline">
+            <div class="panel-heading timeline-heading">
+              <div title="Click to Go · Shift-click for Ripple · Hold G and scroll for Ghost">
+                <span class="eyebrow" id="timeline-scope">Range</span>
+                <h2>Timeline</h2>
               </div>
-              <p>Values entered here alter the operands used by the centered operators.</p>
-            </div>
-
-            <button id="range-state" class="parameter-state state-button" type="button" aria-controls="range-tools" aria-expanded="false">
-              <span>Active Range</span><strong id="range-label">—</strong>
-            </button>
-
-            <div id="neighborhood-state" class="parameter-state">
-              <span>Current Neighborhood</span><strong id="resolution-label">—</strong>
-            </div>
-
-            <details id="step-size-settings" class="tool-disclosure step-size-settings">
-              <summary><span>Step distance</span><span id="step-size-summary">10 units · manual</span></summary>
-              <div class="step-size-body">
-                <div class="segmented-control" role="group" aria-label="Step size mode">
-                  <button id="step-mode-fixed" type="button" aria-pressed="true">Manual</button>
-                  <button id="step-mode-adaptive" type="button" aria-pressed="false">Range-relative</button>
-                </div>
-                <label class="compact-setting" for="step-distance">
-                  <span>Manual distance</span>
-                  <span class="number-with-unit">
-                    <input id="step-distance" type="number" min="0.25" max="300" step="0.25"
-                      value="10" inputmode="decimal" disabled>
-                    <span>units</span>
-                  </span>
-                </label>
-                <div class="adaptive-step-presets" role="group" aria-label="Range-relative Step fraction">
-                  <button id="step-fraction-32" type="button" data-step-fraction="0.03125" aria-pressed="false">1/32</button>
-                  <button id="step-fraction-16" type="button" data-step-fraction="0.0625" aria-pressed="true">1/16</button>
-                  <button id="step-fraction-8" type="button" data-step-fraction="0.125" aria-pressed="false">1/8</button>
-                </div>
-                <p class="setting-note">Step distance is measured across the Timeline: one unit equals one source second at <span class="unit-mark">1×</span> Weight and covers proportionally less inside an expanded Section. Range-relative size follows the active Range’s weighted Timeline width. Every Step readout states the source time the movement will actually cross.</p>
-                <label class="compact-setting" for="nudge-distance">
-                  <span>Fine Nudge distance</span>
-                  <span class="number-with-unit">
-                    <input id="nudge-distance" type="number" min="0.042" max="10" step="0.001"
-                      value="0.042" inputmode="decimal" disabled>
-                    <span>s</span>
-                  </span>
-                </label>
-                <p class="setting-note">Nudge moves in source time. It is called a frame only when the media adapter proves an exact frame duration.</p>
+              <div class="timeline-legend" aria-label="Timeline layers">
+                <span id="timeline-key-range" class="timeline-key key-range" title="Movement and playback stay inside this Range"><i aria-hidden="true"></i>Range</span>
+                <span id="timeline-key-neighborhood" class="timeline-key key-neighborhood" title="The bounds whose midpoints Refine uses"><i aria-hidden="true"></i>Current Neighborhood</span>
+                <span id="timeline-key-sections" class="timeline-key key-sections" title="Sections keep passages between two Pins"><i aria-hidden="true"></i>Sections</span>
+                <span id="timeline-key-active-span" class="timeline-key key-active-span" title="The passage you can switch, focus or retain"><i aria-hidden="true"></i>Active Span</span>
+                <span id="timeline-key-panorama" class="timeline-key key-panorama" title="The interval between Tail and Lead. Freeze Panorama to retain it as a Section."><i aria-hidden="true"></i>Panorama Window</span>
+                <span id="timeline-key-pins" class="timeline-key key-pins" title="Pins mark saved moments and Section endpoints"><i aria-hidden="true"></i>Pins</span>
               </div>
-            </details>
-
-            <details id="range-tools" class="tool-disclosure">
-              <summary><span>Range tools</span></summary>
-              <div class="compact-actions range-actions">
-                <button id="go-range-start" type="button" disabled>Go to Start</button>
-                <button id="range-midpoint" type="button" disabled>Go to Timeline Midpoint</button>
-                <button id="go-range-end" type="button" disabled>Go to End</button>
-                <button id="range-start-here" type="button" disabled>Set Start Here</button>
-                <button id="full-video-range" type="button" disabled>Full Video</button>
-                <button id="range-end-here" type="button" disabled>Set End Here</button>
-              </div>
-            </details>
-
-            <details id="observation-settings" class="tool-disclosure observation-settings">
-              <summary><span>Automatic Context</span><span id="context-setting-value">5 s centered on Current</span></summary>
-              <div class="compact-settings">
-                <label class="compact-setting" for="context-duration">
-                  <span>Context Duration</span>
-                  <input id="context-duration" type="number" min="0" max="300" step="0.25"
-                    value="5" list="context-presets" inputmode="decimal" disabled>
-                  <datalist id="context-presets">
-                    <option value="0" label="Off"></option>
-                    <option value="3"></option>
-                    <option value="5"></option>
-                    <option value="10"></option>
-                  </datalist>
-                </label>
-                <p class="setting-note">Plays up to half before and half after each traversal point. Tail and Lead remain suspended until native Center playback resumes.</p>
-              </div>
-            </details>
-
-            <details id="playback-settings" class="tool-disclosure playback-settings">
-              <summary><span>Shift playback</span><span id="playback-rate-value">2× on Shift</span></summary>
-              <div class="compact-settings">
-                <label class="compact-setting" for="playback-rate">
-                  <span>Fixed rate</span>
-                  <select id="playback-rate" disabled></select>
-                </label>
-                <label class="compact-setting compact-check" for="playback-dynamic">
-                  <span>Follow Section weight</span>
-                  <input id="playback-dynamic" type="checkbox" disabled>
-                </label>
-                <p class="setting-note"><kbd>Space</kbd> plays Center at <span class="unit-mark">1×</span> with the Panorama cycling. <kbd>Shift</kbd> + <kbd>Space</kbd> plays Center alone at the Shift rate: the Panorama cannot hold its ratio at a changed rate, so Tail and Lead suspend for the duration. The fixed list offers exactly the rates this player reports it can play.</p>
-                <p class="setting-note">Following weight reads the map as a playback texture rather than correcting it: every doubling or halving of cumulative weight shifts the rate by one step. Weight <span class="unit-mark">2×</span> plays at <span class="unit-mark">0.75×</span>, weight <span class="unit-mark">4×</span> at <span class="unit-mark">0.5×</span>, weight <span class="unit-mark">0.5×</span> at <span class="unit-mark">1.25×</span>, and ground you never deformed plays at <span class="unit-mark">1×</span>. The Panorama keeps cycling alongside, one step either side of Center, and stands aside only at the ends of the rates this player offers. The rate changes as playback crosses Section boundaries.</p>
-              </div>
-            </details>
-
-            <details id="panorama-settings" class="tool-disclosure panorama-settings">
-              <summary><span>Panorama</span><span id="panorama-setting-value">0.25–2.5 s · 0.75× / 1.25×</span></summary>
-              <div class="compact-settings">
-                <label class="compact-setting" for="panorama-inner-offset">
-                  <span>Inner offset</span>
-                  <span class="number-with-unit">
-                    <input id="panorama-inner-offset" type="number" min="0.25" max="300" step="0.25" value="0.25" inputmode="decimal" disabled>
-                    <span>s</span>
-                  </span>
-                </label>
-                <label class="compact-setting" for="panorama-outer-offset">
-                  <span>Outer offset</span>
-                  <span class="number-with-unit">
-                    <input id="panorama-outer-offset" type="number" min="0.25" max="300" step="0.25" value="2.5" inputmode="decimal" disabled>
-                    <span>s</span>
-                  </span>
-                </label>
-                <label class="compact-setting" for="panorama-cycle-rate">
-                  <span>Cycle rate</span>
-                  <select id="panorama-cycle-rate" aria-label="Panorama cycling rate pair" disabled><option value="0.25">0.75× / 1.25×</option></select>
-                </label>
-                <p class="setting-note">Tail and Lead cycle between these offsets around Current. Showing or hiding the Panorama, collapsing a side, and holding a span stay on the Panorama itself, because those act on what you are looking at rather than being remembered settings.</p>
-              </div>
-            </details>
-
-            <details id="shortcut-help" class="tool-disclosure shortcut-help">
-              <summary id="shortcut-help-summary"><span>Keyboard</span><kbd>?</kbd></summary>
-              <div class="shortcut-grid">
-                <span><kbd>W</kbd> Reopen</span>
-                <span><kbd>Q</kbd>/<kbd>E</kbd> Refine</span>
-                <span><kbd>A</kbd>/<kbd>D</kbd> Step</span>
-                <span><kbd>S</kbd> Switch End</span>
-                <span><kbd>⇧Q</kbd>/<kbd>⇧E</kbd> Local Refine</span>
-                <span><kbd>⇧A</kbd>/<kbd>⇧D</kbd> Pins</span>
-                <span><kbd>R</kbd> Release relation and Timeline operand</span>
-                <span><kbd>X</kbd> Toggle topography for the selected Section; otherwise the whole Timeline</span>
-                <span>Weights are edited in the Guide</span>
-                <span><kbd>F</kbd> Focus / Unfocus</span>
-                <span><kbd>Alt</kbd> Carry selected retained object</span>
-                <span><kbd>T</kbd> Retain Pin</span>
-                <span><kbd>Space</kbd> Native play/pause</span>
-                <span><kbd>Shift</kbd>+<kbd>Space</kbd> Play at the Shift rate, Panorama suspended</span>
-                <span><kbd>O</kbd> Operators and State & Settings</span>
-                <span><kbd>⇧T</kbd> Retain Section</span>
-                <span><kbd>I</kbd> Guide</span>
-                <span>Hold <kbd>G</kbd> + wheel Ghost Traversal</span>
-                <span><kbd>[</kbd>/<kbd>]</kbd> Step size</span>
-                <span><kbd>,</kbd>/<kbd>.</kbd> Nudge</span>
-                <span><kbd>⇧</kbd>+wheel Nudge under pointer</span>
-                <span><kbd>⇧</kbd>+drag Precision</span>
-                <span><kbd>Z</kbd> Undo</span>
-                <span><kbd>C</kbd> Redo</span>
-                <span><kbd>Esc</kbd> Cancel gesture, then stop or close</span>
-              </div>
-            </details>
-          </aside>
-
-          <section id="navigation-panel" class="panel navigation-panel" aria-labelledby="navigation-heading">
-            <div class="panel-heading navigation-heading">
-              <div>
-                <span class="eyebrow">Operator matrix</span>
-                <h2 id="navigation-heading">Operators</h2>
-              </div>
-              <div class="navigation-heading-tools">
-                <p>Operators share one Active Span and traverse the weighted timeline; every source Address remains ordered and reachable.</p>
-                <button id="shift-layer-toggle" class="shift-layer-toggle" type="button" aria-pressed="false">
-                  <span>Shift layer</span><strong id="shift-layer-state">Off</strong>
-                </button>
+              <div class="timeline-header">
+                <span><small>Cursor</small><strong id="cursor-time" aria-label="Observed position">—</strong></span>
+                <span><small>Duration</small><strong id="duration-time">0:00</strong></span>
               </div>
             </div>
 
-            <div class="navigation-deck">
-              <button id="refine-backward" class="nav-action primary direction backward" type="button" data-preview-action="refineBackward" aria-keyshortcuts="Q Shift+Q" disabled>
-                <span class="action-name"><kbd>Q</kbd> <span id="refine-backward-label" class="action-label">Refine Backward</span></span>
-                <span id="backward-meta" class="action-meta">—</span>
-              </button>
-              <button id="reopen" class="nav-action reopen-action" type="button" data-preview-action="reopen" aria-keyshortcuts="W" disabled>
-                <span class="action-name"><kbd>W</kbd> <span class="action-label">Reopen</span></span>
-                <span id="reopen-meta" class="action-meta">—</span>
-              </button>
-              <button id="refine-forward" class="nav-action primary direction forward" type="button" data-preview-action="refineForward" aria-keyshortcuts="E Shift+E" disabled>
-                <span class="action-name"><kbd>E</kbd> <span id="refine-forward-label" class="action-label">Refine Forward</span></span>
-                <span id="forward-meta" class="action-meta">—</span>
-              </button>
+            <div id="timeline" class="timeline" aria-label="Weighted Timeline. Click inside Range to go directly to an Address. Shift-click to observe a Ripple.">
+              <div id="timeline-ruler" class="timeline-ruler" aria-hidden="true"></div>
+              <div class="track">
+                <div id="topography-layer" class="topography-layer" aria-hidden="true"></div>
+                <div id="range-fill" class="range-fill"></div>
+                <div id="neighborhood-fill" class="neighborhood-fill"></div>
+                <div id="active-span-fill" class="active-span-fill" hidden></div>
+                <div id="section-preview-fill" class="section-preview-fill" hidden></div>
+                <div id="pin-preview-marker" class="pin-preview-marker" hidden></div>
+                <div id="action-preview-fill" class="action-preview-fill" hidden></div>
+                <div id="panorama-window-fill" class="panorama-window-fill" hidden></div>
+              </div>
+              <div id="chapter-lane" class="chapter-lane" aria-hidden="true"></div>
+              <div id="section-relations" class="section-relations" aria-hidden="true"></div>
+              <div id="section-lane" class="section-lane" aria-label="Sections"></div>
+              <div id="pin-lane" class="pin-lane" aria-label="Pins"></div>
+              <div id="pin-cluster-menu" class="pin-cluster-menu" role="menu" aria-label="Nearby Pins" hidden></div>
 
-              <button id="step-backward" class="nav-action direction backward" type="button" data-preview-action="stepBackward" aria-keyshortcuts="A ArrowLeft Shift+A Shift+ArrowLeft" disabled>
-                <span class="action-name"><kbd>A</kbd> <span id="step-backward-label" class="action-label">Step Backward</span></span>
-                <span id="step-backward-meta" class="action-meta">—</span>
-              </button>
-              <button id="switch-end" class="nav-action endpoint-action" type="button" data-preview-action="switchActiveEnd" aria-keyshortcuts="S" disabled>
-                <span class="action-name"><kbd>S</kbd> <span class="action-label">Switch End</span></span>
-                <span id="switch-end-meta" class="action-meta">No Active Span</span>
-              </button>
-              <button id="step-forward" class="nav-action direction forward" type="button" data-preview-action="stepForward" aria-keyshortcuts="D ArrowRight Shift+D Shift+ArrowRight" disabled>
-                <span class="action-name"><kbd>D</kbd> <span id="step-forward-label" class="action-label">Step Forward</span></span>
-                <span id="step-forward-meta" class="action-meta">—</span>
-              </button>
-
-              <button id="release" class="nav-action lifecycle-action" type="button" data-preview-action="release" aria-keyshortcuts="R" disabled>
-                <span class="action-name"><kbd>R</kbd> <span class="action-label">Release</span></span>
-                <span id="release-meta" class="action-meta">No Active Span</span>
-              </button>
-              <button id="retain" class="nav-action lifecycle-action retain-action" type="button" data-preview-action="retain" aria-keyshortcuts="T Shift+T" disabled>
-                <span class="action-name"><kbd>T</kbd> <span id="retain-label" class="action-label">Retain Pin</span></span>
-                <span id="retain-meta" class="action-meta">Current → Pin</span>
-              </button>
-              <button id="focus-toggle" class="nav-action lifecycle-action focus-action" type="button" data-preview-action="focus" aria-keyshortcuts="F" disabled>
-                <span class="action-name"><kbd>F</kbd> <span id="focus-toggle-label" class="action-label">Focus</span></span>
-                <span id="focus-toggle-meta" class="action-meta">No target</span>
-              </button>
-            </div>
-
-            <div class="operator-auxiliary-actions">
-              <button id="weight-relaxation-toggle" class="weight-relaxation-action" type="button" aria-pressed="false" aria-keyshortcuts="X" disabled>
-                <span class="action-name"><kbd>X</kbd> <span id="weight-relaxation-toggle-label" class="action-label">Relax Weights</span></span>
-                <span id="weight-relaxation-toggle-meta" class="action-meta">Complete map</span>
-              </button>
-            </div>
-
-            <div class="history-actions">
-              <button id="return-action" class="history-action undo-action" type="button" aria-keyshortcuts="Z" disabled>
-                <span class="action-name"><kbd>Z</kbd> <span class="action-label">Undo</span></span>
-                <span id="return-meta" class="action-meta">Nothing to undo</span>
-              </button>
-              <button id="redo-action" class="history-action redo-action" type="button" aria-keyshortcuts="C" disabled>
-                <span class="action-name"><kbd>C</kbd> <span class="action-label">Redo</span></span>
-                <span id="redo-meta" class="action-meta">Nothing to redo</span>
-              </button>
+              <button id="range-start-handle" class="marker range-handle" type="button" role="slider" aria-label="Range Start" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
+              <button id="range-end-handle" class="marker range-handle" type="button" role="slider" aria-label="Range End" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
+              <span id="neighborhood-backward-bound" class="marker neighborhood-marker" aria-hidden="true"></span>
+              <span id="neighborhood-forward-bound" class="marker neighborhood-marker" aria-hidden="true"></span>
+              <span id="backward-target-marker" class="marker target-marker" aria-hidden="true"></span>
+              <span id="forward-target-marker" class="marker target-marker" aria-hidden="true"></span>
+              <span id="current-departure-marker" class="marker current-departure-marker" aria-hidden="true" hidden></span>
+              <button id="current-marker" class="marker current-marker" type="button" role="slider" aria-label="Current; drag to Step, Shift-drag for precision" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
+              <span id="cursor-marker" class="marker cursor-marker" aria-hidden="true" hidden></span>
+              <span id="preview-current-marker" class="marker preview-current-marker" aria-hidden="true" hidden></span>
             </div>
           </section>
 
-          <aside id="guide-panel" class="guide-panel panel" aria-label="Guide" aria-hidden="false">
-            <div class="guide-header">
-              <div>
-                <span class="eyebrow">Retained structure</span>
-                <h2>Guide</h2>
-              </div>
-              <div class="guide-header-actions">
-                <button id="guide-compose-toggle" class="guide-compose-toggle" type="button" aria-pressed="false" title="Extend: the next Chapter, Pin or Section you choose is added to the Active Span instead of replacing it">Extend</button>
-                <button id="guide-close" class="guide-close" type="button" aria-label="Collapse Guide" title="Collapse Guide"><span aria-hidden="true">›</span></button>
-              </div>
-            </div>
-
-            <div class="guide-tabs" role="tablist" aria-label="Guide views">
-              <button id="guide-tab-sections" class="guide-tab active" type="button" role="tab" aria-selected="true" aria-controls="guide-sections-panel" tabindex="0">Sections <span id="sections-list-count">0</span></button>
-              <button id="guide-tab-pins" class="guide-tab" type="button" role="tab" aria-selected="false" aria-controls="guide-pins-panel" tabindex="-1">Pins <span id="pins-list-count">0</span></button>
-              <button id="guide-tab-chapters" class="guide-tab" type="button" role="tab" aria-selected="false" aria-controls="guide-chapters-panel" tabindex="-1">Chapters <span id="chapters-list-count">0</span></button>
-            </div>
-
-            <section id="focused-section" class="focused-section" hidden>
-              <div>
-                <span class="eyebrow">Active Range</span>
-                <strong id="focused-section-title">—</strong>
-                <span id="focused-section-range">—</span>
-              </div>
-              <button id="unfocus" type="button" disabled>Unfocus</button>
-            </section>
-
-            <section id="guide-sections-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-sections">
-              <details class="guide-create-disclosure">
-                <summary><span>Retain Section</span><kbd>⇧T</kbd></summary>
-                <form id="section-retain-form" class="guide-create-form section-create-form">
-                <div class="guide-create-heading">
-                  <span class="eyebrow">Create Section</span>
-                  <strong id="section-window">No current extent</strong>
+          <div id="command-workspace" class="command-workspace">
+            <section id="parameter-panel" class="panel parameter-panel" aria-labelledby="parameters-heading">
+              <div class="panel-heading compact-heading">
+                <div>
+                  <span class="eyebrow">Inputs and state</span>
+                  <h2 id="parameters-heading">State & Settings</h2>
                 </div>
-                <label for="section-source">Source
-                  <select id="section-source" disabled>
-                    <option value="interval">Active Span</option>
-                    <option value="panorama-span">Panorama Window</option>
-                    <option value="selected-pins">Two selected Pins</option>
-                  </select>
-                </label>
-                <label for="section-label">Title
-                  <input id="section-label" type="text" maxlength="100" placeholder="Optional Section title" disabled>
-                </label>
-                <div class="section-create-actions">
-                  <button id="focus-active-span" type="button" disabled>Focus Active Span</button>
-                  <button id="save-section" class="primary" type="submit" aria-keyshortcuts="Shift+T" disabled>Retain Section</button>
-                </div>
-                </form>
-              </details>
-              <div id="sections-list" class="guide-list"><p class="empty-state">No Sections for this video.</p></div>
-            </section>
+                <p>Values entered here alter the operands used by the centered operators.</p>
+              </div>
 
-            <section id="guide-pins-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-pins" hidden>
-              <details class="guide-create-disclosure">
-                <summary><span>Retain Pin</span><kbd>T</kbd></summary>
-                <form id="pin-retain-form" class="guide-create-form pin-create-form">
-                <div class="guide-create-heading">
-                  <span class="eyebrow">Retain Pin</span>
-                  <strong id="pin-current-position">Current —</strong>
-                </div>
-                <label for="pin-label">Title
-                  <input id="pin-label" type="text" maxlength="100" placeholder="Optional Pin title" disabled>
-                </label>
-                <button id="pin-current" class="primary" type="submit" aria-keyshortcuts="T" disabled>Retain Pin</button>
-                </form>
-              </details>
-              <div id="pins-list" class="guide-list"><p class="empty-state">No Pins for this video.</p></div>
-            </section>
+              <button id="range-state" class="parameter-state state-button" type="button" aria-controls="range-tools" aria-expanded="false">
+                <span>Active Range</span><strong id="range-label">—</strong>
+              </button>
 
-            <section id="guide-chapters-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-chapters" hidden>
-              <details class="guide-create-disclosure">
-                <summary><span>Offer chapters</span></summary>
-                <form id="chapter-capture" class="guide-create-form chapter-create-form">
-                  <label for="chapter-source">Paste a video description
-                    <textarea id="chapter-source" rows="4" placeholder="0:00 Intro&#10;1:23 The setup&#10;…" disabled></textarea>
-                  </label>
-                  <p class="setting-note">Chapters a creator wrote are a partition someone who understood the video already drew. They are offered here, never placed: nothing enters the Guide, the map, or traversal until you retain it.</p>
-                  <div class="compact-actions chapter-actions">
-                    <button id="chapter-parse" class="primary" type="submit" disabled>Offer</button>
-                    <button id="chapter-clear" type="button" disabled>Clear</button>
+              <div id="neighborhood-state" class="parameter-state">
+                <span>Current Neighborhood</span><strong id="neighborhood-label">—</strong>
+              </div>
+
+              <details id="step-size-settings" class="tool-disclosure step-size-settings">
+                <summary><span>Step distance</span><span id="step-size-summary">10 units · manual</span></summary>
+                <div class="step-size-body">
+                  <div class="segmented-control" role="group" aria-label="Step size mode">
+                    <button id="step-mode-fixed" type="button" aria-pressed="true">Manual</button>
+                    <button id="step-mode-adaptive" type="button" aria-pressed="false">Range-relative</button>
                   </div>
-                </form>
+                  <label class="compact-setting" for="step-distance">
+                    <span>Manual distance</span>
+                    <span class="number-with-unit">
+                      <input id="step-distance" type="number" min="0.25" max="300" step="0.01"
+                        value="10" inputmode="decimal" disabled>
+                      <span>units</span>
+                    </span>
+                  </label>
+                  <div class="adaptive-step-presets" role="group" aria-label="Range-relative Step fraction">
+                    <button id="step-fraction-32" type="button" data-step-fraction="0.03125" aria-pressed="false">1/32</button>
+                    <button id="step-fraction-16" type="button" data-step-fraction="0.0625" aria-pressed="true">1/16</button>
+                    <button id="step-fraction-8" type="button" data-step-fraction="0.125" aria-pressed="false">1/8</button>
+                  </div>
+                  <p class="setting-note">Step distance is measured across the Timeline: one unit equals one source second at <span class="unit-mark">1×</span> Weight and covers proportionally less inside an expanded Section. Range-relative size follows the active Range’s weighted Timeline width. Every Step readout states the source time the movement will actually cross.</p>
+                  <label class="compact-setting" for="nudge-distance">
+                    <span>Fine Nudge distance</span>
+                    <span class="number-with-unit">
+                      <input id="nudge-distance" type="number" min="0.041" max="10" step="0.001"
+                        value="0.042" inputmode="decimal" disabled>
+                      <span>s</span>
+                    </span>
+                  </label>
+                  <p class="setting-note">Nudge moves in source time. It is called a frame only when the media adapter proves an exact frame duration.</p>
+                </div>
               </details>
-              <div class="compact-actions chapter-lane-actions">
-                <button id="chapter-lane-toggle" type="button" class="guide-action" aria-pressed="false" disabled>Show on timeline</button>
-              </div>
-              <div id="chapters-list" class="guide-list"><p class="empty-state">No Chapters offered. Paste a description to navigate its chapters.</p></div>
+
+              <details id="range-tools" class="tool-disclosure">
+                <summary><span>Range tools</span></summary>
+                <div class="compact-actions range-actions">
+                  <button id="go-range-start" type="button" disabled>Go to Start</button>
+                  <button id="range-midpoint" type="button" disabled>Go to Timeline Midpoint</button>
+                  <button id="go-range-end" type="button" disabled>Go to End</button>
+                  <button id="range-start-here" type="button" disabled>Set Start Here</button>
+                  <button id="full-video-range" type="button" disabled>Full Video</button>
+                  <button id="range-end-here" type="button" disabled>Set End Here</button>
+                </div>
+              </details>
+
+              <details id="observation-settings" class="tool-disclosure observation-settings">
+                <summary><span>Automatic Context</span><span id="context-setting-value">5 s centered on Current</span></summary>
+                <div class="compact-settings">
+                  <label class="compact-setting" for="context-duration">
+                    <span>Context Duration</span>
+                    <input id="context-duration" type="number" min="0" max="300" step="0.25"
+                      value="5" list="context-presets" inputmode="decimal" disabled>
+                    <datalist id="context-presets">
+                      <option value="0" label="Off"></option>
+                      <option value="3"></option>
+                      <option value="5"></option>
+                      <option value="10"></option>
+                    </datalist>
+                  </label>
+                  <p class="setting-note">Plays up to half before and half after Current, clipped to Range. Tail and Lead show the Context Window boundaries.</p>
+                </div>
+              </details>
+
+              <details id="playback-settings" class="tool-disclosure playback-settings">
+                <summary><span>Shift playback</span><span id="playback-rate-value">2× on Shift</span></summary>
+                <div class="compact-settings">
+                  <label class="compact-setting" for="playback-rate">
+                    <span>Fixed rate</span>
+                    <select id="playback-rate" disabled></select>
+                  </label>
+                  <label class="compact-setting compact-check" for="textured-playback">
+                    <span>Textured Playback</span>
+                    <input id="textured-playback" type="checkbox" disabled>
+                  </label>
+                  <p class="setting-note"><strong>Fixed Shift Playback:</strong> Center only at the configured rate. Even a fixed <span class="unit-mark">1×</span> suspends Tail and Lead. The list offers exactly the rates this player reports.</p>
+                  <p class="setting-note"><strong>Textured Playback:</strong> Neutral Weight requests <span class="unit-mark">1×</span>. Doubling Effective Weight lowers the target by <span class="unit-mark">0.25×</span>. Halving raises it by the same amount. Center uses the nearest offered rate. Tail and Lead join when both side rates are available.</p>
+                </div>
+              </details>
+
+              <details id="panorama-settings" class="tool-disclosure panorama-settings">
+                <summary><span>Panorama</span><span id="panorama-setting-value">0.25–2.5 s · 0.75× / 1.25×</span></summary>
+                <div class="compact-settings">
+                  <label class="compact-setting" for="panorama-inner-offset">
+                    <span>Inner offset</span>
+                    <span class="number-with-unit">
+                      <input id="panorama-inner-offset" type="number" min="0.25" max="300" step="0.25" value="0.25" inputmode="decimal" disabled>
+                      <span>s</span>
+                    </span>
+                  </label>
+                  <label class="compact-setting" for="panorama-outer-offset">
+                    <span>Outer offset</span>
+                    <span class="number-with-unit">
+                      <input id="panorama-outer-offset" type="number" min="0.25" max="300" step="0.25" value="2.5" inputmode="decimal" disabled>
+                      <span>s</span>
+                    </span>
+                  </label>
+                  <label class="compact-setting" for="panorama-cycle-rate">
+                    <span>Cycle rate</span>
+                    <select id="panorama-cycle-rate" aria-label="Panorama cycling rate pair" disabled><option value="0.25">0.75× / 1.25×</option></select>
+                  </label>
+                  <p class="setting-note">Tail and Lead cycle between these offsets around Current. Showing or hiding Panorama, collapsing a side, and freezing its current Window stay on Panorama itself because they act on present observation rather than remembered settings.</p>
+                </div>
+              </details>
+
+              <details id="shortcut-help" class="tool-disclosure shortcut-help">
+                <summary id="shortcut-help-summary"><span>Keyboard</span><kbd>?</kbd></summary>
+                <div class="shortcut-grid">
+                  <span><kbd>Q</kbd>/<kbd>E</kbd> Refine</span>
+                  <span><kbd>⇧Q</kbd>/<kbd>⇧E</kbd> Local Refine</span>
+                  <span><kbd>A</kbd>/<kbd>D</kbd> Step</span>
+                  <span><kbd>⇧A</kbd>/<kbd>⇧D</kbd> Previous / Next Pin</span>
+                  <span><kbd>W</kbd> Reopen</span>
+                  <span><kbd>S</kbd> Switch End</span>
+                  <span><kbd>R</kbd> Release</span>
+                  <span><kbd>F</kbd> Focus / Unfocus</span>
+                  <span><kbd>T</kbd> Retain Pin</span>
+                  <span><kbd>⇧T</kbd> Retain Section</span>
+                  <span><kbd>Z</kbd> Undo</span>
+                  <span><kbd>C</kbd> Redo</span>
+                  <span><kbd>I</kbd> Guide</span>
+                  <span><kbd>O</kbd> Operators</span>
+                  <span><kbd>[</kbd>/<kbd>]</kbd> Step Distance</span>
+                  <span><kbd>,</kbd>/<kbd>.</kbd> Nudge</span>
+                  <span><kbd>⇧</kbd> + wheel Nudge</span>
+                  <span><kbd>⇧</kbd> + drag Precision</span>
+                  <span class="wide"><kbd>Space</kbd> Panorama Playback</span>
+                  <span class="wide"><kbd>⇧</kbd> + <kbd>Space</kbd> Fixed or Textured Playback</span>
+                  <span class="wide"><kbd>⇧</kbd> + click bare Timeline for Ripple</span>
+                  <span class="wide">Hold <kbd>G</kbd> + wheel for Ghost Traversal. Down goes back, up goes forward.</span>
+                  <span class="wide"><kbd>⇧</kbd> + click in Guide to Extend Span</span>
+                  <span class="wide"><kbd>Alt</kbd> + movement to Carry the acquired Pin or Section</span>
+                  <span class="wide"><kbd>X</kbd> Relax / Restore Weights for the acquired Section or the complete map</span>
+                  <span class="wide"><kbd>Esc</kbd> Cancel gesture, then stop or close</span>
+                </div>
+              </details>
             </section>
 
-          </aside>
+            <section id="navigation-panel" class="panel navigation-panel" aria-labelledby="navigation-heading">
+              <div class="panel-heading navigation-heading">
+                <div>
+                  <span class="eyebrow">Operator matrix</span>
+                  <h2 id="navigation-heading" tabindex="-1">Operators</h2>
+                </div>
+                <div class="navigation-heading-tools">
+                  <p>Hover or focus to preview an operator.</p>
+                  <button id="shift-layer-toggle" class="shift-layer-toggle" type="button" aria-pressed="false">
+                    <span>Shift layer</span><strong id="shift-layer-state">Off</strong>
+                  </button>
+                </div>
+              </div>
+
+              <div class="navigation-deck">
+                <button id="refine-backward" class="nav-action primary direction backward" type="button" data-preview-action="refineBackward" aria-keyshortcuts="Q Shift+Q" disabled>
+                  <span class="action-name"><kbd>Q</kbd> <span id="refine-backward-label" class="action-label">Refine Backward</span></span>
+                  <span id="backward-meta" class="action-meta">—</span>
+                </button>
+                <button id="reopen" class="nav-action reopen-action" type="button" data-preview-action="reopen" aria-keyshortcuts="W" disabled>
+                  <span class="action-name"><kbd>W</kbd> <span class="action-label">Reopen</span></span>
+                  <span id="reopen-meta" class="action-meta">—</span>
+                </button>
+                <button id="refine-forward" class="nav-action primary direction forward" type="button" data-preview-action="refineForward" aria-keyshortcuts="E Shift+E" disabled>
+                  <span class="action-name"><kbd>E</kbd> <span id="refine-forward-label" class="action-label">Refine Forward</span></span>
+                  <span id="forward-meta" class="action-meta">—</span>
+                </button>
+
+                <button id="step-backward" class="nav-action direction backward" type="button" data-preview-action="stepBackward" aria-keyshortcuts="A ArrowLeft Shift+A Shift+ArrowLeft" disabled>
+                  <span class="action-name"><kbd>A</kbd> <span id="step-backward-label" class="action-label">Step Backward</span></span>
+                  <span id="step-backward-meta" class="action-meta">—</span>
+                </button>
+                <button id="switch-end" class="nav-action endpoint-action" type="button" data-preview-action="switchActiveEnd" aria-keyshortcuts="S" disabled>
+                  <span class="action-name"><kbd>S</kbd> <span class="action-label">Switch End</span></span>
+                  <span id="switch-end-meta" class="action-meta">No Active Span</span>
+                </button>
+                <button id="step-forward" class="nav-action direction forward" type="button" data-preview-action="stepForward" aria-keyshortcuts="D ArrowRight Shift+D Shift+ArrowRight" disabled>
+                  <span class="action-name"><kbd>D</kbd> <span id="step-forward-label" class="action-label">Step Forward</span></span>
+                  <span id="step-forward-meta" class="action-meta">—</span>
+                </button>
+
+                <button id="release" class="nav-action lifecycle-action" type="button" data-preview-action="release" aria-keyshortcuts="R" disabled>
+                  <span class="action-name"><kbd>R</kbd> <span class="action-label">Release</span></span>
+                  <span id="release-meta" class="action-meta">No Active Span</span>
+                </button>
+                <button id="retain" class="nav-action lifecycle-action retain-action" type="button" data-preview-action="retain" aria-keyshortcuts="T Shift+T" disabled>
+                  <span class="action-name"><kbd>T</kbd> <span id="retain-label" class="action-label">Retain Pin</span></span>
+                  <span id="retain-meta" class="action-meta">Current → Pin</span>
+                </button>
+                <button id="focus-toggle" class="nav-action lifecycle-action focus-action" type="button" data-preview-action="focus" aria-keyshortcuts="F" disabled>
+                  <span class="action-name"><kbd>F</kbd> <span id="focus-toggle-label" class="action-label">Focus</span></span>
+                  <span id="focus-toggle-meta" class="action-meta">No target</span>
+                </button>
+              </div>
+
+              <div class="operator-auxiliary-actions">
+                <button id="weight-relaxation-toggle" class="weight-relaxation-action" type="button" aria-pressed="false" aria-keyshortcuts="X" disabled>
+                  <span class="action-name"><kbd>X</kbd> <span id="weight-relaxation-toggle-label" class="action-label">Relax Weights</span></span>
+                  <span id="weight-relaxation-toggle-meta" class="action-meta">Complete map</span>
+                </button>
+              </div>
+
+              <div class="history-actions">
+                <button id="return-action" class="history-action undo-action" type="button" aria-keyshortcuts="Z" disabled>
+                  <span class="action-name"><kbd>Z</kbd> <span class="action-label">Undo</span></span>
+                  <span id="return-meta" class="action-meta">Nothing to undo</span>
+                </button>
+                <button id="redo-action" class="history-action redo-action" type="button" aria-keyshortcuts="C" disabled>
+                  <span class="action-name"><kbd>C</kbd> <span class="action-label">Redo</span></span>
+                  <span id="redo-meta" class="action-meta">Nothing to redo</span>
+                </button>
+              </div>
+            </section>
+
+            <div role="region" id="guide-panel" class="guide-panel panel" aria-label="Guide" aria-hidden="false">
+              <div class="guide-header">
+                <div id="guide-context" class="guide-context">
+                  <span class="eyebrow" id="guide-context-label">Structure and Chapters</span>
+                  <bdi id="guide-timeline-selection"></bdi>
+                </div>
+                <h2 id="guide-heading" aria-describedby="guide-context" tabindex="-1">Guide</h2>
+                <div class="guide-header-actions">
+                  <button id="extend-span-toggle" class="extend-span-toggle" type="button" aria-pressed="false" title="Extend Span: add the next Chapter, Pin, or Section to the Active Span instead of replacing it">Extend Span</button>
+                  <button id="guide-close" class="guide-close" type="button" aria-label="Collapse Guide" title="Collapse Guide"><span aria-hidden="true">›</span></button>
+                </div>
+              </div>
+
+              <div class="guide-tabs" role="tablist" aria-label="Guide views">
+                <button id="guide-tab-sections" class="guide-tab active" type="button" role="tab" aria-selected="true" aria-controls="guide-sections-panel" tabindex="0">Sections <span id="sections-list-count">0</span></button>
+                <button id="guide-tab-pins" class="guide-tab" type="button" role="tab" aria-selected="false" aria-controls="guide-pins-panel" tabindex="-1">Pins <span id="pins-list-count">0</span></button>
+                <button id="guide-tab-chapters" class="guide-tab" type="button" role="tab" aria-selected="false" aria-controls="guide-chapters-panel" tabindex="-1">Chapters <span id="chapters-list-count">0</span></button>
+              </div>
+
+              <section id="focused-section" class="focused-section" hidden>
+                <div>
+                  <span class="eyebrow">Active Range</span>
+                  <strong id="focused-section-title">—</strong>
+                  <span id="focused-section-range">—</span>
+                </div>
+                <button id="unfocus" type="button" disabled>Unfocus</button>
+              </section>
+
+              <section id="guide-sections-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-sections">
+                <details class="guide-create-disclosure">
+                  <summary><span>Retain Section</span><kbd id="section-shortcut" title="Retain Active Span as an untitled Section">⇧T</kbd></summary>
+                  <form id="section-retain-form" class="guide-create-form section-create-form">
+                  <div class="guide-create-heading">
+                    <strong id="section-window">No Active Span</strong>
+                    <strong id="section-at-cursor" hidden></strong>
+                  </div>
+                  <label for="section-source">Source
+                    <select id="section-source" disabled>
+                      <option value="active-span">Active Span</option>
+                      <option value="panorama-span">Panorama Window</option>
+                      <option value="selected-pins">Two selected Pins</option>
+                    </select>
+                  </label>
+                  <label for="section-label">Title
+                    <input id="section-label" type="text" maxlength="100" placeholder="Optional Section title" disabled>
+                  </label>
+                  <div class="section-create-actions">
+                    <button id="focus-active-span" type="button" disabled>Focus Active Span</button>
+                    <button id="save-section" class="primary" type="submit" disabled>Retain Section</button>
+                  </div>
+                  </form>
+                </details>
+                <div id="sections-list" class="guide-list"><p class="empty-state">No Sections for this video.</p></div>
+              </section>
+
+              <section id="guide-pins-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-pins" hidden>
+                <details class="guide-create-disclosure">
+                  <summary><span>Retain Pin</span><kbd id="pin-shortcut" title="Retain an untitled Pin">T</kbd></summary>
+                  <form id="pin-retain-form" class="guide-create-form pin-create-form">
+                  <div class="guide-create-heading">
+                    <strong id="pin-current-position">Current —</strong>
+                    <strong id="pin-at-cursor" hidden></strong>
+                  </div>
+                  <label for="pin-label">Title
+                    <input id="pin-label" type="text" maxlength="100" placeholder="Optional Pin title" disabled>
+                  </label>
+                  <button id="pin-current" class="primary" type="submit" disabled>Retain Pin</button>
+                  </form>
+                </details>
+                <div id="pins-list" class="guide-list"><p class="empty-state">No Pins for this video.</p></div>
+              </section>
+
+              <section id="guide-chapters-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-chapters" hidden>
+                <details class="guide-create-disclosure">
+                  <summary><span>Offer chapters</span></summary>
+                  <form id="chapter-capture" class="guide-create-form chapter-create-form">
+                    <label for="chapter-source">Paste a video description
+                      <textarea id="chapter-source" rows="4" placeholder="0:00 Intro&#10;1:23 The setup&#10;…" disabled></textarea>
+                    </label>
+                    <p class="setting-note">Chapters a creator wrote are a partition someone who understood the video already drew. They are offered here, never placed: nothing enters the Guide, the map, or traversal until you retain it.</p>
+                    <div class="compact-actions chapter-actions">
+                      <button id="chapter-parse" class="primary" type="submit" disabled>Offer</button>
+                      <button id="chapter-clear" type="button" disabled>Clear</button>
+                    </div>
+                  </form>
+                </details>
+                <div class="compact-actions chapter-lane-actions">
+                  <button id="chapter-lane-toggle" type="button" class="guide-action" aria-pressed="false" disabled>Show on timeline</button>
+                </div>
+                <div id="chapters-list" class="guide-list"><p class="empty-state">No Chapters offered. Paste a description to navigate its chapters.</p></div>
+              </section>
+
+            </div>
+          </div>
         </div>
       </section>
 
-      <button id="guide-scrim" class="guide-scrim" type="button" aria-label="Close Guide" hidden></button>
+      <button id="guide-scrim" tabindex="-1" class="guide-scrim" type="button" aria-label="Close Guide" hidden></button>
     </div>
 
     <dialog id="guide-dialog" class="guide-dialog" aria-labelledby="guide-dialog-title" aria-describedby="guide-dialog-message" hidden>

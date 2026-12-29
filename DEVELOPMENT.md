@@ -33,7 +33,19 @@ audits. `npm run test:browser` runs the rendered page in Chromium with a
 deterministic media adapter, measuring actual geometry, pointer ownership,
 focus, and responsive behavior. `verify` runs both.
 
-Both Verify jobs and the Pages predeployment job use `npm ci`. Browser
+To install the same browser locally on a machine with Chromium's libraries, run
+
+```bash
+npx --yes playwright@"$(node -p 'require("playwright-core/package.json").version')" install chromium
+```
+
+To check the same layouts and interactions with another installed Playwright
+engine, run `VIDEO_CARTOGRAPHY_BROWSER=firefox npm run test:browser` or
+`VIDEO_CARTOGRAPHY_BROWSER=webkit npm run test:browser`. Chromium also
+tests the distinction between a tap and a native continuous swipe over a Step
+button through its DevTools protocol. Keep Chromium as the release gate.
+
+Verify and the Pages predeployment job use `npm ci`. Browser
 installation is derived from the lockfile-resolved `playwright-core` version so
 dependency code and the installed browser cannot drift independently. Pages
 runs the same complete `npm run verify` gate before publishing.
@@ -52,7 +64,7 @@ runs the same complete `npm run verify` gate before publishing.
 8. Current, Cursor, and media position are different authorities.
 9. Pin identity is graph identity. Coincident Address does not imply identity.
 10. Guide owns exact structure editing; Timeline owns spatial manipulation.
-11. Step Distance, Nudge, Context, Panorama offsets, Section Weight, Playback policy,
+11. Step Distance, Nudge, Context, Panorama offsets, Section Weighting, Playback policy,
     and weight relaxation have separate owners.
 12. Ordinary player controls and simple Center-only use must remain complete
     when Guide, Panorama, Weight, or Focus is ignored.
@@ -68,7 +80,7 @@ runs the same complete `npm run verify` gate before publishing.
 | Active Span, operator consequence, Focus, history | `session.js` | route preview and application smoke |
 | Pin/Section/Group graph, Weight ladder, migration | `guide.js` | Guide validation, persistence, and group tests |
 | Operator identity, key, and shifted label | `operator-grammar.js` | DOM order, runtime branch, CSS area, browser geometry, canonical docs |
-| Effective density, inverse map, spatial midpoint | `timeline-projection.js` | every spatial consumer and atmosphere |
+| Effective Weight, inverse map, spatial midpoint | `timeline-projection.js` | every spatial consumer and Weight Gradient |
 | Context/Playback policy, offer resolution, wrap | `transport.js` | adapter actual-rate and application playback tests |
 | YouTube source identity or actual media state | `youtube.js` | source-generation and stale-event tests |
 | Panorama Frame identity or transition | `panorama-frame.js` | application owner selection and Panorama runtime |
@@ -79,7 +91,7 @@ runs the same complete `npm run verify` gate before publishing.
 | Interaction acquisition, persistence, source boundary | `app.js` | route convergence and whole-system journeys |
 | Physical layout and accessibility | `index.html`, `styles.css`, `panorama.css`, `panorama-layout.css` | integration audit and Chromium proof |
 
-Do not branch inside an operator on Section coverage. Extend or consume the
+Do not branch inside an operator on Section coverage. Extend the owner or consume the
 shared projection. Do not make a view-only fix by adding another semantic state
 owner. Do not reach through the media adapter from application or Panorama code.
 
@@ -88,11 +100,11 @@ owner. Do not reach through the media adapter from application or Panorama code.
 ### Projection
 
 - Every effective factor is positive.
-- Active overlapping Section factors compose by multiplication without
+- Overlapping Weights compose by multiplication without
   priority.
-- `projection.weightContributors` is the authority for atmosphere as well as
+- `projection.weightContributors` is the authority for Weight Gradient as well as
   geometry.
-- Temporal Topography bypass is passed into projection construction and is never
+- Weight relaxation is passed into projection construction and is never
   written into Guide or history.
 - A focused viewport changes drawing only; operator metrics cannot observe it.
 - Textured Playback may read effective Weight only when its explicit rate policy
@@ -121,7 +133,10 @@ owner. Do not reach through the media adapter from application or Panorama code.
 - Only the adapter's playback-rate event updates actual rate.
 - Retry and proper-Range wrap preserve the transport and reapply its policy.
 - A fixed Shift wish of `1×` remains Center-only.
-- The parent Play control may not cover native YouTube controls.
+- Start all participating players from the same gesture. Keep the shared
+  Play target centered and the native control bar accessible. The browser
+  fixtures exercise the contract with simulated players. Check the real
+  decoder separately.
 - Panorama suspension derives from observation policy and confirmed compatibility,
   not a numeric shortcut.
 - Panorama Cycle defaults to `0.25–2.5 s` and `0.75× / 1× / 1.25×`, while saved
@@ -132,11 +147,11 @@ owner. Do not reach through the media adapter from application or Panorama code.
 
 - A load request is immutable and generation-owned.
 - Initialization requires the current generation and matching adapter `videoId`.
-- Every source replacement runs the one transition boundary before chaptering.
+- Run the source transition boundary before asking the adapter to prepare a new video.
 - No old-source drag, timer, selection, Panorama owner, transport, or checkpoint may
   reach the fresh Session.
-- Active Ripple is cancelled at the boundary; its incomplete batch and every
-  completed source-scoped Traversal Prospect are cleared.
+- Active Ripple is cancelled at the boundary. Incomplete observation has
+  published no batch; every completed source-scoped Traversal Prospect is cleared.
 - Version-9 Guide evidence is inspected before older fallbacks.
 - An unreadable higher-priority record must be quarantined before a fallback may
   overwrite its current key. A failed quarantine disables that rewrite.
@@ -150,17 +165,17 @@ Every executable suite is listed here by the current behavior it protects.
 ### Pure kernel, projection, and semantic state
 
 - `tests.mjs` — Range geometry, Guide primitives, Session transactions, URL parsing, and base invariants.
-- `timeline-projection-tests.mjs` — positive factors, overlap products, forward/inverse round trips, effective contributors, bypass scope, Pin order, and migration.
+- `timeline-projection-tests.mjs` — positive factors, overlap products, forward/inverse round trips, effective contributors, Weight-relaxation scope, Pin order, and migration.
 - `ghost-smoke.mjs` — Ghost in a real browser: the Guide on `I` while Tab stays the browser's, G arming without cost, a wheel notch recalling behind a fixed Anchor, one transaction on release, exact cancellation, wheel ownership between Ghost and Nudge, and Context playing through the recall as one retargeted window whose scan writes no observation.
 - `ghost-tests.mjs` — Ghost Traverse against a live Session: a preserved semantic world, Focus/Range bounds, one Undo per held gesture, the reversal envelope, recorded rather than recomputed Addresses, and a Section retained entirely in the past.
-- `traversal-trace-tests.mjs` — the append-only encounter ledger: records that keep reversals, direction independent of source order, watched passages subdivided by the frozen Step law and clipped to the active Range, and one frozen bidirectional stream extended by Ripple futures.
-- `traversal-prospects-tests.mjs` — transient future Addresses: newest-endpoint-first and last-Ripple-first ordering, stable acquisition, exact endpoint consumption, duplicate identity, generation invalidation, Focus filtering, removal, and clearing.
+- `traversal-trace-tests.mjs` — the append-only encounter ledger: records that keep reversals, direction independent of source order, watched passages subdivided by the frozen Step law, newest-occurrence anchoring, and historical Ghost settlement as ordinary chronology.
+- `traversal-prospects-tests.mjs` — transient future Addresses: newest-endpoint-first and last-Ripple-first ordering, stable acquisition, exact endpoint consumption, duplicate identity, generation invalidation, Focus filtering, and clearing.
 - `ripple-random-tests.mjs` — 20,000 deterministic prospect lifecycle operations with frozen-read races plus 2,000 canonical Go/history/Trace settlement trials.
-- `section-topography-tests.mjs` — Section Weight, nested/overlapping Guide geometry, Pin movement, and spatial traversal consequences.
+- `section-topography-tests.mjs` — Section Weighting, nested/overlapping Guide geometry, Pin movement, and spatial traversal consequences.
 - `operator-coherence-tests.mjs` — guarded Step, Refine roles, exact previews, weighted navigation, monotonic Playback residue, history, and lane packing.
 - `core-regression-tests.mjs` — kernel guarantees for scale, endpoint frames, Range, Focus, Guide, Playback, and Undo.
 - `active-end-switch-tests.mjs` — endpoint-frame involution, Local Refine, Step composition, collapse, and matrix consequence.
-- `semantic-composition-tests.mjs` — cross-operator interval containment, Local Refine complements, and truthful limits.
+- `semantic-composition-tests.mjs` — cross-operator Active Span containment, Local Refine complements, and truthful limits.
 - `semantic-boundary-tests.mjs` — adversarial operator boundaries and semantic-equivalence regressions.
 - `semantic-state-space-tests.mjs` — extended randomized state-space proof across operators, Focus, Guide, and bounds.
 - `fuzz-tests.mjs` — deterministic long sequences preserving Session and Guide invariants.
@@ -179,14 +194,14 @@ Every executable suite is listed here by the current behavior it protects.
 - `panorama-coherence-tests.mjs` — semantic Step Distance and physical Panorama offsets remain independent.
 - `panorama-frame-tests.mjs` — Frame ownership priority, stable identity, direction, Context edges, and direct-frame validation.
 - `panorama-layout-tests.mjs` — Panorama UI ownership and the separation of Context, Freeze/Stretch, Range loop, side Step, and Guide retention.
-- `panorama-runtime-tests.mjs` — real controller placement, proportional cycling, dormant panes, stale events, rate fallback, direct previews, and boundary recovery.
-- `panorama-transition-tests.mjs` — directional opacity transitions, rapid coalescing, reversal, stale callback rejection, and reduced motion.
+- `panorama-runtime-tests.mjs` — controller placement, wall-clock motion, delayed or blocked players, source ownership, rate fallback, direct previews, and boundary recovery.
+- `panorama-transition-tests.mjs` — directional arrival cues, rapid coalescing, reversal, stale callback rejection, and reduced motion.
 
 ### Guide, Groups, Chapters, modifiers, and routes
 
-- `group-tests.mjs` — zero-or-one visible Group, independent Active stack, hidden Guide navigation, Pin visibility, multiplicative layering, and planned deletion.
+- `group-tests.mjs` — zero-or-one shown Group, independent Use Weights stack, hidden Guide navigation, Pin visibility, multiplicative layering, and planned deletion.
 - `system-coherence-tests.mjs` — Section reachability, projected midpoints, Chapter extents, flat Group blocks, Focus ownership, and explicit Panorama activation.
-- `group-coherence-tests.mjs` — nullable visible-Group identity, independent activity, hidden-but-active topography, Group removal, and version-9 migration.
+- `group-coherence-tests.mjs` — nullable shown-Group identity, independent Use Weights state, hidden operative topography, Group removal, and version-9 migration.
 - `state-integrity-tests.mjs` — Guide validation, repair, round-trip completeness, membership recovery, and impossible source extents.
 - `chapter-tests.mjs` — timestamp parsing and contiguous transient candidate extents without retained side effects.
 - `nudge-tests.mjs` — one wheel route, dominant axis, accumulation, target acquisition, keyboard and Guide convergence, one Undo, and preview parity.
@@ -196,20 +211,20 @@ Every executable suite is listed here by the current behavior it protects.
 ### DOM-free application behavior
 
 - `startup-smoke.mjs` — the module graph loads and binds against the minimal document contract.
-- `interaction-smoke.mjs` — matrix Tag routes, retained editing, unlink/link, Timeline manipulation, clusters, Shift traversal, Frame previews, Undo/Redo, and playback focus.
-- `guide-composition-smoke.mjs` — plain Guide selection replaces, Shift/Extend composes monotonically, and the result can be tagged as one parent Section.
+- `interaction-smoke.mjs` — matrix Retain routes, retained editing, unlink/link, Timeline manipulation, clusters, Shift traversal, Frame previews, Undo/Redo, and playback focus.
+- `guide-composition-smoke.mjs` — plain Guide selection replaces, Shift/Extend Span composes monotonically, and the result can be retained as one parent Section.
 - `chapter-smoke.mjs` — offering and drawing Chapters is inert; navigation, composition, and Retain use canonical routes.
-- `section-weighting-smoke.mjs` — Guide-only Weight editing, effective geometry and atmosphere, scoped/whole-map bypass, weighted Step, and exact restoration.
-- `context-smoke.mjs` — post-traversal Context, Step deferral, replacement, Panorama suspension, reversal naming, Off, and Undo isolation.
+- `section-weighting-smoke.mjs` — Guide-only Weighting editing, effective geometry and Weight Gradient, scoped/complete-map relaxation, weighted Step, and exact restoration.
+- `context-smoke.mjs` — post-traversal Context, Step deferral, replacement, Panorama suspension, reversal naming, scrolling, Off, and Undo isolation.
 - `ripple-smoke.mjs` — bare Shift-click acquisition, shared clipped Context observation, live retargeting, semantic and Timeline non-effects, Panorama Frame reuse, newest-first endpoint publication, one bidirectional Ghost presentation, repeated reversal, canonical Go settlement, ordinary Trace recording, exact consumption, Undo isolation, and Escape restoration.
 - `step-gesture-smoke.mjs` — captured/fallback release, keyboard hold, and rapid taps settle as one action.
-- `transport-coherence-smoke.mjs` — actual-rate observation, effective dynamic projection, settlement, proper-Range wrap, retry, Panorama rebasing, and history isolation.
-- `metadata-smoke.mjs` — delayed valid metadata is retried without creating a zero-duration Session.
-- `source-boundary-smoke.mjs` — stale load generations plus Nudge, Step, Context, Playback, Ripple/prospects, every drag owner, Guide identity, and bypass cleanup at source replacement.
+- `transport-coherence-smoke.mjs` — actual-rate observation, Effective Projection-driven Textured Playback, settlement, proper-Range wrap, retry, Panorama rebasing, and history isolation.
+- `metadata-smoke.mjs` — delayed identity and duration, silent loading, and native Play before duration is available.
+- `source-boundary-smoke.mjs` — stale load generations plus Nudge, Step, Context, Playback, Ripple/prospects, every drag owner, Guide identity, and Weight-relaxation cleanup at source replacement.
 - `guide-recovery-smoke.mjs` — older fallback preservation, read/quarantine failures, truthful status, and unsafe current records remaining read-only.
 - `transaction-integrity-smoke.mjs` — one checkpoint per gesture, persistence honesty, source recovery evidence, Group identity, dense lanes, and coincident Pin identity.
 - `cross-interaction-stress.mjs` — Groups, Chapters, Focus, Weight, traversal, Shift layers, Pin topology, and one history stack do not leak meanings into one another.
-- `journey-smoke.mjs` — the complete use order from load through traversal, Tag, Guide, Weight, Chapters, composition, Focus, persistence, and source replacement.
+- `journey-smoke.mjs` — the complete use order from load through traversal, Retain, Guide, Weight, Chapters, composition, Focus, persistence, and source replacement.
 
 ### Composition, source audits, and browser proof
 
@@ -218,7 +233,7 @@ Every executable suite is listed here by the current behavior it protects.
 - `lexicon-audit.mjs` — scans every product surface against `LEXICON.md` for retired vocabulary; report-only during the lexicon overhaul, `--strict` in the final gate. Run with `npm run audit:lexicon`.
 - `browser-smoke.mjs` — real Chromium geometry, equal square matrix cells, stable shifted labels, native-control hit access, exact Timeline pointer mapping, focus, responsive rails, dense structure, and compact reachability.
 - `timeline-render-smoke.mjs` — the Timeline's drawn layers in real Chromium: the track as an absolute positioning context and the Current Neighborhood, Active Span, and Weight Gradient each absolutely positioned, painted, non-collapsed, and inside the track — the fills a stylesheet edit can silently corrupt while every arithmetic suite stays green.
-- `ripple-render-smoke.mjs` — real Chromium proof that Ripple leaves Timeline DOM and geometry untouched, future and historical positions share one Ghost presentation, reversal stays fluid, and Freeze/Stretch cannot vertically move the Timeline.
+- `ripple-render-smoke.mjs` — real Chromium proof that Ripple uses the ordinary Cursor without dedicated DOM, future and historical positions share one Ghost presentation, reversal stays fluid, and Freeze/Stretch cannot vertically move the Timeline.
 - `panorama-render-smoke.mjs` — the Panorama's stable, partial, and stretching visual phases in real Chromium, including Freeze/Stretch cycling state and a positioned, painted Panorama Window.
 
 ## Change completion

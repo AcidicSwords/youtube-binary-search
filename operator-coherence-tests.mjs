@@ -74,7 +74,7 @@ import { packTimelineSectionLanes } from "./view.js";
 }
 
 // Direct placement gives the new Active Span two equal margins on each
-// side in Timeline Space: the unclipped Current Neighborhood is exactly five Interval
+// side in Timeline Space: the unclipped Current Neighborhood is exactly five Active Span
 // widths. Range clipping removes only unavailable margin.
 assert.deepEqual(
   seedNeighborhoodFromMovement(40, 50, { start: 0, end: 100 }),
@@ -220,12 +220,12 @@ assert.deepEqual(
 
 function transitionGeometry(result) {
   const interval = result.session.model.activeSpan;
-  const { createdAt: _createdAt, ...stableInterval } = interval || {};
+  const { createdAt: _createdAt, ...stableActiveSpan } = interval || {};
   return {
     range: result.session.model.range,
     neighborhood: result.session.model.neighborhood,
     neighborhoodBasis: result.session.model.neighborhoodBasis,
-    activeSpan: interval ? stableInterval : null
+    activeSpan: interval ? stableActiveSpan : null
   };
 }
 
@@ -246,7 +246,7 @@ for (const [action, direct] of [
 
 // Preview and commit receive the same effective projection. In particular, a
 // transient weight relaxation may not leave hover geometry on the stored
-// weighted map while the operator commits on the straightened one.
+// weighted map while the operator commits on the relaxed one.
 {
   const guide = createGuide("bypassed-preview");
   createSectionFromTimes(guide, 30, 50, {
@@ -371,6 +371,13 @@ assert.equal(
   nextPin(emptyGuide, 50, { start: 10, end: 90 }).stopKind,
   "range-boundary"
 );
+// A real Pin near the boundary may be too close to Step to. The boundary
+// remains a resolvable stop until a Pin owns its exact Address.
+const near = createGuide("near");
+ensurePin(near, 10.02);
+ensurePin(near, 89.98);
+assert.equal(previousPin(near, 10.05, { start: 10, end: 90 }).t, 10);
+assert.equal(nextPin(near, 89.95, { start: 10, end: 90 }).t, 90);
 const realEnd = ensurePin(emptyGuide, 90, { label: "Actual End" }).pin;
 assert.equal(nextPin(emptyGuide, 50, { start: 10, end: 90 }).id, realEnd.id);
 
@@ -384,7 +391,7 @@ const projectedPlayback = projectPlayback(watched.model, {
   departure: 25,
   current: 30,
   parentNeighborhood: playbackOrigin.neighborhood,
-  parentResolutionBasis: playbackOrigin.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackOrigin.neighborhoodBasis,
   returnModel: playbackOrigin
 });
 assert.deepEqual(
@@ -401,7 +408,7 @@ watched = completePlayback(watched, {
   departure: 25,
   current: 30,
   parentNeighborhood: playbackOrigin.neighborhood,
-  parentResolutionBasis: playbackOrigin.neighborhoodBasis,
+  parentNeighborhoodBasis: playbackOrigin.neighborhoodBasis,
   returnModel: playbackOrigin
 }).session;
 assert.deepEqual(
@@ -429,7 +436,7 @@ assert.deepEqual(
 const transport = createPlaybackTransport({
   departure: 37,
   parentNeighborhood: { L: 10, C: 37, R: 90 },
-  parentResolutionBasis: "range",
+  parentNeighborhoodBasis: "range",
   returnModel: watched.model
 });
 const rebased = rebasePlaybackTransport(transport, 10, 1234);

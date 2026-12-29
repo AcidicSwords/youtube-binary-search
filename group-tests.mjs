@@ -23,7 +23,6 @@ import {
   orderedPins,
   partitionGuidePins,
   normalizeGuide,
-  sanitizeGuide,
   validateGuide,
   sortedSections
 } from "./guide.js";
@@ -35,7 +34,6 @@ import {
   setGuideGroupState,
   deleteGuideGroup,
   goToGuidePin,
-  workFromExtent,
   saveExtentAsSection,
   setGuideSectionWeighting,
   undo
@@ -64,10 +62,12 @@ function build() {
   return { guide, terrain, detail, dead };
 }
 
-// --- One visible Group, any number active -------------------------------------
+// --- One shown Group, any number using Weights --------------------------------
 {
   const guide = createGuide("fresh");
   assert.deepEqual(guide.groups.map(group => group.id), [DEFAULT_GROUP_ID]);
+  assert.equal(guide.groups[0].label, "Group 1",
+    "A new Guide begins with the ordinary ordinal Group label.");
   assert.equal(guide.version, 10);
   const group = createGroup(guide, "Terrain");
   assert.deepEqual(
@@ -80,7 +80,7 @@ function build() {
       { id: group.id, visible: true, weightsEnabled: true },
       { id: DEFAULT_GROUP_ID, visible: false, weightsEnabled: true }
     ],
-    "Creating a Group makes it the sole visible working layer without deactivating the layer below."
+    "Creating a Group makes it the sole shown working layer without changing Use Weights below."
   );
   assert.equal(validateGuide(guide, DURATION), true);
 
@@ -140,7 +140,7 @@ function build() {
     groupId: layer.id
   });
   assert.equal(deleteGroup(guide, layer.id).allowed, false,
-    "Removing a Group cannot silently merge a distinct layered Section into Map.");
+    "Removing a Group cannot silently merge a distinct layered Section into Group 1.");
   const blocked = deleteGuideGroup(
     createSession({ duration: DURATION, guide }),
     layer.id
@@ -195,7 +195,7 @@ function build() {
 
   setGroupState(guide, terrain.id, { visible: true, weightsEnabled: false });
   assert.equal(extentOf(guide), undeformed + 40,
-    "An inactive Group stops contributing to the density product.");
+    "A Group with Use Weights off stops contributing to Effective Weight.");
   assert.deepEqual(orderedPins(guide).map(pin => pin.t), [70, 90],
     "while remaining the sole visible Timeline layer.");
 
@@ -268,7 +268,7 @@ function build() {
   const tagged = saveExtentAsSection(session, { start: 10, end: 30 }, "Same");
   assert.equal(tagged.changed, true);
   assert.equal(tagged.value.section.groupId, detail.id,
-    "Tag authors in the visible layer without conflating an identical hidden layer.");
+    "Retain authors in the visible layer without conflating an identical hidden layer.");
   const weighted = setGuideSectionWeighting(
     tagged.session,
     tagged.value.section.id,
@@ -344,7 +344,7 @@ function build() {
 
 // --- Visible and hidden Pins form a complete disjoint Guide partition ------------
 {
-  const { guide, terrain } = build();
+  const { guide } = build();
   setGroupState(guide, DEFAULT_GROUP_ID, { visible: true });
   const partition = partitionGuidePins(guide);
   assert.equal(partition.visible.length, 2);
@@ -360,7 +360,7 @@ function build() {
     "Hiding everything hides every Pin from the map and loses none from the Guide.");
 }
 
-// --- Editing a Weight inside an active Group updates the map at once ------------
+// --- Editing a Weight inside an Group using Weights updates the map at once ------------
 // This is what freezing a map could not offer: there is nothing to invalidate.
 {
   const { guide, dead } = build();
@@ -559,7 +559,7 @@ function build() {
 
   setGroupState(guide, terrain.id, { visible: true, weightsEnabled: false });
   assert.equal(drawnBars().some(section => section.groupId === terrain.id), true,
-    "An inactive Group still draws its Section bar.");
+    "A Group with Use Weights off still draws its Section bar.");
   assert.equal(gradientSources().some(section => section.groupId === terrain.id), false,
     "while contributing no topography, so no gradient.");
 }
@@ -592,4 +592,4 @@ function build() {
     "and the transaction names the Group it renamed.");
 }
 
-console.log("Group tests passed: at most one visible Timeline layer, independent active topography stack, hidden Guide navigation, endpoint visibility, multiplicative layering, non-destructive deletion, and deterministic persistence repair.");
+console.log("Group tests passed: at most one Group shown on the Timeline, an independent Use Weights stack, hidden Guide navigation, endpoint visibility, multiplicative layering, non-destructive deletion, and deterministic persistence repair.");

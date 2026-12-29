@@ -18,15 +18,27 @@ import {
 } from "./timeline-projection.js";
 import {
   createRoot,
+  getActionRanges,
   getTargets,
+  seedNeighborhoodFromMovement,
   stepTarget
 } from "./range-geometry.js";
 import {
   createSession,
+  effectiveStepDistance,
+  STEP_DISTANCE_MODE,
+  focusActiveSpan,
   focusSection,
+  goTo,
   goToGuidePin,
+  goToGuideSection,
+  switchActiveEnd,
+  localRefine,
+  moveGuidePin,
+  previewTransition,
   saveExtentAsSection,
   setGuideSectionWeighting,
+  setRange,
   step
 } from "./session.js";
 
@@ -263,7 +275,7 @@ assert.equal(navigated.session.model.neighborhood.C, 40);
 assert.equal(
   resolveSection(navigated.session.model.guide, saved.value.section.id).weighting,
   0.5,
-  "Direct Guide navigation never mutates Section weight."
+  "Direct Guide navigation never mutates Section Weighting."
 );
 
 // Focus changes Range only. It does not suspend or reinterpret spatial weight.
@@ -366,4 +378,233 @@ assert.equal("collapsed" in migrated.sections[1], false);
     `A Step of a converted source displacement lands on it, at every composed Weight (worst error ${worstStep}).`);
 }
 
-console.log("Timeline weight projection tests passed: including an exactly invertible map whose Step round trip closes at every composed Weight.");
+// Inverse projection of 10.03 here is one floating-point step above
+// the original. Focus and a clipped Step have the source bound in hand.
+{
+  const graph = createGuide("weighted-focus-edge");
+  createSectionFromTimes(graph, 0, 10, { weighting: 2 });
+  const session = createSession({ duration: 100, current: 40, guide: graph });
+  const sought = goTo(session, 10.03).session;
+  const focused = focusActiveSpan(sought).session;
+  const projection = projectionForModel(focused.model);
+  assert.equal(projection.stepTarget(40, 100, "backward", focused.model.range), 10.03);
+  for (const frame of [focused.model.activeSpan.startFrame, focused.model.activeSpan.endFrame]) {
+    assert.equal(frame.neighborhood.L, 10.03);
+    assert.equal(frame.neighborhood.R, 40);
+  }
+}
+
+// A valid endpoint edit can make a gap OR an overlap shorter than the
+// tolerance used for accepting a movement. Both still occupy map space.
+for (const start of [19.98, 20, 20.02, 20.04]) {
+  const graph = createGuide();
+  createSectionFromTimes(graph, 0, 20, { weighting: 0.125 });
+  const { section } = createSectionFromTimes(graph, 21, 40, { weighting: 4 });
+  const moved = moveGuidePin(createSession({ duration: 100, guide: graph }), section.startPinId, start);
+  assert.ok(moved.changed && validateGuide(moved.session.model.guide, 100));
+  const map = projectionForModel(moved.session.model);
+  const edge = Math.min(20, start);
+  const edgeWeight = start < 20 ? 0.5 : start > 20 ? 1 : 4;
+  close(map.effectiveWeightAtSource(edge), edgeWeight);
+  close(map.sourceToTimeline(Math.max(start, 20)), edge / 8 + Math.abs(start - 20) * edgeWeight);
+  let last = -1;
+  for (const t of [...new Set([0, 19.98, 19.99, 20, 20.01, 20.02, start, 40, 100])].sort((a,b) => a - b)) {
+    const x = map.sourceToTimeline(t);
+    assert.ok(x > last, "The map must increase across every pair of distinct endpoints.");
+    close(map.timelineToSource(x), t);
+    last = x;
+  }
+}
+
+// Relative Reach is still a fraction below and above the manual limits.
+// Legal stacks can exceed the exponent range before the final product
+// is known. Reversing their label order must not turn neutral ground
+// into a gap or an infinite map. A uniform extreme still has a middle.
+{
+  const guide = createGuide("stacked");
+  const { section } = createSectionFromTimes(guide, 0, 100);
+  const compress = Array(360).fill(0.125);
+  const expand = Array(540).fill(4);
+  for (const weights of [compress, expand, [...compress, ...expand], [...expand, ...compress]]) {
+    guide.sections = weights.map((weighting, index) => ({
+      ...section, id: `s${index}`, label: String(index).padStart(3, "0"), weighting
+    }));
+    assert.ok(validateGuide(guide, 100));
+    const map = createTimelineProjection({ duration: 100, guide });
+    assert.ok(map.timelineExtent > 0 && Number.isFinite(100 * map.timelineExtent));
+    assert.equal(map.sourceToFraction(50), 0.5);
+    close(map.fractionToSource(0.5), 50);
+    if (weights.length === 900) assert.equal(map.timelineExtent, 100);
+    const adaptive = { mode: STEP_DISTANCE_MODE.ADAPTIVE, fraction: 1 / 16 };
+    const session = createSession({ duration: 100, guide, stepDistance: adaptive });
+    close(step(session, "forward").session.model.neighborhood.C, 6.25);
+  }
+}
+
+// A large prefix must not erase a small Focus in a stack of compressions.
+{
+  const adaptive = { mode: STEP_DISTANCE_MODE.ADAPTIVE, fraction: 1 / 16 };
+  for (const end of [2, 100, 7200, 43200]) {
+    const range = { start: 0, end };
+    const session = createSession({ duration: end, stepDistance: adaptive });
+    assert.equal(effectiveStepDistance(adaptive, range).forward, end / 16);
+    assert.equal(step(session, "forward").session.model.neighborhood.C, end / 16);
+  }
+  const guide = createGuide("local-scale");
+  for (let i = 0; i < 16; i++) {
+    createSectionFromTimes(guide, 41600 + i, 42400 - i, { weighting: 0.125 });
+  }
+  const { section } = createSectionFromTimes(guide, 41995, 42005);
+  const initial = createSession({ duration: 43200, guide, stepDistance: adaptive });
+  const focused = focusSection(initial, section.id).session;
+  const map = projectionForModel(focused.model);
+  assert.equal(map.viewSpan, 10 * 0.125 ** 16);
+  assert.equal(focused.model.neighborhood.C, 42000);
+  assert.deepEqual(getTargets(focused.model.neighborhood, map.metric), {
+    backward: 41997.5, forward: 42002.5
+  });
+  for (const t of [41995, 41995.25, 42000.234, 42004.75, 42005]) {
+    close(map.fractionToSource(map.sourceToFraction(t)), t);
+  }
+  const moved = step(focused, "forward").session;
+  close(moved.model.neighborhood.C, 42000.625);
+  close(step(moved, "backward").session.model.neighborhood.C, 42000);
+}
+
+// A Step onto a known picture measures the distance from its departure
+// without losing the source Address inside a heavily compressed passage.
+{
+  const guide = createGuide("known-frame");
+  for (let i = 0; i < 18; i++) {
+    createSectionFromTimes(guide, 20, 70, { weighting: 0.125, label: String(i) });
+  }
+  for (const [direction, current, address, action] of [
+    ["forward", 19, 20.4, "stepForward"],
+    ["backward", 71, 69.6, "stepBackward"]
+  ]) {
+    const session = createSession({ duration: 100, guide, current });
+    const projection = projectionForModel(session.model);
+    assert.equal(projection.timelineDistance(current, address), 1);
+    const preview = previewTransition(session, action, { address, projection });
+    const result = step(session, direction, null, { address, projection });
+    assert.equal(preview.destination, address);
+    assert.equal(result.destination, address);
+    assert.equal(result.session.model.activeSpan.arrival, address);
+    assert.equal(session.model.neighborhood.C, current);
+    for (const invalid of [current, current + current - address, -1, 101, NaN]) {
+      assert.equal(step(session, direction, 10, { address: invalid }).changed, false);
+    }
+  }
+}
+
+// The 40 ms movement threshold cannot admit a Pin just outside Range.
+// Guide Go may deliberately open the scope. Pin traversal never does.
+{
+  const graph = createGuide("exact-range");
+  const before = ensurePin(graph, 19.98).pin;
+  const after = ensurePin(graph, 80.02).pin;
+  const range = { start: 20, end: 80 };
+  const initial = createSession({ duration: 100, current: 50, guide: graph });
+  const narrowed = setRange(initial, range.start, range.end, 50).session;
+  const map = projectionForModel(narrowed.model);
+  assert.deepEqual(map.orderedPinStops(range, graph), []);
+  for (const projection of [null, map]) {
+    assert.equal(previousPin(graph, 50, range, projection).t, range.start);
+    assert.equal(nextPin(graph, 50, range, projection).t, range.end);
+  }
+  for (const pin of [before, after]) {
+    const opened = goToGuidePin(narrowed, pin.id);
+    assert.ok(opened.openedFullVideo);
+    assert.equal(opened.session.model.neighborhood.C, pin.t);
+  }
+}
+
+// Uniform scaling cannot change the bisection depth or the address at
+// which a Refine preview and its corresponding command become unavailable.
+for (const weighting of SECTION_WEIGHTING_VALUES) {
+  const graph = createGuide();
+  createSectionFromTimes(graph, 0, 100, { weighting });
+  for (const direction of ["forward", "backward"]) {
+    const forward = direction === "forward";
+    let state = createSession({ duration: 100, current: forward ? 0 : 100, guide: graph });
+    const { metric } = projectionForModel(state.model);
+    for (let n = 0; n <= 11; n++) {
+      const { neighborhood, range, activeSpan } = state.model;
+      const preview = getActionRanges(neighborhood, range, activeSpan, neighborhood.C, 10, metric);
+      const result = localRefine(state, direction);
+      assert.equal(result.changed, n < 11);
+      assert.equal(Boolean(preview[direction]), result.changed);
+      if (!result.changed) break;
+      close(preview.targets[direction], result.destination);
+      state = result.session;
+    }
+    close(state.model.neighborhood.C, forward ? 99.951171875 : 0.048828125);
+  }
+}
+
+// Pin traversal, local scale and Step availability obey the same source
+// tolerance even when the projected distance is less than 0.04 units.
+{
+  const graph = createGuide();
+  createSectionFromTimes(graph, 0, 100, { weighting: 0.125 });
+  ensurePin(graph, 50);
+  const map = createTimelineProjection({ duration: 100, guide: graph });
+  const bounds = { start: 0, end: 100 };
+  close(nextPin(graph, 49.9, bounds, map).t, 50);
+  close(previousPin(graph, 50.1, bounds, map).t, 50);
+  const frame = seedNeighborhoodFromMovement(50, 50.1, bounds, map.metric);
+  close(frame.L, 49.8);
+  close(frame.R, 50.3);
+  const nearEnd = createRoot(0, 99.9, 100);
+  close(getActionRanges(nearEnd, bounds, null, 99.9, 10, map.metric).stepForward.destination, 100);
+}
+
+// A stored extent and its working midpoint have distinct jobs. Selecting
+// even a short Section keeps both bounds, and every entry path uses the
+// same effective midpoint unless the caller explicitly relaxes Weights.
+{
+  const graph = createGuide();
+  const small = createSectionFromTimes(graph, 10, 10.06).section;
+  const outer = createSectionFromTimes(graph, 20, 30).section;
+  createSectionFromTimes(graph, 25, 35, { weighting: 4 });
+  const session = createSession({ duration: 100, guide: graph });
+  const selected = goToGuideSection(session, small.id).session;
+  const active = selected.model.activeSpan;
+  assert.deepEqual([active.start, active.end], [10, 10.06]);
+  close(selected.model.neighborhood.C, 10.03);
+  const start = switchActiveEnd(selected).session;
+  assert.equal(start.model.neighborhood.C, 10);
+  assert.equal(switchActiveEnd(start).session.model.neighborhood.C, 10.06);
+
+  const relaxed = projectionForModel(session.model, { weightRelaxation: { kind: "all" } });
+  for (const operator of [goToGuideSection, focusSection]) {
+    const weighted = operator(session, outer.id).session;
+    assert.equal(weighted.model.neighborhood.C, 26.875);
+    const flat = operator(session, outer.id, { projection: relaxed }).session;
+    assert.equal(flat.model.neighborhood.C, 25);
+  }
+}
+
+// Reaching the source tolerance inside a dense overlap does not mean
+// Current is at the edge. The advice and the command use the same test.
+{
+  const graph = createGuide();
+  createSectionFromTimes(graph, 10, 90, { weighting: 4 });
+  createSectionFromTimes(graph, 30, 70, { weighting: 4 });
+  const session = createSession({ duration: 100, current: 50, guide: graph });
+  const { range, neighborhood } = session.model;
+  const { metric } = projectionForModel(session.model);
+  const preview = getActionRanges(neighborhood, range, null, 50, 0.25, metric);
+  for (const direction of ["forward", "backward"]) {
+    const refused = step(session, direction, 0.25);
+    assert.equal(refused.changed, false);
+    assert.equal(refused.reason, "step-limit");
+    assert.equal(preview.stepBlocked[direction], refused.reason);
+    assert.equal(step(session, direction, 1).changed, true);
+    const current = direction === "forward" ? 100 : 0;
+    const edge = createSession({ duration: 100, current, guide: graph });
+    assert.equal(step(edge, direction, 0.25).reason, "range-edge");
+  }
+}
+
+console.log("Timeline projection tests passed: exact segment coverage, round trips and source-consistent movement limits.");

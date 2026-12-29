@@ -86,6 +86,109 @@ const selectSection = async index => {
 };
 const groupIds = () => [...new Set(inSections("groupToggle").map(node => node.dataset.groupToggle))];
 
+// ==============================================================================
+// 0. Ripple yields to every ordinary owner without publishing an incomplete future.
+// ==============================================================================
+// This is intentionally a compact takeover matrix inside the mixed-system suite,
+// not another Ripple implementation test. Each route begins from the same active
+// shared Context owner. The new action must become authoritative, and a forward
+// Ghost read then proves that the interrupted observation published no prospect.
+const center = env.center();
+const beginActiveRipple = async (clientX = 760) => {
+  byId.get("context-duration").value = "5";
+  byId.get("context-duration").dispatch("change");
+  await flush();
+  const committed = currentText();
+  const history = byId.get("return-meta").textContent;
+  byId.get("timeline").dispatch("click", {
+    target: byId.get("timeline"),
+    clientX,
+    shiftKey: true
+  });
+  await flush(4);
+  assert.match(status(), /Ripple observing/, "Ripple must own Context before takeover.");
+  assert.equal(center.state, 1);
+  assert.equal(currentText(), committed, "Ripple acquisition cannot move Current.");
+  assert.equal(byId.get("return-meta").textContent, history,
+    "Ripple acquisition cannot create semantic history.");
+};
+const assertNoRippleFuture = async label => {
+  dispatchDocument("keydown", { key: "g", code: "KeyG" });
+  dispatchDocument("wheel", {
+    target: byId.get("timeline"),
+    deltaX: 0,
+    deltaY: -30
+  });
+  await flush(3);
+  assert.match(status(), /forward end of the Traversal Trace|history continues outside the active Range/,
+    `${label} must leave no incomplete Ripple prospect.`);
+  dispatchDocument("keydown", { key: "Escape", code: "Escape" });
+  dispatchDocument("keyup", { key: "g", code: "KeyG" });
+  await flush(2);
+};
+const rippleTakeover = async (label, acquire) => {
+  await beginActiveRipple();
+  await acquire();
+  await flush(3);
+  assert.doesNotMatch(status(), /Ripple completed/,
+    `${label} must cancel rather than complete the displaced Ripple.`);
+  await assertNoRippleFuture(label);
+};
+
+await rippleTakeover("Step", async () => {
+  await press("d");
+  dispatchDocument("keyup", { key: "d", code: "KeyD", preventDefault() {} });
+});
+await rippleTakeover("Refine", async () => press("e"));
+await rippleTakeover("Go", async () => {
+  byId.get("timeline").dispatch("click", {
+    target: byId.get("timeline"),
+    clientX: 340
+  });
+});
+await rippleTakeover("Nudge", async () => press("."));
+await rippleTakeover("Current drag", async () => {
+  byId.get("current-marker").dispatch("pointerdown", {
+    target: byId.get("current-marker"),
+    pointerId: 71,
+    clientX: 340,
+    stopPropagation() {}
+  });
+  dispatchDocument("pointermove", {
+    pointerId: 71,
+    clientX: 430,
+    preventDefault() {},
+    stopPropagation() {}
+  });
+  dispatchDocument("pointerup", { pointerId: 71, clientX: 430 });
+});
+await rippleTakeover("Playback", async () => {
+  dispatchDocument("keydown", {
+    key: " ",
+    code: "Space",
+    target: { tagName: "BODY" },
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {}
+  });
+});
+await rippleTakeover("Focus", async () => press("f"));
+await rippleTakeover("Retain", async () => press("t"));
+
+// Source replacement is the hard boundary: the old generation's Context,
+// Panorama ownership, Trace, prospects, and callbacks cannot cross it.
+await beginActiveRipple();
+byId.get("youtube-url").value = "https://youtu.be/9bZkp7q19f0";
+byId.get("load-video").click();
+await flush(5);
+await poll();
+await flush(2);
+assert.doesNotMatch(status(), /Ripple completed/);
+await assertNoRippleFuture("source replacement");
+byId.get("context-duration").value = "0";
+byId.get("context-duration").dispatch("change");
+await flush();
+
 // Two disjoint retained Sections over a 100 s source: 0:10–0:20 and 1:00–1:20.
 await makeSection(100, 200);
 await makeSection(600, 800);
@@ -95,7 +198,7 @@ assert.equal(sectionRows().length, 2);
 assert.equal(pinRows().length, 4);
 
 // Keep one empty layer available as the alternate Timeline owner. Visibility is
-// singular: showing this layer hides Map without deactivating or deleting it.
+// singular: showing this layer hides Group 1 without changing Use Weights or deleting it.
 await clickIn("sections-list", inSections("groupAdd")[0]);
 const emptyLayer = groupIds().find(id => id !== "group-default");
 assert.ok(emptyLayer);
@@ -115,30 +218,30 @@ assert.equal(deformed(), true);
 assert.equal(drawnBars(), 2);
 assert.equal(drawnPins(), 4);
 
-// Inactive: the terrain flattens, the topology stays.
+// Use Weights off: the terrain becomes neutral while topology stays.
 await setGroupState("group-default", "weightsEnabled", false);
 assert.doesNotMatch(byId.get("duration-time").textContent, /Timeline allocation/,
-  "An inactive Group's Weights deform nothing.");
+  "A Group not using Weights contributes nothing.");
 assert.equal(deformed(), false, "and draw no gradient.");
 assert.equal(drawnBars(), 2, "while its Sections stay on the map.");
 assert.equal(drawnPins(), 4, "with their endpoint Pins.");
 
-// Showing another Group hides Map as a complete Timeline layer. Map remains
-// inactive, so nothing is drawn and nothing is deformed.
+// Showing another Group hides Group 1 as a complete Timeline layer. Group 1 is
+// still not using Weights, so nothing is drawn and the projection is neutral.
 await setGroupState(emptyLayer, "visible", true);
 assert.equal(drawnBars(), 0);
 assert.equal(drawnPins(), 0);
 assert.equal(deformed(), false);
 
-// Hidden and active is the background terrain: Weight with no landmarks.
+// Hidden while Use Weights is on yields Weight without landmarks.
 await setGroupState("group-default", "weightsEnabled", true);
-assert.equal(drawnBars(), 0, "A hidden active Group draws no Section bar.");
+assert.equal(drawnBars(), 0, "A hidden Group using Weights draws no Section bar.");
 assert.equal(drawnPins(), 0, "and no endpoint Pin.");
 assert.equal(deformed(), true, "while still deforming the Timeline.");
 assert.equal(
   byId.get("duration-time").textContent,
   deformedDuration,
-  "Hiding the active terrain changes the drawing and never the projection."
+  "Hiding operative terrain changes the drawing and never the projection."
 );
 
 // The Guide is the inventory, not the drawing: hidden objects stay editable.
@@ -152,7 +255,7 @@ assert.equal(pinRows().length, 4,
 assert.equal(groupToggle(emptyLayer, "visible").type, "checkbox",
   "Visibility is a checkbox, because drawing nothing is a state the Guide can hold.");
 assert.equal(groupToggle(emptyLayer, "weightsEnabled").type, "checkbox",
-  "Activity remains an independent stackable choice.");
+  "Use Weights remains an independent stackable choice.");
 assert.match(rowText(byId.get("pins-list")), /Hidden/,
   "The Guide names hidden Pins instead of dropping them from inventory.");
 
@@ -181,7 +284,7 @@ await press("ArrowRight", { shiftKey: true });
 assert.match(status(), /no next Pin/,
   "and reports the absence rather than inventing a stop.");
 
-// Show Map and the same key reaches them all again. Nothing was destroyed.
+// Show Group 1 and the same key reaches them all again. Nothing was destroyed.
 await setGroupState("group-default", "visible", true);
 assert.equal(
   descendants(byId.get("pin-lane")).some(node => node.classList.contains("retained-selected")),
@@ -286,7 +389,7 @@ await clickIn("pins-list", pinRows()[0], { shiftKey: true });
 assert.match(workingWindow(), /0:00–1:20/,
   "Extension is monotonic across every family at once.");
 
-// The composed span is an ordinary extent, so Tag retains it.
+// The composed span is an ordinary extent, so Retain retains it.
 const beforeCompose = sectionRows().length;
 byId.get("retain").dispatch("click", { detail: 1, shiftKey: true });
 await flush();
@@ -323,20 +426,20 @@ assert.ok(
 // Guide's own, because these are Guide clicks -- the operator matrix's layer
 // speaks for the operator matrix.
 await selectSection(0);
-byId.get("guide-compose-toggle").click();
+byId.get("extend-span-toggle").click();
 await flush();
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "true");
-const armedInterval = workingWindow();
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "true");
+const armedActiveSpan = workingWindow();
 await clickIn(
   "sections-list",
   inSections("revealPin").find(node => node.textContent === "End")
 );
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "true",
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "true",
   "A reveal leaves the one-shot Shift layer armed for the click that composes.");
-assert.equal(workingWindow(), armedInterval,
+assert.equal(workingWindow(), armedActiveSpan,
   "and composes nothing itself.");
 await clickIn("pins-list", pinRows()[3]);
-assert.equal(byId.get("guide-compose-toggle")["aria-pressed"], "false",
+assert.equal(byId.get("extend-span-toggle")["aria-pressed"], "false",
   "The next click in the tab it landed on consumes the arm.");
 
 // ==============================================================================
@@ -436,13 +539,13 @@ assert.ok(
 
 await clickIn("sections-list", inSections("deleteGroup")
   .find(node => node.dataset.deleteGroup === added));
-assert.match(byId.get("guide-dialog-message").textContent, /moves to “Map”; nothing is deleted/);
+assert.match(byId.get("guide-dialog-message").textContent, /moves to “Group 1”; nothing is deleted/);
 byId.get("guide-dialog-form").dispatch("submit");
 await flush();
 assert.equal(sectionRows().length, sectionCountBefore,
   "Removing a Group destroys none of its Sections.");
 assert.equal(groupIds().length, 2,
-  "and leaves Map plus the retained empty alternate layer.");
+  "and leaves Group 1 plus the retained empty alternate layer.");
 assert.equal(drawnBars(), sectionCountBefore,
   "Its Sections return to the map's own visibility, not the removed Group's.");
 
@@ -524,4 +627,4 @@ assert.deepEqual(
     "and leaving it clears the mark, having moved nothing.");
 }
 
-console.log("Cross-interaction stress passed: Group visibility and activity govern drawing and topography independently and are observed by traversal but never by the projection; Chapters project through topography and Focus while staying inert; composition crosses Chapters, Sections and Pins by one law; reveal moves nothing and preserves an armed Shift layer; Unlink works from the Pin under a hidden Group; a Group renames and removes non-destructively; one history stack Undoes and Redoes the whole construction; every Group offers rename and remove with only the last refused; and hovering a Pin row marks its Address on the map.");
+console.log("Cross-interaction stress passed: Show on Timeline and Use Weights govern drawing and topography independently and are observed by traversal but never by the projection; Ripple yields cleanly to ordinary owners; Chapters project through topography and Focus while staying inert; composition crosses Chapters, Sections and Pins by one law; reveal moves nothing and preserves an armed Shift layer; Unlink works from the Pin under a hidden Group; a Group renames and removes non-destructively; one history stack Undoes and Redoes the whole construction; every Group offers rename and remove with only the last refused; and hovering a Pin row marks its Address on the map.");

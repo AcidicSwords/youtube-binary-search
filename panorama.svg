@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 210" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#111f35"/>
+      <stop offset="1" stop-color="#31578e"/>
+    </linearGradient>
+    <linearGradient id="hills" x2="0" y2="1">
+      <stop stop-color="#406da6"/>
+      <stop offset="1" stop-color="#111f35"/>
+    </linearGradient>
+    <pattern id="ticks" width="15" height="8" patternUnits="userSpaceOnUse" x="10" y="178">
+      <path d="M0 0v7" stroke="#6883a7" stroke-width="2"/>
+    </pattern>
+    <clipPath id="panes">
+      <rect x="10" y="29" width="178" height="106" rx="9"/>
+      <rect x="204" y="16" width="212" height="132" rx="10"/>
+      <rect x="432" y="29" width="178" height="106" rx="9"/>
+    </clipPath>
+    <path id="contour" d="M0 78C68 58 91 120 166 88S252 61 313 95 395 115 445 87 541 108 620 50"/>
+  </defs>
+  <g clip-path="url(#panes)">
+    <path fill="url(#sky)" d="M0 0h620v149H0z"/>
+    <circle cx="310" cy="63" r="30" fill="#f6c86e" opacity=".08"/>
+    <circle cx="310" cy="63" r="19" fill="#ffda92"/>
+    <path d="M0 58Q50 39 98 75T207 70Q237 46 285 72T391 71Q431 31 503 66T620 38V152H0Z" fill="#324f7f"/>
+    <path d="M0 78C68 58 91 120 166 88S252 61 313 95 395 115 445 87 541 108 620 50V151H0Z" fill="url(#hills)"/>
+    <g stroke="#92c5ff" stroke-width="1.1">
+      <use href="#contour" opacity=".82"/>
+      <use href="#contour" y="6" opacity=".45"/>
+      <use href="#contour" y="12" opacity=".30"/>
+      <use href="#contour" y="18" opacity=".18"/>
+    </g>
+    <path d="M0 117C63 138 87 81 146 105S266 135 332 97 443 125 491 105 562 84 620 113V152H0Z" fill="#142842" stroke="#628fd0"/>
+    <path d="M0 129Q61 105 99 124T205 121T305 125Q356 150 429 112T519 118Q556 143 620 110V152H0Z" fill="#0c192a" stroke="#426693"/>
+    <path d="M0 0h188v149H0zm432 0h188v149H432z" fill="#0b1018" opacity=".32"/>
+  </g>
+  <g stroke="#466083">
+    <rect x="10" y="29" width="178" height="106" rx="9"/>
+    <rect x="432" y="29" width="178" height="106" rx="9"/>
+    <rect x="204" y="16" width="212" height="132" rx="10" stroke="#87b6ff" stroke-width="1.5"/>
+    <path d="M10 178h600M100 135v43m420-43v43" stroke-dasharray="3 3"/>
+  </g>
+  <path d="M10 178h600v8H10z" fill="url(#ticks)"/>
+  <path d="M100 178h420" stroke="#7ba5e5" stroke-width="3" stroke-linecap="round"/>
+  <path d="M100 178h210" stroke="#f6c86e" stroke-width="3"/>
+  <circle cx="100" cy="178" r="5" fill="#f6c86e"/>
+  <circle cx="520" cy="178" r="5" fill="#111c2c" stroke="#87b6ff" stroke-width="2"/>
+  <path d="M310 160v34" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="310" cy="160" r="4.5" fill="white"/>
+</svg>

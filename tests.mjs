@@ -21,6 +21,8 @@ import {
 } from "./range-geometry.js";
 import {
   PIN_KIND,
+  isSectionWeighting,
+  normalizeSectionWeighting,
   createGuide,
   ensurePin,
   renamePin,
@@ -72,6 +74,7 @@ import {
   renameGuideSection,
   deleteGuideSection,
   moveGuidePin,
+  moveGuideSection,
   unlinkGuideSectionEndpoint,
   linkGuidePins,
   switchActiveEnd,
@@ -80,33 +83,33 @@ import {
 import { parseTimeValue, parseYouTubeUrl } from "./youtube.js";
 import { formatTime, formatDuration } from "./view.js";
 
-// Interval geometry.
+// Active Span geometry.
 const root = createRoot(0, 60, 180);
 assert.deepEqual(root, { L: 0, C: 60, R: 180, level: 0 });
 assert.deepEqual(getTargets(root), { backward: 30, forward: 120 });
-const retainedRefineInterval = {
+const retainedRefineActiveSpan = {
   start: 25,
   end: 50,
   departure: 50,
   arrival: 25
 };
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 37.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 37.5),
   "retain",
   "Plain Refine retains its anchor while a reversal remains on the Current side of it."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 12.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 12.5),
   "retain",
   "Plain Refine retains its anchor while continuing away from it."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 50),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 50),
   "full",
   "Reaching the retained anchor must record the non-zero Current-to-anchor movement."
 );
 assert.equal(
-  classifyRetainedRefineRelation(retainedRefineInterval, 25, 62.5),
+  classifyRetainedRefineRelation(retainedRefineActiveSpan, 25, 62.5),
   "full",
   "Passing the retained anchor must record the complete traversal instead of subtracting it."
 );
@@ -243,6 +246,19 @@ const clustered = clusterPinsByPixels([
 assert.equal(clustered.length, 2);
 assert.equal(clustered[0].pins.length, 2);
 
+// Continuous density and coincident identities keep local, distinct controls.
+for (const gap of [24, 44]) {
+  const dense = Array.from({ length: 121 }, (_, id) => ({ id, t: id >> 1, createdAt: id }));
+  const groups = clusterPinsByPixels(dense, 60, 300, gap);
+  assert.deepEqual(groups.flatMap(group => group.pins), dense);
+  for (const [i, group] of groups.entries()) {
+    assert.ok(group.pins.every(pin => Math.abs(pin.t * 5 - group.x) < gap));
+    if (!i) continue;
+    assert.ok(group.x - groups[i - 1].x >= gap);
+    assert.ok(group.pins[0].t > groups[i - 1].pins.at(-1).t);
+  }
+}
+
 // Shared endpoint identity is explicit graph ownership. Unlink clones one
 // Section's endpoint at the same Address without storing a hidden return path.
 // Spatial Link merges that Pin into the coincident target chosen by the drag.
@@ -337,6 +353,157 @@ assert.equal(linkedAfterSnap.changed, true);
 assert.equal(resolveSection(ownershipGuide, ownershipSecond.id).start, 20);
 assert.equal(resolveSection(ownershipGuide, ownershipSecond.id).startPinId, ownershipB.id);
 assert.equal(ownershipGuide.pins.length, 3);
+
+// Retaining an interval uses both exact Addresses even when a nearby
+// explicit Pin would be reused for a single moment.
+{
+  const graph = createGuide("short-interval");
+  const middle = ensurePin(graph, 10.03).pin;
+  const selected = workFromExtent(createSession({ duration: 100, guide: graph }),
+    { start: 10, end: 10.06 }).session;
+  const saved = retainActiveSpanAsSection(selected, "Brief");
+  assert.ok(saved.changed);
+  const section = resolveSection(saved.session.model.guide, saved.value.section.id);
+  assert.deepEqual([section.start, section.end], [10, 10.06]);
+  assert.equal(saved.session.model.guide.pins.length, 3);
+  const moved = moveGuidePin(saved.session, middle.id, 40);
+  assert.deepEqual(moved.session.model.activeSpan, saved.session.model.activeSpan,
+    "Moving the nearby Pin cannot move either endpoint.");
+  assert.equal(retainActiveSpanAsSection(moved.session, "Brief").reason, "duplicate-section");
+}
+
+// An exact destination or explicit Pin is independent of the minimum
+// distance for Step. Coincident explicit Pins keep separate identities.
+{
+  let session = createSession({ duration: 100, current: 20 });
+  const first = retainCurrentAsPin(session, "Cue");
+  session = goTo(first.session, 20.02).session;
+  assert.equal(session.model.neighborhood.C, 20.02);
+  const second = retainCurrentAsPin(session, "Change");
+  assert.equal(second.session.model.guide.pins.length, 2);
+  const pin = { kind: "pin", id: first.value.pin.id };
+  session = moveGuidePin(second.session, pin.id, 20.02, { exact: true }).session;
+  assert.equal(retainCurrentAsPin(session).reason, "ambiguous-pin");
+  const acquired = retainCurrentAsPin(session, "", pin);
+  assert.equal(acquired.value.pin.id, pin.id);
+  assert.equal(acquired.session, session);
+  assert.equal(retainCurrentAsPin(session, "Change").value.pin.id, second.value.pin.id);
+
+  // Selecting a nearly coincident extent is also an exact operation.
+  session = workFromExtent(session, { start: 10, end: 50 }).session;
+  session = workFromExtent(session, { start: 10.02, end: 50 }).session;
+  assert.equal(session.model.activeSpan.start, 10.02);
+}
+
+// Range also bounds the opposite end when a wire moves. The graph,
+// active residue and both endpoint Frames must stop at the same Address.
+{
+  const graph = createGuide("range-bounds");
+  const section = createSectionFromTimes(graph, 30, 50).section;
+  const base = createSession({ duration: 100, current: 40, guide: graph });
+  const scoped = setRange(base, 20, 80, 40).session;
+  const selected = workFromExtent(scoped, { start: 30, end: 50 }).session;
+  for (const [move, id, request, start, end] of [
+    [moveGuidePin, section.startPinId, 19.98, 20, 50],
+    [moveGuidePin, section.endPinId, 95, 30, 80],
+    [moveGuideSection, section.id, -15, 20, 40],
+    [moveGuideSection, section.id, 30.02, 60, 80]
+  ]) {
+    const exact = move(selected, id, request, { exact: true });
+    assert.equal(exact.reason, "outside-range");
+    assert.equal(exact.session, selected);
+    const moved = move(selected, id, request).session;
+    const { activeSpan, guide, range } = moved.model;
+    const resolved = resolveSection(guide, section.id);
+    assert.deepEqual([resolved.start, resolved.end], [start, end]);
+    assert.deepEqual([activeSpan.start, activeSpan.end], [start, end]);
+    assert.deepEqual([activeSpan.startFrame.neighborhood.C, activeSpan.endFrame.neighborhood.C],
+      [start, end]);
+    assert.deepEqual(range, scoped.model.range);
+    const at = moved.model.neighborhood.C;
+    assert.equal(at, Math.max(start, Math.min(40, end)));
+    if (at === start || at === end) {
+      const other = switchActiveEnd(moved).session;
+      assert.equal(other.model.neighborhood.C, at === start ? end : start);
+      assert.deepEqual(switchActiveEnd(other).session.model, moved.model);
+    }
+    assert.deepEqual(undo(moved).session.model, selected.model);
+  }
+  const partial = setRange(selected, 30.02, 80, 40).session;
+  assert.equal(partial.model.activeSpan, null,
+    "A Range just inside an endpoint releases the span without moving the endpoint.");
+  assert.equal(moveGuideSection(partial, section.id, -5).changed, false);
+  assert.equal(moveGuideSection(partial, section.id, 5).value.section.start, 35);
+  const carry = moveGuideSection(selected, section.id, -15, { carry: true }).session;
+  assert.equal(resolveSection(carry.model.guide, section.id).start, 15);
+  assert.deepEqual(carry.model.activeSpan, selected.model.activeSpan);
+}
+
+// Translating a borderline duration can exhaust its numerical precision.
+{
+  const graph = createGuide("tiny-shift");
+  const section = createSectionFromTimes(graph, 0, EPSILON + Number.EPSILON).section;
+  const session = createSession({ duration: 100, guide: graph });
+  const result = moveGuideSection(session, section.id, 80);
+  assert.equal(result.reason, "invalid-guide-geometry");
+  assert.equal(result.session, session);
+  assert.ok(validateGuide(graph, 100));
+}
+
+// Leaving a Focus can restore a Range which contains Current and End
+// but excludes Start. The whole destination opens in one transaction.
+{
+  const graph = createGuide("crossing-scopes");
+  const section = createSectionFromTimes(graph, 20, 40).section;
+  const origin = createSession({ duration: 100, current: 35, guide: graph });
+  const range = setRange(origin, 30, 80, 35).session;
+  const focused = focusSection(range, section.id).session;
+  const result = workFromExtent(focused, { start: 25, end: 60 });
+  assert.ok(result.leftFocus && result.openedFullVideo);
+  assert.deepEqual(result.session.model.range, { start: 0, end: 100 });
+  assert.deepEqual(undo(result.session).session.model, focused.model);
+
+  const edge = createSectionFromTimes(graph, 98, 99.96).section;
+  const near = createSession({ duration: 100, current: 99.92 + 0.04, guide: graph });
+  assert.equal(focusSection(near, edge.id).session.model.neighborhood.C, 99.96);
+}
+
+// A clamp stops inside the open interval of valid geometry, even when the
+// moved Pin also belongs to another Section. An exact input is refused.
+{
+  const graph = createGuide("linked-bounds");
+  const first = createSectionFromTimes(graph, 10, 30).section;
+  const second = createSectionFromTimes(graph, 30, 60).section;
+  const base = createSession({ duration: 100, guide: graph });
+  for (const [move, id, target] of [
+    [moveGuidePin, first.startPinId, 55],
+    [moveGuidePin, second.endPinId, 15],
+    [moveGuideSection, first.id, 50],
+    [moveGuideSection, second.id, -25]
+  ]) {
+    const exact = move(base, id, target, { exact: true });
+    assert.equal(exact.reason, "invalid-guide-geometry");
+    assert.equal(exact.session, base);
+    const dragged = move(base, id, target);
+    assert.ok(dragged.changed);
+    assert.ok(validateGuide(dragged.session.model.guide, 100));
+    const lengths = sortedSections(dragged.session.model.guide).map(s => s.end - s.start);
+    assert.ok(Math.min(...lengths) > EPSILON && Math.min(...lengths) < EPSILON + 1e-9);
+    assert.deepEqual(undo(dragged.session).session.model, base.model);
+  }
+
+  // Acquisition supplies identity after Unlink. Retain can reuse that
+  // specific endpoint without guessing which equal Pin was meant.
+  const unlinked = unlinkGuideSectionEndpoint(base, second.id, "start").session;
+  const chosen = workFromExtent(unlinked, { start: 30, end: 60 }).session;
+  const operand = { kind: "section", id: second.id };
+  const duplicate = retainActiveSpanAsSection(chosen, "", operand);
+  assert.equal(duplicate.reason, "duplicate-section");
+  assert.equal(duplicate.value.section.id, second.id);
+  const copy = retainActiveSpanAsSection(chosen, "Variation", operand);
+  assert.equal(copy.value.section.startPinId, duplicate.value.section.startPinId);
+  assert.notEqual(copy.value.section.startPinId, first.endPinId);
+}
 
 const normalizedV3 = normalizeGuide({
   pins: [
@@ -509,7 +676,7 @@ assert.deepEqual(
     arrival: backwardReplacement.session.model.activeSpan.arrival
   },
   { start: 40, end: 70, departure: 70, arrival: 40 },
-  "An adjacent midpoint outside the central mapped Interval must record the complete new traversal."
+  "An adjacent midpoint outside the central mapped Active Span must record the complete new traversal."
 );
 const transposedReplacement = localRefine(switchActiveEnd(membershipBase).session, "forward");
 assert.equal(transposedReplacement.refineRelation, "draw");
@@ -521,7 +688,7 @@ assert.deepEqual(
     arrival: transposedReplacement.session.model.activeSpan.arrival
   },
   { start: 50, end: 75, departure: 50, arrival: 75 },
-  "A midpoint outside the Interval must replace it with the complete new traversal."
+  "A midpoint outside the Active Span must replace it with the complete new traversal."
 );
 
 // When the midpoint is inside the existing movement, Shift+Refine draws the
@@ -697,7 +864,7 @@ assert.deepEqual(
 assert.deepEqual(
   sameAddressGo.session.model.activeSpan,
   directAtSameAddress.model.activeSpan,
-  "Same-address Go must preserve the existing Interval without inventing movement."
+  "Same-address Go must preserve the existing Active Span without inventing movement."
 );
 
 // Rapid Step is one history entry and one interval from the initial departure.
@@ -753,7 +920,7 @@ assert.deepEqual(
 assert.deepEqual(ranged.model.activeSpan.arrivalNeighborhood.neighborhood, ranged.model.neighborhood);
 assert.deepEqual(ranged.model.range, { start: 20, end: 80 });
 ranged = setRange(ranged, 60, 80, 70, "Narrow Range").session;
-assert.equal(ranged.model.activeSpan, null, "Range changes clear Intervals they no longer contain.");
+assert.equal(ranged.model.activeSpan, null, "Range changes clear Active Spans they no longer contain.");
 
 // Focus maps a linked Section onto Range, and global movement unsnaps it.
 const focusGuide = createGuide("video");
@@ -764,13 +931,14 @@ focused = focusSection(focused, focusSectionRecord.id).session;
 assert.deepEqual(focused.model.range, { start: 10, end: 30 });
 assert.equal(focused.model.neighborhood.C, 20);
 assert.equal(focused.model.focus.sectionId, focusSectionRecord.id);
-assert.equal(focused.model.activeSpan, null, "Focus relocation is administrative and must not create an Interval.");
+assert.equal(focused.model.activeSpan, null, "Focus relocation is administrative and must not create an Active Span.");
 
 const focusWithoutMovementSource = createSession({ duration: 100, current: 20, guide: focusGuide });
 const focusWithoutMovement = focusSection(focusWithoutMovementSource, focusSectionRecord.id);
 assert.equal(focusWithoutMovement.changed, true);
 assert.equal("place" in focusWithoutMovement, false, "Focus inside a Section must not emit a redundant player placement.");
-assert.equal("interval" in focusWithoutMovement, false, "Focus inside a Section must not claim a Interval.");
+assert.equal(focusWithoutMovement.session.model.activeSpan, null,
+  "Focus inside a Section must not manufacture an Active Span.");
 
 focused = goTo(focused, 80, { operator: "pin", label: "Go to Pin" }).session;
 assert.equal(focused.model.focus, null);
@@ -801,7 +969,7 @@ assert.deepEqual(
 );
 assert.deepEqual(focusedAgain.model.activeSpan.arrivalNeighborhood.neighborhood, focusedAgain.model.neighborhood);
 
-// The active Interval is a semi-persistent Active Span. Focus projects it into
+// The active Active Span is a semi-persistent Active Span. Focus projects it into
 // Range without retaining it in Guide; Leave preserves the deformed working
 // value, while Save is the explicit persistence boundary.
 let working = createSession({ duration: 100, current: 50, guide: createGuide("video") });
@@ -908,7 +1076,7 @@ assert.equal(deletion.model.focus, null);
 assert.deepEqual(deletion.model.range, { start: 0, end: 100 });
 assert.equal(deletion.model.guide.sections.length, 0);
 
-// Native playback moves the active Interval endpoint and translates only the
+// Native playback moves the active Active Span endpoint and translates only the
 // approached Current Neighborhood side.
 let playback = createSession({ duration: 100, current: 20 });
 playback = goTo(playback, 30, { operator: "timeline", label: "Timeline Click" }).session;
@@ -917,7 +1085,7 @@ playback = completePlayback(playback, {
   current: 70,
   departure: 30,
   parentNeighborhood: copy(playback.model.neighborhood),
-  parentResolutionBasis: playback.model.neighborhoodBasis,
+  parentNeighborhoodBasis: playback.model.neighborhoodBasis,
   returnModel: playbackUndo,
   label: "Playback"
 }).session;
@@ -937,7 +1105,7 @@ const fullCycleResult = completePlayback(fullCycle, {
   current: 1,
   departure: 0,
   parentNeighborhood: copy(fullCycleReturn.neighborhood),
-  parentResolutionBasis: fullCycleReturn.neighborhoodBasis,
+  parentNeighborhoodBasis: fullCycleReturn.neighborhoodBasis,
   returnModel: fullCycleReturn,
   label: "Playback"
 });
@@ -989,8 +1157,19 @@ assert.equal(formatTime(59.9996), "1:00");
 assert.equal(formatTime(3599.9996), "1:00:00");
 assert.equal(formatTime(168.334), "2:48.33");
 assert.equal(formatTime(168.3), "2:48.3");
+// A Weight is dimensionless. Source movement tolerance never rounds it
+// onto the ladder, even when the requested value is numerically nearby.
+assert.equal(isSectionWeighting(0.11), false);
+assert.equal(isSectionWeighting("0.125"), true);
+assert.equal(normalizeSectionWeighting(0.12), 1);
+assert.equal(normalizeSectionWeighting(0.76, 2), 2);
+
 assert.equal(formatDuration(0.25), "0.25s");
+assert.equal(formatDuration(0.09), "0.09s");
+assert.equal(formatDuration(59.999), "1m");
 assert.equal(formatDuration(60), "1m");
+assert.equal(formatDuration(119.999), "2m");
+assert.equal(formatDuration(3599.999), "1h");
 assert.equal(formatDuration(100), "1m 40s");
 assert.equal(formatDuration(3723.5), "1h 2m 3.5s");
 assert.equal(parseTimeValue("1h2m3s"), 3723);

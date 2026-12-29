@@ -1,4 +1,4 @@
-// Section Weight: what it touches and what it cannot.
+// Section Weighting: what it touches and what it cannot.
 //
 // Weight is a spatial scale. It changes Timeline Space and everything derived
 // from Timeline Space, and it changes nothing in source time. This suite states
@@ -11,6 +11,7 @@ import {
   step,
   refine,
   setStepDistance,
+  projectPlayback,
   effectiveStepDistance,
   setGuideSectionWeighting,
   saveExtentAsSection,
@@ -65,7 +66,7 @@ function addresses(model) {
   assert.deepEqual(
     addresses(neutral.session.model),
     addresses(weighted.session.model),
-    "Weight must move no Range, Current, Interval, Pin or Section Address."
+    "Weight must move no Range, Current, Active Span, Pin or Section Address."
   );
   assert.equal(
     neutral.session.model.duration,
@@ -208,7 +209,7 @@ function addresses(model) {
   // distance; that is what compression means. So Nudge stopped working inside
   // every compressed Section, at a threshold of ρ > EPSILON / quantum that no
   // reader could have guessed, while the identical Nudge worked with the
-  // Timeline straightened.
+  // Timeline Weights relaxed.
   const nestedAt = (outer, inner) => {
     let session = createSession({ duration: DURATION });
     session = saveExtentAsSection(session, { start: 20, end: 60 }, { label: "outer" }).session;
@@ -242,6 +243,22 @@ function addresses(model) {
         Math.abs(result.session.model.neighborhood.C - (current + configured)) < 1e-6,
         `and must land exactly one quantum later at composed Weight ${composed}.`
       );
+    }
+  }
+
+  // The same five watched seconds translate the same parent frame by
+  // five seconds. The two projections give that observation different
+  // lengths on the map. Reweight only after acquiring the frame.
+  const reweighted = setGuideSectionWeighting(neutral.session, neutral.sectionId, 2).session;
+  for (const [session, length] of [[neutral.session, 5], [reweighted, 10]]) {
+    const projection = projectionForModel(session.model);
+    const { model } = projectPlayback(session.model, { current: 55, projection });
+    assert.equal(projection.timelineDistance(50, 55), length);
+    assert.equal(model.neighborhood.R, session.model.neighborhood.R + 5);
+    assert.deepEqual([model.activeSpan.start, model.activeSpan.end], [50, 60]);
+    assert.notEqual(model.neighborhood, session.model.neighborhood);
+    for (const key of ["startFrame", "endFrame", "departureNeighborhood", "arrivalNeighborhood"]) {
+      assert.notEqual(model.activeSpan[key].neighborhood, session.model.activeSpan[key].neighborhood);
     }
   }
 

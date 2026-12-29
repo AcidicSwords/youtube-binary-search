@@ -86,14 +86,20 @@ await flush();
 await poll();
 assert.equal(byId.get("panorama-cycle-rate").value, "0.5");
 
-// 0 < inner < outer holds strictly. An inner offset that reaches the outer one
-// describes a Panorama with no cycle, so it is repaired to the midpoint rather
-// than accepted as equal.
-byId.get("panorama-inner-offset").value = "40";
-byId.get("panorama-inner-offset").dispatch("change");
-await flush();
-assert.equal(byId.get("panorama-inner-offset").value, "1.25",
-  "The inner offset can never reach or exceed the outer offset.");
+// Invalid manual bounds leave both sides of the remembered relation intact.
+for (const [bound, value] of [
+  ["inner", "40"], ["inner", "2.5"], ["outer", "0.25"], ["outer", "301"], ["inner", "0.1"]
+]) {
+  const field = byId.get(`panorama-${bound}-offset`);
+  field.value = value;
+  field.dispatch("change");
+  await flush();
+  assert.equal(byId.get("panorama-inner-offset").value, "0.25");
+  assert.equal(byId.get("panorama-outer-offset").value, "2.5");
+  assert.match(byId.get("status").textContent, /Inner offset must be less/);
+  const saved = JSON.parse(env.localStorage.values.get("binary-youtube-reader:preferences:v1"));
+  assert.deepEqual(saved.panoramaCycle, { inner: 0.25, outer: 2.5, rate: 0.5 });
+}
 byId.get("panorama-outer-offset").value = "10";
 byId.get("panorama-outer-offset").dispatch("change");
 await flush();
@@ -175,10 +181,14 @@ assert.equal(byId.get("current-marker").style.left, "50%");
 
 // Guide owns Pin creation, naming, and storage.
 byId.get("pin-label").value = "Middle";
+byId.get("pin-label").dispatch("input");
+assert.equal(byId.get("pin-shortcut").hidden, true,
+  "T would leave the title draft untouched.");
 byId.get("pin-retain-form").dispatch("submit");
 await flush();
 assert.equal(byId.get("pins-list-count").textContent, "1");
 assert.equal(byId.get("pin-label").value, "");
+assert.equal(byId.get("pin-shortcut").hidden, false);
 assert.ok(descendants(byId.get("pins-list")).some(node => node.textContent === "Middle"));
 
 byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 250 });
@@ -198,8 +208,8 @@ assert.match(
   /0:25–0:50/,
   "Pin traversal must establish the same retained anchor as Step."
 );
-assert.match(byId.get("backward-meta").textContent, /^full movement · to /,
-  "Plain Refine meta must disclose that reaching the retained anchor records the complete movement.");
+assert.equal(byId.get("backward-meta").textContent, "to 0:25\nfrom 0:50",
+  "When Refine reaches the far end it must show the complete movement.");
 
 // A pressed control must mean what the same operator means from the keyboard.
 // A real press arrives as pointerdown/pointerup and suppresses the synthesized
@@ -246,8 +256,8 @@ assert.equal(currentText(), "Current 0:50");
 byId.get("shift-layer-toggle").click();
 await flush();
 assert.equal(byId.get("refine-backward-label").textContent, "Local Refine Backward");
-assert.match(byId.get("backward-meta").textContent, /^draw Current-to-midpoint Interval · to /,
-  "Shift+Refine meta must disclose the new Current-to-midpoint extent before invocation.");
+assert.match(byId.get("backward-meta").textContent, /^to \d+:\d\d(?:\.\d+)?\nfrom 0:50$/,
+  "Local Refine names both the midpoint and Current as the new span.");
 byId.get("shift-layer-toggle").click();
 await flush();
 byId.get("switch-end").click();
@@ -265,13 +275,18 @@ await flush();
 assert.equal(currentText(), "Current 1:00");
 assert.match(byId.get("section-window").textContent, /0:25–1:00/);
 byId.get("step-backward").click();
+assert.match(byId.get("section-window").textContent, /0:50–1:00/,
+  "Even before release settles, the matrix offers the passage the reader just visited.");
+assert.equal(byId.get("switch-end").disabled, false);
+assert.equal(byId.get("save-section").disabled, false);
+assert.equal(byId.get("return-meta").textContent, "Step Reversal");
 await env.delay(300);
 await flush();
 assert.equal(currentText(), "Current 0:50");
 assert.match(byId.get("section-window").textContent, /0:50–1:00/);
 assert.match(byId.get("return-meta").textContent, /Step Reversal/);
 
-// Switch End preserves the ordered Interval while transposing its active
+// Switch End preserves the ordered Active Span while transposing its active
 // endpoint and retained search frame. S owns the same operator; Undo remains a
 // separate plain-Z history action outside the matrix.
 byId.get("switch-end").click();
@@ -294,11 +309,15 @@ assert.equal(currentText(), "Current 0:50");
 assert.match(byId.get("section-window").textContent, /0:25–0:50/);
 
 // The current Active Span can own Range without being saved. Leaving restores
-// the preceding Range without adding anything to Guide.
+// the preceding Range without adding anything to Guide. The same Frame in
+// Center stays decoded through both rescalings.
+const centerSeeks = () => env.center().commands.filter(([name]) => name === "place").length;
+const beforeFocus = centerSeeks();
 byId.get("focus-active-span").click();
 await flush();
 assert.equal(byId.get("range-label").textContent, "0:25–0:50");
 assert.equal(byId.get("focused-section-title").textContent, "Active Span");
+assert.equal(byId.get("focused-section-title").title, "Active Span");
 assert.equal(byId.get("sections-list-count").textContent, "0");
 assert.equal(byId.get("range-start-handle").hidden, true,
   "Focus removes the competing spatial Range Start control.");
@@ -317,18 +336,42 @@ assert.equal(byId.get("range-label").textContent, "0:25–0:50");
 assert.equal(byId.get("focused-section-title").textContent, "Active Span");
 byId.get("unfocus").click();
 await flush();
+assert.equal(centerSeeks(), beforeFocus, "Focus and Unfocus keep a paused Center at the same Address.");
+dispatchDocument("keydown", { key: "z", code: "KeyZ" });
+await flush();
+assert.equal(byId.get("range-label").textContent, "0:25–0:50");
+dispatchDocument("keydown", { key: "c", code: "KeyC" });
+await flush();
+assert.equal(centerSeeks(), beforeFocus, "Undo and Redo use the same Range transition.");
+assert.equal(byId.get("focused-section-title").textContent, "—");
+assert.equal(byId.get("focused-section-title").title, "");
+assert.equal(byId.get("focused-section-range").textContent, "—",
+  "Unfocus clears both readouts even before another Focus replaces them.");
 assert.equal(byId.get("range-label").textContent, "0:00–1:40");
 assert.equal(byId.get("range-start-handle").hidden, false);
 assert.equal(byId.get("range-end-handle").hidden, false);
 assert.equal(byId.get("sections-list-count").textContent, "0");
 assert.match(byId.get("section-window").textContent, /0:25–0:50/);
 
+// An earlier keyframe is a different case, even within native scrub tolerance.
+env.center().currentTime -= 0.02;
+byId.get("focus-active-span").click();
+await flush();
+assert.equal(centerSeeks(), beforeFocus + 1);
+assert.equal(env.center().currentTime, 50);
+byId.get("unfocus").click();
+await flush();
+assert.equal(centerSeeks(), beforeFocus + 1);
+
 // Guide owns explicit Section persistence and names the exact Active Span.
-byId.get("section-source").value = "interval";
+byId.get("section-source").value = "active-span";
 byId.get("section-label").value = "Quarter to middle";
 byId.get("section-label").dispatch("input");
+assert.equal(byId.get("section-shortcut").hidden, true,
+  "Shift+T would retain the untitled Active Span.");
 byId.get("section-retain-form").dispatch("submit");
 await flush();
+assert.equal(byId.get("section-shortcut").hidden, false);
 assert.equal(byId.get("sections-list-count").textContent, "1");
 const sectionNodes = descendants(byId.get("sections-list"));
 assert.ok(sectionNodes.some(node => node.textContent.startsWith("Quarter to middle")));
@@ -475,6 +518,9 @@ assert.ok(
     .some(node => node.classList.contains("snap-armed")),
   "Merely crossing the snap radius must not arm a structural link."
 );
+const beforeLink = byId.get("status").textContent;
+await env.delay(500);
+assert.match(byId.get("status").textContent, /^Release to link/);
 dispatchDocument("pointermove", {
   target: independentEnd,
   clientX: 530,
@@ -488,6 +534,8 @@ assert.ok(
     .some(node => node.classList.contains("snap-target")),
   "Leaving the radius must clear the candidate without linking."
 );
+assert.equal(byId.get("status").textContent, beforeLink,
+  "Leaving a Link target withdraws the release instruction.");
 dispatchDocument("pointermove", {
   target: independentEnd,
   clientX: 507,
@@ -564,8 +612,8 @@ assert.equal(tail.createdWhilePanoramaOff, false, "Tail must be created only aft
 assert.equal(lead.createdWhilePanoramaOff, false, "Lead must be created only after its pane is measurable.");
 assert.match(String(tail.iframe.allow || ""), /autoplay/, "Tail iframe must explicitly receive autoplay permission.");
 assert.match(String(lead.iframe.allow || ""), /autoplay/, "Lead iframe must explicitly receive autoplay permission.");
-assert.ok(tail.commands.some(command => command[0] === "chapter"), "Tail must use chapter only for pre-activation placement.");
-assert.ok(lead.commands.some(command => command[0] === "chapter"), "Lead must use chapter only for pre-activation placement.");
+assert.ok(tail.commands.some(command => command[0] === "prepareVideo"), "Tail must prepare the video only for pre-activation placement.");
+assert.ok(lead.commands.some(command => command[0] === "prepareVideo"), "Lead must prepare the video only for pre-activation placement.");
 
 // A retained Section is one object in Guide, Timeline, and Panorama. Selecting its
 // Guide row establishes its exact Extent and returns Current to the midpoint.
@@ -606,7 +654,7 @@ dispatchDocument("pointermove", {
 });
 await flush();
 assert.equal(byId.get("panorama-transport-state").textContent, "Section Frame");
-assert.equal(byId.get("panorama-span-label").textContent, "0:15–0:50");
+assert.equal(byId.get("panorama-span-label").textContent, "0:15.00–0:50.00");
 assert.match(
   byId.get("section-window").textContent,
   /0:15–0:50/,
@@ -731,7 +779,7 @@ dispatchDocument("pointermove", {
 });
 await flush();
 assert.equal(byId.get("panorama-transport-state").textContent, "Section Frame");
-assert.equal(byId.get("panorama-span-label").textContent, "0:35–1:00");
+assert.equal(byId.get("panorama-span-label").textContent, "0:35.00–1:00.00");
 assert.match(
   byId.get("section-window").textContent,
   /0:35–1:00/,
@@ -759,7 +807,9 @@ await flush();
 await poll();
 assert.equal(byId.get("tail-pane").classList.contains("is-collapsed"), true);
 assert.equal(byId.get("tail-restore").hidden, false);
-assert.equal(byId.get("panorama-both-toggle-label").textContent, "Stretch Panorama");
+assert.equal(byId.get("panorama-both-toggle").disabled, true);
+assert.equal(byId.get("panorama-both-toggle-label").textContent, "Frame span");
+assert.equal(byId.get("lead-offset-state").textContent, "12.5s later");
 assert.equal(lead.currentTime, leadBeforeCollapse);
 assert.equal(lead.commands.filter(command => command[0] === "place").length, leadPlacesBeforeCollapse);
 byId.get("tail-restore").click();
@@ -770,75 +820,72 @@ assert.equal(byId.get("tail-restore").hidden, true);
 
 // One parent-page click refolds both sides to Center and requests Tail, Center,
 // and Lead synchronously. It is a fresh Stretch regardless of the prior held
-// geometry; the semantic Interval remains untouched while the Panorama forms.
-center.currentTime = 50;
-const intervalBeforeStretch = byId.get("section-window").textContent;
-const playCounts = {
-  center: center.commands.filter(command => command[0] === "play").length,
-  tail: tail.commands.filter(command => command[0] === "play").length,
-  lead: lead.commands.filter(command => command[0] === "play").length
-};
-byId.get("center-transport-surface").click();
-assert.equal(center.commands.filter(command => command[0] === "play").length, playCounts.center + 1);
-assert.equal(tail.commands.filter(command => command[0] === "play").length, playCounts.tail + 1);
-assert.equal(lead.commands.filter(command => command[0] === "play").length, playCounts.lead + 1);
-assert.deepEqual(tail.commands.slice(-2).map(command => command[0]), ["place", "play"], "Activated Tail must start its cycle behind Center.");
-assert.deepEqual(lead.commands.slice(-2).map(command => command[0]), ["place", "play"], "Activated Lead must start its cycle ahead of Center.");
-await flush();
-assert.equal(byId.get("center-transport-surface").hidden, true, "Native Center controls must be exposed while ordinary playback is running.");
+// geometry; the semantic Active Span remains untouched while the Panorama forms.
+const clock = Date.now;
+let wallTime = clock();
+try {
+  Date.now = () => wallTime;
+  center.currentTime = 50;
+  const intervalBeforeStretch = byId.get("section-window").textContent;
+  const playCounts = {
+    center: center.commands.filter(command => command[0] === "play").length,
+    tail: tail.commands.filter(command => command[0] === "play").length,
+    lead: lead.commands.filter(command => command[0] === "play").length
+  };
+  byId.get("center-transport-surface").click();
+  assert.equal(center.commands.filter(command => command[0] === "play").length, playCounts.center + 1);
+  assert.equal(tail.commands.filter(command => command[0] === "play").length, playCounts.tail + 1);
+  assert.equal(lead.commands.filter(command => command[0] === "play").length, playCounts.lead + 1);
+  assert.deepEqual(tail.commands.slice(-2).map(command => command[0]), ["place", "play"], "Activated Tail must start its cycle behind Center.");
+  assert.deepEqual(lead.commands.slice(-2).map(command => command[0]), ["place", "play"], "Activated Lead must start its cycle ahead of Center.");
+  await flush();
+  assert.equal(byId.get("center-transport-surface").hidden, true, "Play yields the picture once playback is confirmed.");
+  assert.equal(byId.get("center-transport-surface")["aria-label"], "Pause");
 
-// The Panorama forms from authoritative Center progression. Tail and Lead use
-// confirmed directional rates, while Freeze preserves the measured visible frame.
-for (let elapsed = 1; elapsed <= 8; elapsed += 1) {
-  center.currentTime = 50 + elapsed;
-  tail.currentTime = 50 + elapsed * 0.5;
-  lead.currentTime = 50 + elapsed * 2;
+  // Center, Tail and Lead have independent clocks. Advance the observed
+  // pictures at their requested rates alongside the same eight wall seconds.
+  center.currentTime = 50;
   await poll();
-}
-// The Panorama cycles outward from its inner offset: Tail falls behind Center at
-// z < c while Lead advances at w > c, and both stay inside [x, y].
-//
-// The offset opens against the wall clock rather than against elapsed Center
-// source time, so that it takes the same nine seconds at every Center rate the
-// Panorama can hold. Advancing Center's position therefore proves the rates but
-// not the growth; real time has to pass for that. The exact schedule is proven
-// against an injected clock in panorama-cycle-tests and panorama-runtime-tests.
-assert.equal(tail.rate, 0.5, "Expansion applies the outward Tail rate z < c.");
-assert.equal(lead.rate, 1.5, "Expansion applies the outward Lead rate w > c.");
-const offsetBeforeCycleing = byId.get("tail-offset-state").textContent;
-await env.delay(1100);
-await poll();
-await flush();
-const tailOffsetText = byId.get("tail-offset-state").textContent;
-assert.notEqual(tailOffsetText, offsetBeforeCycleing,
-  "A second of real time opens the Panorama.");
-assert.equal(tailOffsetText, byId.get("lead-offset-state").textContent,
-  "and both sides stay equally displaced from Center.");
-assert.match(tailOffsetText, /in 2\.5s–10s$/, "inside the configured bounds.");
-assert.equal(byId.get("panorama-transport-state").textContent, "Cycling out");
-assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
-  "Cycling must never rewrite the semantic Interval.");
+  assert.equal(tail.rate, 0.5);
+  assert.equal(lead.rate, 1.5);
+  for (let elapsed = 1; elapsed <= 8; elapsed += 1) {
+    wallTime += 1000;
+    for (const side of [tail, center, lead]) side.currentTime += side.rate;
+    await poll();
+    const offset = (2.5 + elapsed * 0.5).toFixed(2) + "s";
+    assert.equal(byId.get("tail-offset-state").textContent, offset);
+    assert.equal(byId.get("lead-offset-state").textContent, offset);
+  }
+  assert.equal(byId.get("tail-bounds").textContent, "in 2.5s–10s");
+  assert.equal(byId.get("lead-bounds").textContent, "in 2.5s–10s");
+  assert.equal(byId.get("panorama-transport-state").textContent, "Cycling out");
+  assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
+    "Cycling must never rewrite the semantic Active Span.");
 
-// Freeze alone stops the cycle. It preserves the attained relation, sets every
-// frozen side to Center rate, and writes no configuration and no Session state.
-byId.get("panorama-both-toggle").click();
-await flush();
-assert.equal(center.state, 1, "Holding the Panorama must not interrupt Center playback.");
-assert.equal(tail.rate, 1, "Every frozen side matches Center at 1x.");
-assert.equal(lead.rate, 1);
-assert.equal(byId.get("panorama-both-toggle-label").textContent, "Stretch Panorama");
-assert.equal(byId.get("panorama-transport-state").textContent, "Frozen");
-assert.equal(byId.get("panorama-outer-offset").value, "10", "Freeze must not overwrite the configured Outer Offset.");
-assert.equal(byId.get("panorama-inner-offset").value, "2.5", "Freeze must not overwrite the configured Inner Offset.");
-assert.equal(byId.get("step-distance").value, "10", "Freeze must not overwrite semantic Step size.");
-assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
-  "Freeze must update neither semantic Step Distance nor Interval.");
+  // Freeze alone stops the cycle. It preserves the attained relation, sets every
+  // frozen side to Center rate, and writes no configuration and no Session state.
+  byId.get("panorama-both-toggle").click();
+  await flush();
+  assert.equal(center.state, 1, "Holding the Panorama must not interrupt Center playback.");
+  assert.equal(tail.rate, 1, "Every frozen side matches Center at 1x.");
+  assert.equal(lead.rate, 1);
+  assert.equal(byId.get("panorama-both-toggle-label").textContent, "Stretch Panorama");
+  assert.equal(byId.get("panorama-transport-state").textContent, "Frozen");
+  assert.equal(byId.get("panorama-outer-offset").value, "10", "Freeze must not overwrite the configured Outer Offset.");
+  assert.equal(byId.get("panorama-inner-offset").value, "2.5", "Freeze must not overwrite the configured Inner Offset.");
+  assert.equal(byId.get("step-distance").value, "10", "Freeze must not overwrite semantic Step size.");
+  assert.equal(byId.get("section-window").textContent, intervalBeforeStretch,
+    "Freeze must update neither semantic Step Distance nor Active Span.");
+
+  assert.equal(center.currentTime, 58);
+  assert.equal(tail.currentTime, 51.5);
+  assert.equal(lead.currentTime, 64.5);
+} finally {
+  Date.now = clock;
+}
 
 // Native pause settles playback, preserves its attained relation internally,
 // then returns the panes to the exact semantic Step preview.
-center.currentTime = 58;
-tail.currentTime = 54;
-lead.currentTime = 66;
 center.pauseVideo();
 await flush();
 await poll();
@@ -852,7 +899,7 @@ assert.equal(tail.state, 2);
 assert.equal(lead.state, 2);
 
 // Playback settlement must not strand Switch End on the short physical
-// playback segment. It still transposes the preserved Interval endpoints exactly.
+// playback segment. It still transposes the preserved Active Span endpoints exactly.
 byId.get("switch-end").click();
 await flush();
 assert.equal(currentText(), "Current 0:25");
@@ -882,7 +929,13 @@ assert.equal(currentText(), "Current 0:58");
 assert.equal(center.currentTime, 58);
 assert.equal(tail.currentTime, 48);
 assert.equal(lead.currentTime, 68);
-assert.match(byId.get("section-window").textContent, /0:25–0:58/);
+assert.match(byId.get("section-window").textContent, /0:48–0:58/);
+assert.match(byId.get("switch-end-meta").textContent, /to 0:48/,
+  "After Tail then Lead, Switch End already predicts the visited envelope.");
+await env.delay(160);
+assert.match(byId.get("section-window").textContent, /0:48–0:58/,
+  "Settlement must not replace the span the reader saw.");
+assert.equal(byId.get("return-meta").textContent, "Step Reversal");
 
 // Space uses the same shared activation and always begins a fresh refold/stretch.
 const tailPlayBeforeSpace = tail.commands.filter(command => command[0] === "play").length;
@@ -1120,6 +1173,10 @@ assert.equal(
   sectionsBeforeHotkey + 1
 );
 assert.match(byId.get("status").textContent, /already exists.*selected/);
+assert.equal(byId.get("section-source").value, "panorama-span",
+  "Shift+T takes the Active Span without changing the form's explicit source.");
+byId.get("section-source").value = "active-span";
+byId.get("section-source").dispatch("change");
 
 assert.equal(byId.has("continue"), false);
 assert.equal(byId.has("context-action"), false);
@@ -1136,7 +1193,7 @@ assert.equal(env.document.activeElement, null, "Pointer activation must not leav
 // One expansion rule for every Guide row: a row is open exactly when it is the
 // selected object. Previously a Pin row opened itself whenever it happened to
 // bound the Active Span while an equivalently placed Section row only
-// highlighted, so drawing an Interval silently opened rows nobody chose.
+// highlighted, so drawing an Active Span silently opened rows nobody chose.
 {
   const guideRows = list => descendants(byId.get(list))
     .filter(node => node.classList?.contains?.("guide-item"));
@@ -1242,4 +1299,4 @@ assert.equal(env.document.activeElement, null, "Pointer activation must not leav
   );
 }
 
-console.log("Interaction smoke passed: direct T/Shift+T tagging, retained Section editing, spatial Pin unlink/link, Timeline Section node dragging, Guide exact Address editing, operational clustered Pins, Shift Pin traversal, local Refine preview, unsaved Working Focus, Switch involution, Undo/Redo ownership, composable Step intervals, shared activation, bounded Panorama cycling, immutable configured offsets, whole-Panorama side Step, universal Space playback, and coherent focus release.");
+console.log("Interaction smoke passed: direct T/Shift+T Retain, retained Section editing, spatial Pin unlink/link, Timeline Section node dragging, Guide exact Address editing, operational clustered Pins, Shift Pin traversal, Local Refine preview, provisional Active Span Focus, Switch End involution, Undo/Redo ownership, composable Step Active Spans, shared activation, bounded Panorama cycling, immutable configured offsets, whole-Panorama side Step, universal Space playback, and coherent Focus release.");

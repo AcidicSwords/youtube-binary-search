@@ -39,9 +39,25 @@ const pathTotal = status => Number(/ of (\d+) /.exec(status)?.[1] || 0);
 async function playWindowOut() {
   const from = await page.evaluate(() => Object.values(window.__players)[0].currentTime);
   for (const offset of [1, 2, 3, 4, 5]) {
+    if (!await mediaIsPlaying(page)) break; // Advancing a paused player is a Native Go.
     await mediaClockTo(page, from + offset);
     await settle(160);
   }
+  assert.equal(await mediaIsPlaying(page), false, "Context stopped at the edge of its window.");
+}
+
+async function checkCandidateFrame(offset) {
+  const { center, tail, lead, candidate } = await page.evaluate(() => ({
+    center: Object.values(window.__players)[0].currentTime,
+    tail: window.__players["player-tail"].currentTime,
+    lead: window.__players["player-lead"].currentTime,
+    candidate: Number(document.getElementById("current-marker").dataset.ghostCandidate)
+  }));
+  assert.ok(Math.abs(center - candidate) < 1e-6);
+  assert.ok(Math.abs(tail - Math.max(0, candidate - offset)) < 1e-6,
+    "Tail follows the Candidate while accepted Current stays at the Anchor.");
+  assert.ok(Math.abs(lead - Math.min(100, candidate + offset)) < 1e-6,
+    "Lead follows the same Candidate before the gesture settles.");
 }
 
 // One Ghost wheel notch. Any single turn past the threshold recalls exactly one
@@ -179,6 +195,7 @@ try {
   );
   const release = await ghostWheel("backward", 1);
   const recalled = await currentAddress();
+  await checkCandidateFrame(10);
   assert.notEqual(recalled, arrived, "A notch reaches an earlier moment,");
   assert.equal(
     await page.getAttribute("#current-marker", "data-accepted-address"),
@@ -316,7 +333,7 @@ try {
     "Each detent recalls exactly one earlier moment, in the reader's own order.");
   assert.equal(new Set(stepped).size, stepped.length, "and never skips one.");
 
-  // A recall is otherwise almost silent -- Current moves and an Interval
+  // A recall is otherwise almost silent -- Current moves and an Active Span
   // appears, which many operators do -- so it says how deep it is and what it
   // is anchored to. Without that there is no way to tell a Ghost from a Go.
   // Depth alone cannot say how much further there is to go, so the recall
@@ -400,10 +417,10 @@ try {
     "At the live end, Ghosting forward reports the boundary instead of doing nothing.");
 
   // =========================================================================
-  // 9. A landing resumes the same stream; the search that found it is not
+  // 9. A landing becomes the newest occurrence; the scan itself is not
   // =========================================================================
-  // Walk deliberately, recall back two moments, release. The stream remains the
-  // same path; a fresh gesture resumes at the landed occurrence.
+  // Walk deliberately, recall back two moments, release. Settlement appends the
+  // ordinary Anchor-to-Candidate movement, making the landing the live pivot.
   await page.evaluate(() => {
     const toggle = document.getElementById("guide-toggle");
     if (toggle.getAttribute("aria-expanded") === "true") toggle.click();
@@ -434,8 +451,8 @@ try {
     "Two detents back from the fourth stop lands on the second.");
   assert.equal(await currentAddress(), landedAt, "and releasing keeps it.");
 
-  // Backward from the landing continues to the prior occurrence in that same
-  // stream. There is no injected return action or second traversal type.
+  // Backward from the newly appended landing reaches the Anchor the reader just
+  // left. The chronology is LIFO without a second traversal type.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.down("g");
   await page.mouse.wheel(0, 100);
@@ -443,10 +460,8 @@ try {
   const afterLanding = await currentAddress();
   await page.keyboard.up("g");
   await settle(320);
-  assert.equal(afterLanding, deliberate[0],
-    "Backward from a re-entered moment continues through the same traversal stream.");
-  assert.notEqual(afterLanding, anchorAt,
-    "and does not manufacture a separate return edge to the live Anchor.");
+  assert.equal(afterLanding, anchorAt,
+    "Backward from the newest landing reaches the movement's ordinary departure.");
 
   // =========================================================================
   // 10. Sub-threshold input costs nothing
@@ -469,6 +484,7 @@ try {
     "A twitch below the threshold captures no Anchor,");
   await page.keyboard.up("g");
   await settle(300);
+  assert.equal(await currentAddress(), currentBefore, "moves no Address,");
   assert.equal(await undoTop(), undoBeforeTwitch, "writes no history,");
   assert.equal(await text("#panorama-transport-state"), playingBefore,
     "and does not settle what was already running.");
@@ -535,6 +551,7 @@ try {
   await settle(280);
   const pathBefore = pathTotal(await text("#status"));
   await playWindowOut();
+  await checkCandidateFrame(2);
   await page.mouse.wheel(0, 100);
   await settle(280);
   await page.keyboard.press("Escape");
@@ -574,8 +591,8 @@ try {
   await page.keyboard.press("Escape");
   await page.keyboard.up("g");
   await settle(340);
-  assert.equal(watchedTotal - heldTotal, 0,
-    "and neither the Ghost scan nor automatic Context writes onto the Traversal Trace.");
+  assert.equal(watchedTotal - heldTotal, 1,
+    "the accepted Ghost landing appends once while its scan and automatic Context append nothing.");
 
   // Back off, so nothing downstream inherits a playing window.
   await page.evaluate(() => {
@@ -653,21 +670,19 @@ try {
   await page.keyboard.press("Escape");
   await page.keyboard.up("g");
   await settle(340);
-  // Both gestures only move the cursor within the one stream. Their scans and
-  // historical settlements add no new movement records.
-  assert.equal(afterForward - beforeForward, 0,
-    "Settled historical Ghost gestures do not manufacture traversal moments.");
-  assert.equal(backFromLanding, walked[1],
-    "and backward from the landing reaches the preceding position in that stream.");
+  // The completed historical settlement contributes one ordinary movement;
+  // the forward scan and the cancelled backward scan contribute nothing.
+  assert.equal(afterForward - beforeForward, 1,
+    "One changed historical settlement appends one chronological occurrence.");
+  assert.equal(backFromLanding, walked.at(-1),
+    "and backward from the newest landing reaches the Anchor it just left.");
 
   // =========================================================================
-  // 13. An ordinary Step ends the historical pattern
+  // 13. Every accepted movement establishes the newest pivot
   // =========================================================================
-  // The resume cursor exists so that Ghosting forward out of a re-entered
-  // moment can replay what originally followed it. That offer is only good
-  // while the reader is still standing there. Moving of their own accord --
-  // any operator at all -- makes the next recall start from where they now
-  // actually are, on the live stream.
+  // A historical settlement is itself accepted movement. A fresh forward scan
+  // therefore starts at the live end immediately; no cross-gesture offer from
+  // the older occurrence survives.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.down("g");
   await page.mouse.wheel(0, 100);
@@ -678,23 +693,21 @@ try {
   await page.keyboard.up("g");
   await settle(340);
 
-  // Straight forward from the re-entry resumes the historical successors: the
-  // reader has not moved, so the offer still stands.
+  // Straight forward from the re-entry is already at the live end.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.down("g");
   await page.mouse.wheel(0, -100);
   await settle(280);
-  const historicalNext = await currentAddress();
+  const afterSettlementForward = await text("#status");
   await page.keyboard.press("Escape");
   await page.keyboard.up("g");
   await settle(340);
   assert.equal(await currentAddress(), reEntered, "Escape leaves the re-entry intact.");
+  assert.match(afterSettlementForward, /forward end of the Traversal Trace/,
+    "Historical settlement makes its landing the newest Trace occurrence.");
 
-  // Now step out and straight back. Standing on the same Address again is the
-  // one case that separates the law from the safety net: a cursor is also
-  // rejected when the reader has moved off it, so a reader who walked away
-  // would look right either way. Coming back makes the address match again, and
-  // only the Step having genuinely ended the pattern keeps the old offer down.
+  // Step out and straight back. These ordinary movements keep the same law:
+  // the returned Address is newest, even though it equals an older occurrence.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("d");
   await settle(420);
@@ -714,14 +727,8 @@ try {
   await page.keyboard.up("g");
   await settle(340);
   // Those two Steps are the newest thing in the path, so its live end is here.
-  // Forward therefore has nowhere left to go -- which is what a withdrawn offer
-  // looks like from outside. A retained cursor would still be replaying the old
-  // moment's successors, from a place the reader has since left and returned to
-  // by a route of their own.
   assert.match(afterStepForward, /forward end of the Traversal Trace/,
     "so the historical successors it was offering are no longer on the table.");
-  assert.ok(historicalNext && historicalNext !== reEntered,
-    "The offer really existed before the Step: forward had somewhere to go.");
 
   // =========================================================================
   // 14. Dragging Current is one movement, not every frame it passed
@@ -852,7 +859,7 @@ try {
   // 16. Nothing logged an error along the way
   // =========================================================================
   assert.deepEqual(failures, [], `Console/page errors: ${failures.join(" | ")}`);
-  console.log("Ghost smoke passed: the Guide is on I while Tab stays the browser's and G no longer touches either; holding G moves nothing, writes no history and draws no Anchor; a wheel notch recalls an earlier moment behind a fixed Anchor and an ordinary Active Span; releasing writes one transaction that one Undo reverses; Escape cancels exactly; Ghost owns the wheel only while G is held; one detent recalls exactly one moment; the recall says where in the path it is and what it is anchored to; Ghost interleaves with ordinary operators without ever landing where the reader has not been; historical settlement preserves one stream cursor without adding a traversal action; input below the threshold costs nothing at all; and with Context on the recall plays where it lands through one retargeted window while automatic recognition adds no Trace evidence; a forward scan settled short of the live end stays in the same stream; stepping out and back onto a re-entered moment does not revive the offer the Step withdrew; dragging Current records one movement rather than the ground it crossed; and an Undo that moves the reader is itself a route they took, while one that moves nobody writes nothing.");
+  console.log("Ghost smoke passed: the Guide is on I while Tab stays the browser's and G no longer touches either; holding G moves nothing, writes no history and draws no Anchor; a wheel notch recalls an earlier moment behind a fixed Anchor and an ordinary Active Span; releasing writes one transaction that one Undo reverses; Escape cancels exactly; Ghost owns the wheel only while G is held; one detent recalls exactly one moment; the recall says where in the path it is and what it is anchored to; Ghost interleaves with ordinary operators without ever landing where the reader has not been; historical settlement appends one ordinary movement and becomes the newest LIFO pivot; input below the threshold costs nothing at all; Context follows the Candidate without adding Trace evidence; every accepted movement closes at the live end; dragging Current records one movement rather than sampled ground; and Undo records only when it moves Current.");
 } finally {
   await close();
 }

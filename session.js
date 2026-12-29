@@ -5,6 +5,8 @@ import {
   NEIGHBORHOOD_BASIS,
   clamp,
   contains,
+  sameAddress,
+  sourceRoundoff,
   containExtent,
   createRoot,
   getTargets,
@@ -14,6 +16,7 @@ import {
   isRangeNeighborhood,
   reopenToRange,
   canReopen,
+  stepBlockReason,
   stepNeighborhood,
   translateNeighborhood
 } from "./range-geometry.js";
@@ -21,7 +24,8 @@ import {
   PIN_KIND,
   createGuide,
   getPin,
-  findPinAt,
+  pinsAt,
+  selectedSectionForSpan,
   ensurePin,
   renamePin,
   deletePin,
@@ -152,11 +156,9 @@ export function effectiveStepDistance(value, range, projection = null) {
     ? projection.timelineDistance(range.start, range.end)
     : Math.abs(range.end - range.start);
   const candidate = width * configured.fraction;
-  const amount = clamp(
-    Number.isFinite(candidate) ? candidate : configured.forward,
-    MIN_STEP_DISTANCE,
-    MAX_STEP_DISTANCE
-  );
+  // The bounds on a manual entry do not bound a fraction. A 1/16 Step
+  // must still cross 1/16 of a small Focus or a very long Range.
+  const amount = Number.isFinite(candidate) && candidate > 0 ? candidate : configured.forward;
   return {
     ...configured,
     backward: amount,
@@ -171,17 +173,23 @@ export function copy(value) {
 
 const clone = copy;
 
-function createEndpointFrame(resolution, neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE) {
+function createEndpointFrame(neighborhood, neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE) {
   if (
-    !resolution
-    || !Number.isFinite(resolution.L)
-    || !Number.isFinite(resolution.C)
-    || !Number.isFinite(resolution.R)
+    !neighborhood
+    || !Number.isFinite(neighborhood.L)
+    || !Number.isFinite(neighborhood.C)
+    || !Number.isFinite(neighborhood.R)
   ) return null;
   return {
-    neighborhood: clone(resolution),
+    neighborhood: { ...neighborhood },
     neighborhoodBasis: neighborhoodBasis || NEIGHBORHOOD_BASIS.RANGE
   };
+}
+
+// Endpoint Frames contain one flat Neighborhood and its basis. Copy
+// both records so neither end can edit the other or its history.
+function copyFrame(frame) {
+  return frame ? createEndpointFrame(frame.neighborhood, frame.neighborhoodBasis) : null;
 }
 
 function currentEndpointFrame(model) {
@@ -189,58 +197,58 @@ function currentEndpointFrame(model) {
 }
 
 function usableEndpointFrame(frame, address, range) {
-  const resolution = frame?.neighborhood;
+  const neighborhood = frame?.neighborhood;
   return Boolean(
-    resolution
+    neighborhood
     && Number.isFinite(address)
-    && Number.isFinite(resolution.L)
-    && Number.isFinite(resolution.C)
-    && Number.isFinite(resolution.R)
-    && resolution.L >= range.start - EPSILON
-    && resolution.R <= range.end + EPSILON
-    && resolution.L <= resolution.C
-    && resolution.C <= resolution.R
-    && Math.abs(resolution.C - address) <= EPSILON
+    && Number.isFinite(neighborhood.L)
+    && Number.isFinite(neighborhood.C)
+    && Number.isFinite(neighborhood.R)
+    && neighborhood.L >= range.start - EPSILON
+    && neighborhood.R <= range.end + EPSILON
+    && neighborhood.L <= neighborhood.C
+    && neighborhood.C <= neighborhood.R
+    && Math.abs(neighborhood.C - address) <= EPSILON
   );
 }
 
 function resolveEndpointFrame(frame, address, opposite, range, metric = null) {
   if (usableEndpointFrame(frame, address, range)) {
     const current = clamp(address, range.start, range.end);
-    const resolution = {
+    const neighborhood = {
       L: Math.min(current, clamp(frame.neighborhood.L, range.start, range.end)),
       C: current,
       R: Math.max(current, clamp(frame.neighborhood.R, range.start, range.end)),
       level: frame.neighborhood.level ?? 0
     };
     return createEndpointFrame(
-      resolution,
-      isRangeNeighborhood(resolution, range)
+      neighborhood,
+      isRangeNeighborhood(neighborhood, range)
         ? NEIGHBORHOOD_BASIS.RANGE
         : frame.neighborhoodBasis
     );
   }
-  const resolution = seedNeighborhoodFromMovement(opposite, address, range, metric);
+  const neighborhood = seedNeighborhoodFromMovement(opposite, address, range, metric);
   return createEndpointFrame(
-    resolution,
-    isRangeNeighborhood(resolution, range)
+    neighborhood,
+    isRangeNeighborhood(neighborhood, range)
       ? NEIGHBORHOOD_BASIS.RANGE
       : NEIGHBORHOOD_BASIS.MOVEMENT
   );
 }
 
-function resolveIntervalEndpointFrame(frame, address, opposite, interval, range, metric = null) {
+function resolveActiveSpanEndpointFrame(frame, address, opposite, activeSpan, range, metric = null) {
   const resolved = resolveEndpointFrame(frame, address, opposite, range, metric);
-  const resolution = containExtent(resolved.neighborhood, interval, range);
+  const neighborhood = containExtent(resolved.neighborhood, activeSpan, range);
   return createEndpointFrame(
-    resolution,
-    isRangeNeighborhood(resolution, range)
+    neighborhood,
+    isRangeNeighborhood(neighborhood, range)
       ? NEIGHBORHOOD_BASIS.RANGE
       : resolved.neighborhoodBasis
   );
 }
 
-function syncIntervalEndpointFrames(model, suppliedMetric = null) {
+function syncActiveSpanEndpointFrames(model, suppliedMetric = null) {
   if (!model.activeSpan) return;
   const metric = suppliedMetric || projectionForModel(model).metric;
   const preserveRefinementLevel = [
@@ -251,68 +259,62 @@ function syncIntervalEndpointFrames(model, suppliedMetric = null) {
   model.neighborhood = containExtent(model.neighborhood, model.activeSpan, model.range);
   if (preserveRefinementLevel) model.neighborhood.level = activeLevel;
 
-  const interval = model.activeSpan;
-  const activeEnd = interval.activeEnd === "start" || interval.activeEnd === "end"
-    ? interval.activeEnd
-    : Math.abs(interval.arrival - interval.start) <= EPSILON
+  const activeSpan = model.activeSpan;
+  const activeEnd = activeSpan.activeEnd === "start" || activeSpan.activeEnd === "end"
+    ? activeSpan.activeEnd
+    : Math.abs(activeSpan.arrival - activeSpan.start) <= EPSILON
       ? "start"
       : "end";
   const currentFrame = currentEndpointFrame(model);
-  const currentAtStart = Math.abs(model.neighborhood.C - interval.start) <= EPSILON;
-  const currentAtEnd = Math.abs(model.neighborhood.C - interval.end) <= EPSILON;
-  const startFrame = resolveIntervalEndpointFrame(
+  const currentAtStart = Math.abs(model.neighborhood.C - activeSpan.start) <= EPSILON;
+  const currentAtEnd = Math.abs(model.neighborhood.C - activeSpan.end) <= EPSILON;
+  const startFrame = resolveActiveSpanEndpointFrame(
     currentAtStart
       ? currentFrame
-      : interval.startFrame || (
-        Math.abs(interval.departure - interval.start) <= EPSILON
-          ? interval.departureNeighborhood
-          : Math.abs(interval.arrival - interval.start) <= EPSILON
-            ? interval.arrivalNeighborhood
+      : activeSpan.startFrame || (
+        Math.abs(activeSpan.departure - activeSpan.start) <= EPSILON
+          ? activeSpan.departureNeighborhood
+          : Math.abs(activeSpan.arrival - activeSpan.start) <= EPSILON
+            ? activeSpan.arrivalNeighborhood
             : null
       ),
-    interval.start,
-    interval.end,
+    activeSpan.start,
+    activeSpan.end,
     model.activeSpan,
     model.range,
     metric
   );
-  const endFrame = resolveIntervalEndpointFrame(
+  const endFrame = resolveActiveSpanEndpointFrame(
     currentAtEnd
       ? currentFrame
-      : interval.endFrame || (
-        Math.abs(interval.departure - interval.end) <= EPSILON
-          ? interval.departureNeighborhood
-          : Math.abs(interval.arrival - interval.end) <= EPSILON
-            ? interval.arrivalNeighborhood
+      : activeSpan.endFrame || (
+        Math.abs(activeSpan.departure - activeSpan.end) <= EPSILON
+          ? activeSpan.departureNeighborhood
+          : Math.abs(activeSpan.arrival - activeSpan.end) <= EPSILON
+            ? activeSpan.arrivalNeighborhood
             : null
       ),
-    interval.end,
-    interval.start,
+    activeSpan.end,
+    activeSpan.start,
     model.activeSpan,
     model.range,
     metric
   );
 
-  interval.activeEnd = activeEnd;
-  interval.startFrame = startFrame;
-  interval.endFrame = endFrame;
-  interval.departure = activeEnd === "start" ? interval.end : interval.start;
-  interval.arrival = model.neighborhood.C;
-  interval.direction = interval.arrival < interval.departure
+  activeSpan.activeEnd = activeEnd;
+  activeSpan.startFrame = startFrame;
+  activeSpan.endFrame = endFrame;
+  activeSpan.departure = activeEnd === "start" ? activeSpan.end : activeSpan.start;
+  activeSpan.arrival = model.neighborhood.C;
+  activeSpan.direction = activeSpan.arrival < activeSpan.departure
     ? "backward"
     : "forward";
-  interval.departureNeighborhood = clone(
-    activeEnd === "start" ? endFrame : startFrame
-  );
-  interval.arrivalNeighborhood = currentEndpointFrame(model);
+  activeSpan.departureNeighborhood = copyFrame(activeEnd === "start" ? endFrame : startFrame);
+  activeSpan.arrivalNeighborhood = currentEndpointFrame(model);
 }
 
 function createActiveSpan(departure, arrival, operator, medium = "direct", endpointFrames = {}) {
-  if (
-    !Number.isFinite(departure)
-    || !Number.isFinite(arrival)
-    || Math.abs(arrival - departure) <= EPSILON
-  ) return null;
+  if (!Number.isFinite(departure) || !Number.isFinite(arrival)) return null;
 
   const minimum = Math.min(departure, arrival);
   const maximum = Math.max(departure, arrival);
@@ -322,18 +324,21 @@ function createActiveSpan(departure, arrival, operator, medium = "direct", endpo
   const end = Number.isFinite(endpointFrames.extent?.end)
     ? Math.max(endpointFrames.extent.end, maximum)
     : maximum;
+  // A Section can have a perfectly usable extent while its working
+  // midpoint is within one movement tolerance of an endpoint.
+  if (end - start <= EPSILON) return null;
   const activeEnd = endpointFrames.activeEnd === "start"
     || endpointFrames.activeEnd === "end"
     ? endpointFrames.activeEnd
     : Math.abs(arrival - start) <= EPSILON
       ? "start"
       : "end";
-  const departureNeighborhood = clone(endpointFrames.departureNeighborhood) || null;
-  const arrivalNeighborhood = clone(endpointFrames.arrivalNeighborhood) || null;
-  const startFrame = clone(endpointFrames.startFrame) || (
+  const departureNeighborhood = copyFrame(endpointFrames.departureNeighborhood);
+  const arrivalNeighborhood = copyFrame(endpointFrames.arrivalNeighborhood);
+  const startFrame = copyFrame(endpointFrames.startFrame) || (
     departure <= arrival ? departureNeighborhood : arrivalNeighborhood
   );
-  const endFrame = clone(endpointFrames.endFrame) || (
+  const endFrame = copyFrame(endpointFrames.endFrame) || (
     departure <= arrival ? arrivalNeighborhood : departureNeighborhood
   );
 
@@ -354,15 +359,15 @@ function createActiveSpan(departure, arrival, operator, medium = "direct", endpo
   };
 }
 
-function stepIntervalAnchor(model, sourceInterval = model.activeSpan) {
+function stepActiveSpanAnchor(model, sourceActiveSpan = model.activeSpan) {
   const current = model.neighborhood.C;
   if (
-    !sourceInterval
-    || !Number.isFinite(sourceInterval.departure)
-    || !Number.isFinite(sourceInterval.arrival)
-    || Math.abs(sourceInterval.arrival - current) > EPSILON
+    !sourceActiveSpan
+    || !Number.isFinite(sourceActiveSpan.departure)
+    || !Number.isFinite(sourceActiveSpan.arrival)
+    || Math.abs(sourceActiveSpan.arrival - current) > EPSILON
   ) return current;
-  return sourceInterval.departure;
+  return sourceActiveSpan.departure;
 }
 
 export function createSession({ duration = 0, current = 0, guide = createGuide(), stepDistance = DEFAULT_STEP_DISTANCE } = {}) {
@@ -385,17 +390,30 @@ export function createSession({ duration = 0, current = 0, guide = createGuide()
   };
 }
 
+// Guide edits can amend the same origin at pointer speed. Its three tables
+// hold flat records. Preserve a deep copy of any imported provenance object.
+function copyGuide(guide) {
+  const record = item => item.provenance && typeof item.provenance === "object"
+    ? clone(item) : { ...item };
+  return {
+    ...guide,
+    pins: guide.pins.map(record),
+    sections: guide.sections.map(record),
+    groups: guide.groups.map(record)
+  };
+}
+
 export function snapshotModel(model, options = {}) {
   return {
     duration: model.duration,
-    range: clone(model.range),
-    neighborhood: clone(model.neighborhood),
+    range: { ...model.range },
+    neighborhood: { ...model.neighborhood },
     neighborhoodBasis: model.neighborhoodBasis || NEIGHBORHOOD_BASIS.RANGE,
     lastOperator: model.lastOperator || null,
     focus: clone(model.focus),
     activeSpan: clone(model.activeSpan),
     stepDistance: normalizeStepDistance(model.stepDistance),
-    guide: options.cloneGuide ? clone(model.guide) : model.guide
+    guide: options.cloneGuide ? copyGuide(model.guide) : model.guide
   };
 }
 
@@ -434,7 +452,7 @@ function reconcileFocusDraft(model) {
     || focusKind(model.focus) === FOCUS_KIND.ACTIVE_SPAN
     || resolveSection(model.guide, model.focus.sectionId)
   ) {
-    return { changed: false, moved: false, intervalCleared: false };
+    return { changed: false, moved: false, activeSpanCleared: false };
   }
 
   const returnRange = clone(model.focus.returnRange) || { start: 0, end: model.duration };
@@ -446,36 +464,24 @@ function reconcileFocusDraft(model) {
   model.focus = null;
   return {
     changed: true,
-    moved: Math.abs(current - departure) > EPSILON,
-    intervalCleared: clearIntervalOutsideRange(model)
+    moved: !sameAddress(current, departure),
+    activeSpanCleared: clearActiveSpanOutsideRange(model)
   };
 }
 
+// Commit is the same transition as a preview or a held repeat, with one
+// checkpoint. A refused edit must leave the whole origin intact. Reconciliation
+// may never turn a rejected, partially written Guide draft into a success.
 function commit(session, label, transform, options = {}) {
-  const draft = snapshotModel(session.model, { cloneGuide: Boolean(options.guideEdit) });
-  const detail = transform(draft) || {};
-  const reconciliation = options.guideEdit
-    ? reconcileFocusDraft(draft)
-    : { changed: false, moved: false };
-
-  if (reconciliation.changed) {
-    detail.changed = true;
-    detail.rangeChanged = true;
-    detail.focusReconciled = true;
-    if (reconciliation.intervalCleared) detail.intervalCleared = true;
-    if (reconciliation.moved) detail.place = draft.neighborhood.C;
-  }
-  if (detail.changed === false) return unchanged(session, detail.reason, detail);
-  syncIntervalEndpointFrames(draft, options.projection?.metric);
-
+  const result = amend(session, transform, options);
+  if (!result.changed) return result;
   const returnModel = options.returnModel ? snapshotModel(options.returnModel) : session.model;
-  const committedLabel = detail.historyLabel || label;
+  const committedLabel = result.historyLabel || label;
   return {
-    ...detail,
-    changed: true,
+    ...result,
     label: committedLabel,
     session: {
-      model: draft,
+      model: result.session.model,
       history: appendHistory(session.history, {
         label: committedLabel,
         model: returnModel
@@ -490,6 +496,7 @@ function amend(session, transform, options = {}) {
     cloneGuide: Boolean(options.guideEdit)
   });
   const detail = transform(draft) || {};
+  if (detail.changed === false) return unchanged(session, detail.reason, detail);
   const reconciliation = options.guideEdit
     ? reconcileFocusDraft(draft)
     : { changed: false, moved: false };
@@ -497,11 +504,10 @@ function amend(session, transform, options = {}) {
     detail.changed = true;
     detail.rangeChanged = true;
     detail.focusReconciled = true;
-    if (reconciliation.intervalCleared) detail.intervalCleared = true;
+    if (reconciliation.activeSpanCleared) detail.activeSpanCleared = true;
     if (reconciliation.moved) detail.place = draft.neighborhood.C;
   }
-  if (detail.changed === false) return unchanged(session, detail.reason, detail);
-  syncIntervalEndpointFrames(draft, options.projection?.metric);
+  syncActiveSpanEndpointFrames(draft, options.projection?.metric);
   return {
     ...detail,
     changed: true,
@@ -521,38 +527,28 @@ function normalizedRange(model, start, end, current) {
   return { start: A, end: B, current: clamp(current, A, B) };
 }
 
-function intervalInsideRange(interval, range) {
-  return !interval || (
-    interval.start >= range.start - EPSILON
-    && interval.end <= range.end + EPSILON
-  );
-}
-
-function clearIntervalOutsideRange(model) {
-  const interval = model.activeSpan;
-  if (!interval) return false;
-  if (!intervalInsideRange(interval, model.range)) {
+function clearActiveSpanOutsideRange(model) {
+  const activeSpan = model.activeSpan;
+  if (!activeSpan) return false;
+  const { start, end } = model.range;
+  const boundedStart = Math.max(start, activeSpan.start);
+  const boundedEnd = Math.min(end, activeSpan.end);
+  if (!sameAddress(boundedStart, activeSpan.start)
+    || !sameAddress(boundedEnd, activeSpan.end)
+    || boundedEnd <= boundedStart + EPSILON) {
     model.activeSpan = null;
     return true;
   }
-
-  const previousStart = interval.start;
-  const previousEnd = interval.end;
-  interval.start = clamp(previousStart, model.range.start, model.range.end);
-  interval.end = clamp(previousEnd, model.range.start, model.range.end);
-  for (const key of ["departure", "arrival"]) {
-    if (Math.abs(interval[key] - previousStart) <= EPSILON) interval[key] = interval.start;
-    else if (Math.abs(interval[key] - previousEnd) <= EPSILON) interval[key] = interval.end;
-  }
-  if (interval.end - interval.start <= EPSILON) {
-    model.activeSpan = null;
-    return true;
-  }
+  activeSpan.start = boundedStart;
+  activeSpan.end = boundedEnd;
   return false;
 }
 
-function openAddress(model, address) {
-  if (contains(model.range, address)) {
+// Both ends must fit the same scope. Testing them in sequence can lose
+// the first end when the second restores a different pre-Focus Range.
+function openExtent(model, start, end = start) {
+  const fits = () => contains(model.range, start) && contains(model.range, end);
+  if (fits()) {
     return { changed: false, leftFocus: false, openedFullVideo: false };
   }
 
@@ -564,7 +560,7 @@ function openAddress(model, address) {
   }
 
   let openedFullVideo = false;
-  if (!contains(model.range, address) || !contains(model.range, current)) {
+  if (!fits() || !contains(model.range, current)) {
     model.range = { start: 0, end: model.duration };
     openedFullVideo = true;
   }
@@ -575,22 +571,22 @@ function openAddress(model, address) {
     model.range.end
   );
   model.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
-  clearIntervalOutsideRange(model);
+  clearActiveSpanOutsideRange(model);
   return { changed: true, leftFocus, openedFullVideo };
 }
 
 function moveDraft(model, destination, options = {}) {
   if (!Number.isFinite(destination)) return { changed: false, reason: "invalid-destination" };
 
-  const sourceInterval = clone(
-    options.originInterval === undefined ? model.activeSpan : options.originInterval
+  const sourceActiveSpan = clone(
+    options.originActiveSpan === undefined ? model.activeSpan : options.originActiveSpan
   );
   const movementDepartureFrame = currentEndpointFrame(model);
   const departure = Number.isFinite(options.departure)
     ? options.departure
     : model.neighborhood.C;
   const boundedDestination = clamp(destination, 0, model.duration);
-  const opening = openAddress(model, boundedDestination);
+  const opening = openExtent(model, boundedDestination);
   // Leaving Focus or opening Full Video can change the active Range. Derive the
   // movement frame only after that composite scope transition is complete.
   const metric = options.projection?.metric || projectionForModel(model).metric;
@@ -600,7 +596,10 @@ function moveDraft(model, destination, options = {}) {
 
   // Direct Go at Current is a true no-op. Reopen is the one explicit operation
   // that discards local scale while retaining Current and Interval.
-  if (Math.abs(resolvedDestination - model.neighborhood.C) <= EPSILON) {
+  const same = options.mode
+    ? Math.abs(resolvedDestination - model.neighborhood.C) <= EPSILON
+    : sameAddress(resolvedDestination, model.neighborhood.C);
+  if (same) {
     if (rangeChanged) model.lastOperator = options.operator || "go";
     return {
       changed: rangeChanged,
@@ -617,8 +616,8 @@ function moveDraft(model, destination, options = {}) {
   if (options.mode === "refine") {
     model.neighborhood = refineNeighborhood(model.neighborhood, resolvedDestination, model.range);
   } else if (options.mode === "step") {
-    const baseNeighborhood = clone(options.originResolution || model.neighborhood);
-    const baseBasis = options.originResolutionBasis
+    const baseNeighborhood = clone(options.originNeighborhood || model.neighborhood);
+    const baseBasis = options.originNeighborhoodBasis
       || model.neighborhoodBasis
       || NEIGHBORHOOD_BASIS.RANGE;
 
@@ -634,8 +633,8 @@ function moveDraft(model, destination, options = {}) {
       ? NEIGHBORHOOD_BASIS.RANGE
       : baseBasis;
   } else if (options.mode === "linear") {
-    const baseNeighborhood = clone(options.originResolution || model.neighborhood);
-    const baseBasis = options.originResolutionBasis
+    const baseNeighborhood = clone(options.originNeighborhood || model.neighborhood);
+    const baseBasis = options.originNeighborhoodBasis
       || model.neighborhoodBasis
       || NEIGHBORHOOD_BASIS.RANGE;
     model.neighborhood = translateNeighborhood(
@@ -663,44 +662,44 @@ function moveDraft(model, destination, options = {}) {
       : NEIGHBORHOOD_BASIS.MOVEMENT;
   }
 
-  const intervalDeparture = Number.isFinite(options.intervalDeparture)
-    ? options.intervalDeparture
+  const activeSpanDeparture = Number.isFinite(options.activeSpanDeparture)
+    ? options.activeSpanDeparture
     : departure;
-  const inheritedDepartureFrame = sourceInterval
-    && Math.abs(sourceInterval.departure - intervalDeparture) <= EPSILON
-    ? sourceInterval.departureNeighborhood
+  const inheritedDepartureFrame = sourceActiveSpan
+    && Math.abs(sourceActiveSpan.departure - activeSpanDeparture) <= EPSILON
+    ? sourceActiveSpan.departureNeighborhood
     : null;
   const originDepartureFrame = createEndpointFrame(
-    options.originResolution,
-    options.originResolutionBasis
+    options.originNeighborhood,
+    options.originNeighborhoodBasis
   );
-  const intervalDepartureFrame = clone(options.intervalDepartureFrame)
+  const activeSpanDepartureFrame = clone(options.activeSpanDepartureFrame)
     || clone(inheritedDepartureFrame)
     || (
-      Math.abs((originDepartureFrame?.neighborhood.C ?? NaN) - intervalDeparture) <= EPSILON
+      Math.abs((originDepartureFrame?.neighborhood.C ?? NaN) - activeSpanDeparture) <= EPSILON
         ? originDepartureFrame
         : null
     )
     || (
-      Math.abs(intervalDeparture - departure) <= EPSILON
+      Math.abs(activeSpanDeparture - departure) <= EPSILON
         ? movementDepartureFrame
         : resolveEndpointFrame(
           null,
-          intervalDeparture,
+          activeSpanDeparture,
           finalDestination,
           model.range,
           metric
         )
     );
-  const intervalArrivalFrame = currentEndpointFrame(model);
+  const activeSpanArrivalFrame = currentEndpointFrame(model);
   model.activeSpan = createActiveSpan(
-    intervalDeparture,
+    activeSpanDeparture,
     finalDestination,
     options.operator || "go",
     options.medium || "direct",
     {
-      departureNeighborhood: intervalDepartureFrame,
-      arrivalNeighborhood: intervalArrivalFrame
+      departureNeighborhood: activeSpanDepartureFrame,
+      arrivalNeighborhood: activeSpanArrivalFrame
     }
   );
   model.lastOperator = options.operator || "go";
@@ -732,7 +731,7 @@ function moveDraft(model, destination, options = {}) {
 export function goTo(session, destination, options = {}) {
   const label = options.label || "Go";
   const perform = draft => moveDraft(draft, destination, options);
-  return options.amend ? amend(session, perform) : commit(session, label, perform, options);
+  return options.amend ? amend(session, perform, options) : commit(session, label, perform, options);
 }
 
 export function goToGuidePin(session, pinId, options = {}) {
@@ -751,27 +750,26 @@ export function workFromExtent(session, extent, options = {}) {
   if (
     !Number.isFinite(start)
     || !Number.isFinite(end)
+    || start < 0 || end > session.model.duration
     || end <= start + EPSILON
   ) return unchanged(session, "invalid-extent");
-  const midpoint = options.projection
-    ? options.projection.timelineMidpoint(start, end)
-    : (start + end) / 2;
+  const projection = options.projection || projectionForModel(session.model);
+  const midpoint = projection.timelineMidpoint(start, end);
   const label = options.label || "Select Section";
   return commit(session, label, model => {
     const current = model.neighborhood.C;
     const operator = options.operator || "section";
     const alreadySelected = (
-      Math.abs(model.neighborhood.L - start) <= EPSILON
-      && Math.abs(model.neighborhood.C - midpoint) <= EPSILON
-      && Math.abs(model.neighborhood.R - end) <= EPSILON
-      && Math.abs((model.activeSpan?.start ?? NaN) - start) <= EPSILON
-      && Math.abs((model.activeSpan?.end ?? NaN) - end) <= EPSILON
+      sameAddress(model.neighborhood.L, start)
+      && sameAddress(model.neighborhood.C, midpoint)
+      && sameAddress(model.neighborhood.R, end)
+      && sameAddress(model.activeSpan?.start, start)
+      && sameAddress(model.activeSpan?.end, end)
       && model.activeSpan?.operator === operator
     );
     if (alreadySelected) return { changed: false, reason: "selected-section" };
 
-    const startOpening = openAddress(model, start);
-    const endOpening = openAddress(model, end);
+    const opening = openExtent(model, start, end);
     model.neighborhood = createRoot(start, midpoint, end);
     model.neighborhoodBasis = isRangeNeighborhood(model.neighborhood, model.range)
       ? NEIGHBORHOOD_BASIS.RANGE
@@ -795,11 +793,11 @@ export function workFromExtent(session, extent, options = {}) {
       current: midpoint,
       place: midpoint,
       activeSpan: model.activeSpan,
-      rangeChanged: startOpening.changed || endOpening.changed,
-      leftFocus: startOpening.leftFocus || endOpening.leftFocus,
-      openedFullVideo: startOpening.openedFullVideo || endOpening.openedFullVideo
+      rangeChanged: opening.changed,
+      leftFocus: opening.leftFocus,
+      openedFullVideo: opening.openedFullVideo
     };
-  }, options);
+  }, { ...options, projection });
 }
 
 export function goToGuideSection(session, sectionId, options = {}) {
@@ -812,87 +810,102 @@ export function goToGuideSection(session, sectionId, options = {}) {
   });
 }
 
-function retainedRefineIntervalRelation(model, target) {
+// Refine's destination alone does not tell the reader what will remain.
+// Both the command and its readout use this same endpoint decision.
+export function refineActiveSpanRelation(model, target, local = false) {
   const current = model.neighborhood.C;
+  if (local) return { departure: current, relation: "draw" };
   const relation = classifyRetainedRefineRelation(model.activeSpan, current, target);
   return relation === "retain"
     ? { departure: model.activeSpan.departure, relation }
     : { departure: current, relation };
 }
 
-export function localRefine(session, direction, options = {}) {
+function applyRefine(session, direction, options, local) {
   const projection = options.projection || projectionForModel(session.model);
-  const metric = projection.metric;
-  const target = getTargets(session.model.neighborhood, metric)[direction];
+  const target = getTargets(session.model.neighborhood, projection.metric)[direction];
   if (target === null) return unchanged(session, "no-destination");
-  const backward = direction === "backward";
-  const current = session.model.neighborhood.C;
+  const side = direction === "backward" ? "Backward" : "Forward";
+  const { departure, relation } = refineActiveSpanRelation(session.model, target, local);
   return goTo(session, target, {
     mode: "refine",
-    operator: backward ? "localRefineBackward" : "localRefineForward",
-    label: backward ? "Local Refine Backward" : "Local Refine Forward",
-    intervalDeparture: current,
-    refineRelation: "draw",
+    operator: `${local ? "localRefine" : "refine"}${side}`,
+    label: `${local ? "Local Refine" : "Refine"} ${side}`,
+    activeSpanDeparture: departure,
+    refineRelation: relation,
     projection
   });
 }
 
+export function localRefine(session, direction, options = {}) {
+  return applyRefine(session, direction, options, true);
+}
+
 export function refine(session, direction, options = {}) {
-  const projection = options.projection || projectionForModel(session.model);
-  const target = getTargets(session.model.neighborhood, projection.metric)[direction];
-  if (target === null) return unchanged(session, "no-destination");
-  const backward = direction === "backward";
-  const intervalRelation = retainedRefineIntervalRelation(session.model, target);
-  return goTo(session, target, {
-    mode: "refine",
-    operator: backward ? "refineBackward" : "refineForward",
-    label: backward ? "Refine Backward" : "Refine Forward",
-    intervalDeparture: intervalRelation.departure,
-    refineRelation: intervalRelation.relation,
-    projection
+  return applyRefine(session, direction, options, false);
+}
+
+// Step, Nudge and the next Step preview all keep the same anchor even if
+// an intermediate move collapses or reverses the displayed Active Span.
+export function beginStepSequence(originModel, projection) {
+  const departure = originModel.neighborhood.C;
+  return {
+    originModel, projection, departure,
+    activeSpanDeparture: stepActiveSpanAnchor(originModel),
+    visitedMinimum: departure,
+    visitedMaximum: departure,
+    traversalPoints: [departure],
+    lastDirection: null,
+    started: false
+  };
+}
+
+export function stepInSequence(session, direction, sequence, { seconds, address, amend = sequence.started } = {}) {
+  return step(session, direction, seconds, {
+    address,
+    departure: sequence.departure,
+    activeSpanDeparture: sequence.activeSpanDeparture,
+    originActiveSpan: sequence.originModel.activeSpan,
+    originNeighborhood: sequence.originModel.neighborhood,
+    originNeighborhoodBasis: sequence.originModel.neighborhoodBasis,
+    projection: sequence.projection,
+    amend
   });
 }
 
 export function step(session, direction, seconds = null, options = {}) {
   const projection = options.projection || projectionForModel(session.model);
-  const configured = effectiveStepDistance(
-    session.model.stepDistance,
-    session.model.range,
-    projection
-  );
-  const reach = Number.isFinite(Number(seconds)) && Number(seconds) > 0
-    ? Number(seconds)
-    : configured[direction];
-  const target = projection.stepTarget(
-    session.model.neighborhood.C,
-    reach,
-    direction,
-    session.model.range
-  );
-  // "Did this land somewhere else?" is a question about Addresses, so it is
-  // asked in source time. EPSILON is the semantic tolerance between two
-  // Addresses; measuring a Timeline distance against it compares a length in one
-  // space to a tolerance from the other, and the two only agree where the map is
-  // undeformed. Under compression a real movement is a short Timeline distance —
-  // that is what compression means — so this refused every Nudge inside a
-  // compressed Section while the identical Nudge worked on a normalized map.
-  // The threshold was ρ > EPSILON / reach, which no reader could have guessed.
-  if (
-    Math.abs(target - session.model.neighborhood.C) <= EPSILON
-  ) return unchanged(session, "range-edge");
+  const { neighborhood: { C }, range, stepDistance } = session.model;
   const backward = direction === "backward";
-  const intervalDeparture = Number.isFinite(options.intervalDeparture)
-    ? options.intervalDeparture
-    : stepIntervalAnchor(session.model, options.originInterval ?? session.model.activeSpan);
+  let target = options.address;
+  let reach = Number(seconds);
+  if (target !== undefined) {
+    // The picture, drag or Nudge already names the arrival. Measure its
+    // displacement for the Neighborhood. Inverting that distance again can
+    // lose the last part of a movement inside a compressed passage.
+    if (!Number.isFinite(target) || !contains(range, target)
+      || (backward ? target > C : target < C)) return unchanged(session, "no-destination");
+    reach = projection.timelineDistance(C, target);
+  } else {
+    if (!Number.isFinite(reach) || reach <= 0) {
+      reach = effectiveStepDistance(stepDistance, range, projection)[direction];
+    }
+    target = projection.stepTarget(C, reach, direction, range);
+  }
+  const blocked = stepBlockReason(C, target, direction, range);
+  if (blocked) return unchanged(session, blocked);
+  const activeSpanDeparture = Number.isFinite(options.activeSpanDeparture)
+    ? options.activeSpanDeparture
+    : stepActiveSpanAnchor(session.model, options.originActiveSpan ?? session.model.activeSpan);
   return goTo(session, target, {
     mode: "step",
     operator: backward ? "stepBackward" : "stepForward",
     label: backward ? "Step Backward" : "Step Forward",
     departure: options.departure,
-    intervalDeparture,
-    originInterval: options.originInterval,
-    originResolution: options.originResolution,
-    originResolutionBasis: options.originResolutionBasis,
+    activeSpanDeparture,
+    originActiveSpan: options.originActiveSpan,
+    originNeighborhood: options.originNeighborhood,
+    originNeighborhoodBasis: options.originNeighborhoodBasis,
     stepSeconds: reach,
     amend: options.amend,
     projection
@@ -912,17 +925,17 @@ export function stepToPin(session, destination, direction, options = {}) {
     && Number(options.stepSeconds) > 0
     ? Number(options.stepSeconds)
     : configured[direction];
-  const intervalDeparture = Number.isFinite(options.intervalDeparture)
-    ? options.intervalDeparture
-    : stepIntervalAnchor(session.model, options.originInterval ?? session.model.activeSpan);
+  const activeSpanDeparture = Number.isFinite(options.activeSpanDeparture)
+    ? options.activeSpanDeparture
+    : stepActiveSpanAnchor(session.model, options.originActiveSpan ?? session.model.activeSpan);
   return goTo(session, destination, {
     mode: "step",
     operator: backward ? "pinBackward" : "pinForward",
     label: backward ? "Previous Pin" : "Next Pin",
-    intervalDeparture,
-    originInterval: options.originInterval,
-    originResolution: options.originResolution,
-    originResolutionBasis: options.originResolutionBasis,
+    activeSpanDeparture,
+    originActiveSpan: options.originActiveSpan,
+    originNeighborhood: options.originNeighborhood,
+    originNeighborhoodBasis: options.originNeighborhoodBasis,
     stepSeconds: reach,
     amend: options.amend,
     projection
@@ -932,8 +945,8 @@ export function stepToPin(session, destination, direction, options = {}) {
 export function setStepDistance(session, nextReach, label = "Set Step Distance") {
   const current = normalizeStepDistance(session.model.stepDistance);
   const next = normalizeStepDistance(nextReach, current);
-  const unchangedReach = Math.abs(current.backward - next.backward) <= EPSILON
-    && Math.abs(current.forward - next.forward) <= EPSILON
+  const unchangedReach = current.backward === next.backward
+    && current.forward === next.forward
     && current.linked === next.linked
     && current.mode === next.mode
     && Math.abs(current.fraction - next.fraction) <= Number.EPSILON;
@@ -958,8 +971,8 @@ export function reopen(session) {
 }
 
 export function switchActiveEnd(session, options = {}) {
-  const interval = session.model.activeSpan;
-  if (!interval) return unchanged(session, "no-active-span");
+  const activeSpan = session.model.activeSpan;
+  if (!activeSpan) return unchanged(session, "no-active-span");
 
   return commit(session, "Switch End", draft => {
     const active = clone(draft.activeSpan);
@@ -973,7 +986,7 @@ export function switchActiveEnd(session, options = {}) {
     const nextSide = activeEnd === "start" ? "end" : "start";
     const departure = nextSide === "start" ? active.start : active.end;
     const retainedDeparture = activeEnd === "start" ? active.start : active.end;
-    const frameBeingLeft = resolveIntervalEndpointFrame(
+    const frameBeingLeft = resolveActiveSpanEndpointFrame(
       activeEnd === "start" ? active.startFrame : active.endFrame,
       retainedDeparture,
       departure,
@@ -981,7 +994,7 @@ export function switchActiveEnd(session, options = {}) {
       draft.range,
       metric
     );
-    const frameBeingEntered = resolveIntervalEndpointFrame(
+    const frameBeingEntered = resolveActiveSpanEndpointFrame(
       nextSide === "start" ? active.startFrame : active.endFrame,
       departure,
       retainedDeparture,
@@ -1022,9 +1035,9 @@ export function releaseActiveSpan(session) {
 export function setRange(session, start, end, current, label = "Set Range") {
   const next = normalizedRange(session.model, start, end, current);
   if (!next) return unchanged(session, "invalid-range");
-  const sameRange = Math.abs(next.start - session.model.range.start) <= EPSILON
-    && Math.abs(next.end - session.model.range.end) <= EPSILON;
-  const sameCurrent = Math.abs(next.current - session.model.neighborhood.C) <= EPSILON;
+  const sameRange = sameAddress(next.start, session.model.range.start)
+    && sameAddress(next.end, session.model.range.end);
+  const sameCurrent = sameAddress(next.current, session.model.neighborhood.C);
   if (sameRange && sameCurrent && !session.model.focus) return unchanged(session, "unchanged-range");
 
   return commit(session, label, draft => {
@@ -1033,11 +1046,11 @@ export function setRange(session, start, end, current, label = "Set Range") {
     draft.neighborhood = createRoot(next.start, next.current, next.end);
     draft.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
     draft.lastOperator = "range";
-    const intervalCleared = clearIntervalOutsideRange(draft);
+    const activeSpanCleared = clearActiveSpanOutsideRange(draft);
     return {
       changed: true,
       rangeChanged: true,
-      intervalCleared,
+      activeSpanCleared,
       ...(sameCurrent ? {} : { place: draft.neighborhood.C })
     };
   });
@@ -1049,43 +1062,42 @@ export function focusSection(session, sectionId, options = {}) {
   if (
     focusKind(session.model.focus) === FOCUS_KIND.SAVED
     && session.model.focus?.sectionId === sectionId
-    && Math.abs(session.model.range.start - section.start) <= EPSILON
-    && Math.abs(session.model.range.end - section.end) <= EPSILON
+    && sameAddress(session.model.range.start, section.start)
+    && sameAddress(session.model.range.end, section.end)
   ) return unchanged(session, "already-focused");
 
+  const projection = options.projection || projectionForModel(session.model);
   return commit(session, `Focus “${sectionDisplayName(section)}”`, draft => {
     const resolved = resolveSection(draft.guide, sectionId);
     const departure = draft.neighborhood.C;
     const returnRange = draft.focus?.returnRange || clone(draft.range);
     draft.focus = { kind: FOCUS_KIND.SAVED, sectionId, returnRange };
     draft.range = { start: resolved.start, end: resolved.end };
-    const current = contains(draft.range, departure)
-      ? departure
-      : options.projection
-        ? options.projection.timelineMidpoint(resolved.start, resolved.end)
-        : resolved.midpoint;
+    const current = contains(draft.range, departure, sourceRoundoff(departure))
+      ? clamp(departure, resolved.start, resolved.end)
+      : projection.timelineMidpoint(resolved.start, resolved.end);
     draft.neighborhood = createRoot(resolved.start, current, resolved.end);
     draft.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
     draft.lastOperator = "focus";
-    const moved = Math.abs(current - departure) > EPSILON;
-    const intervalCleared = clearIntervalOutsideRange(draft);
+    const moved = !sameAddress(current, departure);
+    const activeSpanCleared = clearActiveSpanOutsideRange(draft);
     return {
       changed: true,
       section: resolved,
       rangeChanged: true,
-      intervalCleared,
+      activeSpanCleared,
       ...(moved ? { place: current } : {})
     };
-  }, options);
+  }, { ...options, projection });
 }
 
 export function focusActiveSpan(session) {
-  const interval = session.model.activeSpan;
-  if (!interval) return unchanged(session, "no-active-span");
+  const activeSpan = session.model.activeSpan;
+  if (!activeSpan) return unchanged(session, "no-active-span");
   if (
     focusKind(session.model.focus) === FOCUS_KIND.ACTIVE_SPAN
-    && Math.abs(session.model.range.start - interval.start) <= EPSILON
-    && Math.abs(session.model.range.end - interval.end) <= EPSILON
+    && sameAddress(session.model.range.start, activeSpan.start)
+    && sameAddress(session.model.range.end, activeSpan.end)
   ) return unchanged(session, "already-focused");
 
   return commit(session, "Focus Active Span", draft => {
@@ -1106,8 +1118,7 @@ export function focusActiveSpan(session) {
     return {
       changed: true,
       rangeChanged: true,
-      workingSection: clone(draft.focus.extent),
-      ...(Math.abs(current - departure) > EPSILON ? { place: current } : {})
+      ...(!sameAddress(current, departure) ? { place: current } : {})
     };
   });
 }
@@ -1123,19 +1134,20 @@ export function unfocus(session) {
     draft.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
     draft.lastOperator = "unfocus";
     draft.focus = null;
-    const intervalCleared = clearIntervalOutsideRange(draft);
+    const activeSpanCleared = clearActiveSpanOutsideRange(draft);
     return {
       changed: true,
       rangeChanged: true,
-      intervalCleared,
-      ...(Math.abs(current - departure) > EPSILON ? { place: current } : {})
+      activeSpanCleared,
+      ...(!sameAddress(current, departure) ? { place: current } : {})
     };
   });
 }
 
 export function projectPlayback(model, options = {}) {
   const originModel = snapshotModel(options.returnModel || model);
-  if (originModel.activeSpan) syncIntervalEndpointFrames(originModel);
+  const metric = options.projection?.metric;
+  if (originModel.activeSpan) syncActiveSpanEndpointFrames(originModel, metric);
   const departure = Number.isFinite(options.departure)
     ? options.departure
     : originModel.neighborhood.C;
@@ -1155,13 +1167,11 @@ export function projectPlayback(model, options = {}) {
     };
   }
 
-  const sourceInterval = clone(originModel.activeSpan);
-  const parentNeighborhood = clone(
-    options.parentNeighborhood
-    || originModel.neighborhood
-    || projected.neighborhood
-  );
-  const parentBasis = options.parentResolutionBasis
+  const sourceActiveSpan = originModel.activeSpan;
+  const parentNeighborhood = {
+    ...(options.parentNeighborhood || originModel.neighborhood || projected.neighborhood)
+  };
+  const parentBasis = options.parentNeighborhoodBasis
     || originModel.neighborhoodBasis
     || projected.neighborhoodBasis
     || NEIGHBORHOOD_BASIS.RANGE;
@@ -1177,12 +1187,12 @@ export function projectPlayback(model, options = {}) {
   const extent = completedCycle
     ? { start: projected.range.start, end: projected.range.end }
     : {
-        start: Math.min(sourceInterval?.start ?? pathStart, pathStart),
-        end: Math.max(sourceInterval?.end ?? pathEnd, pathEnd)
+        start: Math.min(sourceActiveSpan?.start ?? pathStart, pathStart),
+        end: Math.max(sourceActiveSpan?.end ?? pathEnd, pathEnd)
       };
-  const inheritedSide = sourceInterval?.activeEnd === "start"
-    || sourceInterval?.activeEnd === "end"
-    ? sourceInterval.activeEnd
+  const inheritedSide = sourceActiveSpan?.activeEnd === "start"
+    || sourceActiveSpan?.activeEnd === "end"
+    ? sourceActiveSpan.activeEnd
     : null;
   const activeEnd = current <= extent.start + EPSILON
     ? "start"
@@ -1191,31 +1201,19 @@ export function projectPlayback(model, options = {}) {
       : completedCycle
         ? "start"
         : inheritedSide || (current < departure ? "start" : "end");
-  const intervalDeparture = activeEnd === "start" ? extent.end : extent.start;
+  const activeSpanDeparture = activeEnd === "start" ? extent.end : extent.start;
 
-  let startFrame = clone(sourceInterval?.startFrame);
-  let endFrame = clone(sourceInterval?.endFrame);
-  if (!startFrame && sourceInterval) {
-    startFrame = clone(
-      Math.abs(sourceInterval.departure - sourceInterval.start) <= EPSILON
-        ? sourceInterval.departureNeighborhood
-        : sourceInterval.arrivalNeighborhood
-    );
-  }
-  if (!endFrame && sourceInterval) {
-    endFrame = clone(
-      Math.abs(sourceInterval.departure - sourceInterval.end) <= EPSILON
-        ? sourceInterval.departureNeighborhood
-        : sourceInterval.arrivalNeighborhood
-    );
-  }
+  // The origin snapshot already has both synchronized endpoint Frames.
+  // createActiveSpan copies the two we keep for the new observation.
+  let startFrame = sourceActiveSpan?.startFrame;
+  let endFrame = sourceActiveSpan?.endFrame;
   if (Math.abs(extent.start - current) <= EPSILON) startFrame = currentFrame;
   else if (Math.abs(extent.start - departure) <= EPSILON) startFrame ||= parentFrame;
   if (Math.abs(extent.end - current) <= EPSILON) endFrame = currentFrame;
   else if (Math.abs(extent.end - departure) <= EPSILON) endFrame ||= parentFrame;
 
   projected.activeSpan = createActiveSpan(
-    intervalDeparture,
+    activeSpanDeparture,
     current,
     options.operator || "playback",
     "continuous",
@@ -1229,12 +1227,12 @@ export function projectPlayback(model, options = {}) {
     }
   );
   projected.lastOperator = options.operator || "playback";
-  syncIntervalEndpointFrames(projected);
+  syncActiveSpanEndpointFrames(projected, metric);
 
   return {
     changed: true,
     current,
-    intervalDeparture,
+    activeSpanDeparture,
     model: projected
   };
 }
@@ -1260,24 +1258,32 @@ export function completePlayback(session, options) {
       place: projection.current,
       activeSpan: draft.activeSpan
     };
-  }, { returnModel: playbackCheckpoint });
+  }, { returnModel: playbackCheckpoint, projection: options.projection });
 }
 
-export function retainCurrentAsPin(session, label = "") {
+export function retainCurrentAsPin(session, label = "", selection = null) {
   const text = String(label || "").trim();
-  const existing = findPinAt(session.model.guide, session.model.neighborhood.C);
-  if (
-    existing
-    && existing.kind === PIN_KIND.EXPLICIT
-    && (!text || text === existing.label)
-  ) {
+  const { guide, neighborhood: { C } } = session.model;
+  const epsilon = sourceRoundoff(C);
+  const matches = pinsAt(guide, C, epsilon);
+  const acquired = selection?.kind === "pin" && matches.find(pin => pin.id === selection.id);
+  const duplicates = matches.filter(pin =>
+    pin.kind === PIN_KIND.EXPLICIT && (!text || text === pin.label)
+  );
+  // Unlink or an exact edit may leave independent Pins at one Address.
+  // A known Pin keeps its identity. Array order is never a selection.
+  if (!acquired && duplicates.length > 1) return unchanged(session, "ambiguous-pin");
+  const existing = acquired ? duplicates.find(pin => pin.id === acquired.id) : duplicates[0];
+  if (existing) {
     return unchanged(session, "already-pinned", {
       value: { pin: existing, created: false }
     });
   }
 
   return commit(session, "Pin Current", draft => {
-    const value = ensurePin(draft.guide, draft.neighborhood.C, {
+    const value = ensurePin(draft.guide, C, {
+      epsilon,
+      preferPinId: acquired?.id,
       label: text,
       kind: PIN_KIND.EXPLICIT,
       provenance: "pin"
@@ -1291,34 +1297,25 @@ export function saveExtentAsSection(session, extent, label, provenance = "extent
     !extent
     || !Number.isFinite(extent.start)
     || !Number.isFinite(extent.end)
-    || extent.end - extent.start <= EPSILON
+    || !(extent.end > extent.start + EPSILON)
   ) return unchanged(session, "no-extent");
-  if (
-    extent.start < -EPSILON
-    || extent.end > session.model.duration + EPSILON
-  ) return unchanged(session, "extent-out-of-bounds");
+  if (extent.start < 0 || extent.end > session.model.duration) {
+    return unchanged(session, "extent-out-of-bounds");
+  }
   const text = String(label || "").trim();
 
   const selectedStartPin = getPin(session.model.guide, extent.startPinId);
   const selectedEndPin = getPin(session.model.guide, extent.endPinId);
-  const startPin = selectedStartPin || findPinAt(session.model.guide, extent.start);
-  const endPin = selectedEndPin || findPinAt(session.model.guide, extent.end);
-  const targetGroupId = shownGroup(session.model.guide)?.id || DEFAULT_GROUP_ID;
-  const duplicate = startPin && endPin
-    ? findDuplicateSection(
-      session.model.guide,
-      startPin.id,
-      endPin.id,
-      text,
-      null,
-      targetGroupId
-    )
-    : null;
-  if (duplicate) {
-    return unchanged(session, "duplicate-section", {
-      value: { section: duplicate, created: false }
-    });
+  if ((extent.startPinId || extent.endPinId)
+    && (!sameAddress(selectedStartPin?.t, extent.start) || !sameAddress(selectedEndPin?.t, extent.end))) {
+    return unchanged(session, "invalid-guide-geometry");
   }
+  if (selectedStartPin && selectedEndPin && !(selectedEndPin.t > selectedStartPin.t + EPSILON)) {
+    return unchanged(session, "invalid-guide-geometry");
+  }
+  // Let createSection check duplication after resolving the endpoint
+  // identities. A first match by Address alone is ambiguous after Unlink.
+  const targetGroupId = shownGroup(session.model.guide)?.id || DEFAULT_GROUP_ID;
 
   return commit(session, "Save Section", draft => {
     const value = selectedStartPin && selectedEndPin
@@ -1341,11 +1338,13 @@ export function saveExtentAsSection(session, extent, label, provenance = "extent
   }, { guideEdit: true });
 }
 
-export function retainActiveSpanAsSection(session, label) {
-  if (!session.model.activeSpan) return unchanged(session, "no-active-span");
+export function retainActiveSpanAsSection(session, label, selection = null) {
+  const { guide, activeSpan } = session.model;
+  if (!activeSpan) return unchanged(session, "no-active-span");
+  const acquired = selectedSectionForSpan(guide, selection, activeSpan);
   return saveExtentAsSection(
     session,
-    session.model.activeSpan,
+    acquired || activeSpan,
     label,
     `activeSpan:${session.model.activeSpan.operator}`
   );
@@ -1410,58 +1409,66 @@ export function renameGuideSection(session, sectionId, label) {
 
 function rebaseFocusedGuideSection(model) {
   if (focusKind(model.focus) !== FOCUS_KIND.SAVED) {
-    return { rangeChanged: false, moved: false, intervalCleared: false };
+    return { rangeChanged: false, moved: false, activeSpanCleared: false };
   }
   const section = resolveSection(model.guide, model.focus.sectionId);
   if (!section) {
-    return { rangeChanged: false, moved: false, intervalCleared: false };
+    return { rangeChanged: false, moved: false, activeSpanCleared: false };
   }
   const previous = model.neighborhood.C;
   const current = clamp(previous, section.start, section.end);
-  const rangeChanged = Math.abs(model.range.start - section.start) > EPSILON
-    || Math.abs(model.range.end - section.end) > EPSILON;
+  const rangeChanged = model.range.start !== section.start || model.range.end !== section.end;
   if (!rangeChanged) {
-    return { rangeChanged: false, moved: false, intervalCleared: false };
+    return { rangeChanged: false, moved: false, activeSpanCleared: false };
   }
   model.range = { start: section.start, end: section.end };
   model.neighborhood = createRoot(section.start, current, section.end);
   model.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
   return {
     rangeChanged: true,
-    moved: Math.abs(current - previous) > EPSILON,
-    intervalCleared: clearIntervalOutsideRange(model)
+    moved: current !== previous,
+    activeSpanCleared: clearActiveSpanOutsideRange(model)
   };
 }
 
 function rebaseActiveSpanBounds(model, movements) {
-  const interval = model.activeSpan;
-  if (!interval) return { changed: false, cleared: false };
+  const activeSpan = model.activeSpan;
+  if (!activeSpan) return { changed: false, cleared: false };
   const destinationFor = bound => movements.find(
-    movement => Math.abs(bound - movement.source) <= EPSILON
+    movement => sameAddress(bound, movement.source)
   )?.destination;
-  const movedStart = destinationFor(interval.start);
-  const movedEnd = destinationFor(interval.end);
+  const movedStart = destinationFor(activeSpan.start);
+  const movedEnd = destinationFor(activeSpan.end);
   if (!Number.isFinite(movedStart) && !Number.isFinite(movedEnd)) {
     return { changed: false, cleared: false };
   }
 
-  let start = Number.isFinite(movedStart) ? movedStart : interval.start;
-  let end = Number.isFinite(movedEnd) ? movedEnd : interval.end;
+  let start = Number.isFinite(movedStart) ? movedStart : activeSpan.start;
+  let end = Number.isFinite(movedEnd) ? movedEnd : activeSpan.end;
   if (Math.abs(end - start) <= EPSILON) {
     model.activeSpan = null;
     return { changed: true, cleared: true };
   }
   if (start > end) {
     [start, end] = [end, start];
-    [interval.startFrame, interval.endFrame] = [
-      interval.endFrame,
-      interval.startFrame
+    [activeSpan.startFrame, activeSpan.endFrame] = [
+      activeSpan.endFrame,
+      activeSpan.startFrame
     ];
-    interval.activeEnd = interval.activeEnd === "start" ? "end" : "start";
+    activeSpan.activeEnd = activeSpan.activeEnd === "start" ? "end" : "start";
   }
-  interval.start = start;
-  interval.end = end;
-  return { changed: true, cleared: false };
+  activeSpan.start = start;
+  activeSpan.end = end;
+  // Keep Current still while the edited residue contains it. If an end
+  // crosses it, that end is now occupied. Switch End must go to the other.
+  const { L, C, R } = model.neighborhood;
+  const current = clamp(C, start, end);
+  if (current !== C) {
+    model.neighborhood = createRoot(Math.min(L, start), current, Math.max(R, end));
+  }
+  if (sameAddress(current, start)) activeSpan.activeEnd = "start";
+  else if (sameAddress(current, end)) activeSpan.activeEnd = "end";
+  return { changed: true, cleared: false, moved: current !== C };
 }
 
 // Group edits are ordinary Guide transactions, so every toggle is one Undoable
@@ -1594,36 +1601,47 @@ export function setGuideSectionWeighting(session, sectionId, weight) {
   }, { guideEdit: true });
 }
 
+function finishGuideMovement(draft, value, movements, carry) {
+  if (!validateGuide(draft.guide, draft.duration)) {
+    return { changed: false, reason: "invalid-guide-geometry" };
+  }
+  // Carry follows a completed navigation. Its new Active Span records the
+  // journey, even if the carried Pin stood exactly at the departure.
+  if (carry) {
+    if (rebaseFocusedGuideSection(draft).rangeChanged) {
+      return { changed: false, reason: "focused-boundary" };
+    }
+    return { changed: true, guideChanged: true, value };
+  }
+  const activeSpan = rebaseActiveSpanBounds(draft, movements);
+  const focus = rebaseFocusedGuideSection(draft);
+  return {
+    changed: true,
+    guideChanged: true,
+    value,
+    rangeChanged: focus.rangeChanged,
+    activeSpanChanged: activeSpan.changed,
+    activeSpanCleared: activeSpan.cleared || focus.activeSpanCleared,
+    ...(activeSpan.moved || focus.moved ? { place: draft.neighborhood.C } : {})
+  };
+}
+
 export function moveGuidePin(session, pinId, address, options = {}) {
   const sourcePin = getPin(session.model.guide, pinId);
   if (!sourcePin) return unchanged(session, "missing-pin");
   const perform = draft => {
     const source = getPin(draft.guide, pinId)?.t;
-    const value = movePin(draft.guide, pinId, address, draft.duration);
+    const value = movePin(draft.guide, pinId, address, draft.duration, {
+      exact: options.exact,
+      range: options.carry ? null : draft.range
+    });
     if (!value.changed) return value;
-    if (!validateGuide(draft.guide, draft.duration)) {
-      return { changed: false, reason: "invalid-guide-geometry" };
-    }
-    const interval = rebaseActiveSpanBounds(
-      draft,
-      [{ source, destination: value.destination }]
-    );
-    const focus = rebaseFocusedGuideSection(draft);
-    if (draft.activeSpan && interval.changed && !focus.intervalCleared) {
-      syncIntervalEndpointFrames(draft);
-    }
-    return {
-      changed: true,
-      guideChanged: true,
-      value,
-      rangeChanged: focus.rangeChanged,
-      intervalChanged: interval.changed,
-      intervalCleared: interval.cleared || focus.intervalCleared,
-      ...(focus.moved ? { place: draft.neighborhood.C } : {})
-    };
+    return finishGuideMovement(draft, value, [
+      { source, destination: value.destination }
+    ], options.carry);
   };
   return options.amend
-    ? amend(session, perform, { guideEdit: true })
+    ? amend(session, perform, { guideEdit: true, projection: options.projection })
     : commit(session, options.label || "Move Pin", perform, { guideEdit: true });
 }
 
@@ -1636,32 +1654,17 @@ export function moveGuideSection(session, sectionId, requestedDelta, options = {
       draft.guide,
       sectionId,
       requestedDelta,
-      draft.duration
+      draft.duration,
+      { exact: options.exact, range: options.carry ? null : draft.range }
     );
     if (!value.changed) return value;
-    if (!validateGuide(draft.guide, draft.duration)) {
-      return { changed: false, reason: "invalid-guide-geometry" };
-    }
-    const interval = rebaseActiveSpanBounds(draft, [
+    return finishGuideMovement(draft, value, [
       { source: source.start, destination: value.section.start },
       { source: source.end, destination: value.section.end }
-    ]);
-    const focus = rebaseFocusedGuideSection(draft);
-    if (draft.activeSpan && interval.changed && !focus.intervalCleared) {
-      syncIntervalEndpointFrames(draft);
-    }
-    return {
-      changed: true,
-      guideChanged: true,
-      value,
-      rangeChanged: focus.rangeChanged,
-      intervalChanged: interval.changed,
-      intervalCleared: interval.cleared || focus.intervalCleared,
-      ...(focus.moved ? { place: draft.neighborhood.C } : {})
-    };
+    ], options.carry);
   };
   return options.amend
-    ? amend(session, perform, { guideEdit: true })
+    ? amend(session, perform, { guideEdit: true, projection: options.projection })
     : commit(
       session,
       options.label || `Move “${sectionDisplayName(section)}”`,
@@ -1682,7 +1685,7 @@ export function unlinkGuideSectionEndpoint(session, sectionId, role) {
       guideChanged: true,
       value,
       rangeChanged: focus.rangeChanged,
-      intervalCleared: focus.intervalCleared,
+      activeSpanCleared: focus.activeSpanCleared,
       ...(focus.moved ? { place: draft.neighborhood.C } : {})
     };
   }, { guideEdit: true });
@@ -1701,7 +1704,7 @@ export function linkGuidePins(session, sourcePinId, targetPinId, options = {}) {
       guideChanged: true,
       value,
       rangeChanged: focus.rangeChanged,
-      intervalCleared: focus.intervalCleared,
+      activeSpanCleared: focus.activeSpanCleared,
       ...(focus.moved ? { place: draft.neighborhood.C } : {})
     };
   };
@@ -1722,10 +1725,10 @@ export function deleteGuideSection(session, sectionId) {
       draft.neighborhood = createRoot(returnRange.start, current, returnRange.end);
       draft.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
       draft.focus = null;
-      clearIntervalOutsideRange(draft);
+      clearActiveSpanOutsideRange(draft);
     }
     const changed = deleteSection(draft.guide, sectionId);
-    const moved = Math.abs(draft.neighborhood.C - departure) > EPSILON;
+    const moved = !sameAddress(draft.neighborhood.C, departure);
     return {
       changed,
       guideChanged: changed,
@@ -1781,45 +1784,40 @@ export function redo(session) {
  * Current Neighborhood, and Active Span without maintaining a second rule set.
  */
 export function previewTransition(session, action, options = {}) {
+  const projected = { projection: options.projection };
   switch (action) {
     case "refineBackward":
-      return refine(session, "backward", {
-        projection: options.projection
-      });
+      return refine(session, "backward", projected);
     case "refineForward":
-      return refine(session, "forward", {
-        projection: options.projection
-      });
+      return refine(session, "forward", projected);
     case "localRefineBackward":
-      return localRefine(session, "backward", {
-        projection: options.projection
-      });
+      return localRefine(session, "backward", projected);
     case "localRefineForward":
-      return localRefine(session, "forward", {
-        projection: options.projection
-      });
+      return localRefine(session, "forward", projected);
     case "stepBackward":
-      return step(session, "backward", options.seconds, {
-        projection: options.projection
-      });
-    case "stepForward":
-      return step(session, "forward", options.seconds, {
-        projection: options.projection
-      });
+    case "stepForward": {
+      const direction = action === "stepBackward" ? "backward" : "forward";
+      const sequence = options.pendingStep;
+      if (!sequence?.started) {
+        return step(session, direction, options.seconds, { ...projected, address: options.address });
+      }
+      const next = stepInSequence(session, direction, sequence, options);
+      if (!next.changed) return next;
+      // Settlement includes the proposed arrival in the visited envelope.
+      // No point is appended to the live gesture by looking ahead.
+      const settled = settleStepSequence(next.session, { ...sequence, lastDirection: direction });
+      return { ...next, session: settled.session, activeSpan: settled.activeSpan };
+    }
     case "pinBackward":
-      return stepToPin(session, options.destination, "backward", {
-        stepSeconds: options.seconds,
-        projection: options.projection
+    case "pinForward": {
+      const direction = action === "pinBackward" ? "backward" : "forward";
+      return stepToPin(session, options.destination, direction, {
+        ...projected,
+        stepSeconds: options.seconds
       });
-    case "pinForward":
-      return stepToPin(session, options.destination, "forward", {
-        stepSeconds: options.seconds,
-        projection: options.projection
-      });
+    }
     case "switchActiveEnd":
-      return switchActiveEnd(session, {
-        projection: options.projection
-      });
+      return switchActiveEnd(session, projected);
     case "reopen":
       return reopen(session);
     case "release":
@@ -1832,9 +1830,9 @@ export function previewTransition(session, action, options = {}) {
 export function previewRange(session, start, end, current) {
   const next = normalizedRange(session.model, start, end, current);
   if (!next) return unchanged(session, "invalid-range");
-  const sameRange = Math.abs(next.start - session.model.range.start) <= EPSILON
-    && Math.abs(next.end - session.model.range.end) <= EPSILON;
-  const sameCurrent = Math.abs(next.current - session.model.neighborhood.C) <= EPSILON;
+  const sameRange = sameAddress(next.start, session.model.range.start)
+    && sameAddress(next.end, session.model.range.end);
+  const sameCurrent = sameAddress(next.current, session.model.neighborhood.C);
   if (sameRange && sameCurrent && !session.model.focus) return unchanged(session, "unchanged-range");
 
   return amend(session, draft => {
@@ -1843,12 +1841,12 @@ export function previewRange(session, start, end, current) {
     draft.neighborhood = createRoot(next.start, next.current, next.end);
     draft.neighborhoodBasis = NEIGHBORHOOD_BASIS.RANGE;
     draft.lastOperator = "range";
-    const intervalCleared = clearIntervalOutsideRange(draft);
+    const activeSpanCleared = clearActiveSpanOutsideRange(draft);
     return {
       changed: true,
       place: draft.neighborhood.C,
       rangeChanged: true,
-      intervalCleared
+      activeSpanCleared
     };
   });
 }
@@ -1903,8 +1901,8 @@ export function relabelLastAction(session, label) {
 // What it produces is an ordinary Active Span. The Address the reader was
 // at when the gesture began is the fixed Anchor; the recalled Address is the
 // active endpoint. Nothing downstream needs to know it came from the Traversal Trace --
-// Switch End, Tag, Release and Focus all act on it as they would on any
-// other Interval -- which is why there is no second interval type.
+// Switch End, Retain, Release and Focus all act on it as they would on any
+// other Active Span -- which is why there is no second relation type.
 export function ghostTraverse(session, destination, options = {}) {
   const perform = draft => {
     const anchor = Number(options.anchor);
@@ -1915,10 +1913,7 @@ export function ghostTraverse(session, destination, options = {}) {
     // A recalled Address the active Range excludes belongs to a world this one
     // has narrowed away. Ghost preserves the environment, so it refuses rather
     // than clamping onto a different point.
-    if (
-      target < draft.range.start - EPSILON
-      || target > draft.range.end + EPSILON
-    ) {
+    if (!contains(draft.range, target)) {
       return { changed: false, reason: "ghost-outside-range" };
     }
     if (Math.abs(target - draft.neighborhood.C) <= EPSILON) {
@@ -1928,17 +1923,17 @@ export function ghostTraverse(session, destination, options = {}) {
     const backward = options.direction === "backward";
     const operator = backward ? "ghostBackward" : "ghostForward";
     draft.neighborhood = translateNeighborhood(
-      clone(options.originResolution) || draft.neighborhood,
+      clone(options.originNeighborhood) || draft.neighborhood,
       target,
       draft.range,
       metric
     );
-    draft.neighborhoodBasis = options.originResolutionBasis
+    draft.neighborhoodBasis = options.originNeighborhoodBasis
       || draft.neighborhoodBasis
       || NEIGHBORHOOD_BASIS.RANGE;
     // Coming back to the Anchor is a legitimate destination: the reader went
     // out and returned. There is simply no extent to draw at that instant, so
-    // the Interval is cleared rather than the movement refused. Settlement then
+    // the Active Span is cleared rather than the movement refused. Settlement then
     // decides whether the ground crossed on the way is worth retaining.
     if (Math.abs(target - anchor) <= EPSILON) {
       draft.activeSpan = null;
@@ -1949,14 +1944,14 @@ export function ghostTraverse(session, destination, options = {}) {
         destination: target,
         current: target,
         activeSpan: null,
-        intervalCleared: true,
+        activeSpanCleared: true,
         place: target
       };
     }
     const activeEnd = target <= anchor ? "start" : "end";
     const extent = { start: Math.min(anchor, target), end: Math.max(anchor, target) };
     const currentFrame = currentEndpointFrame(draft);
-    const startFrame = resolveIntervalEndpointFrame(
+    const startFrame = resolveActiveSpanEndpointFrame(
       activeEnd === "start" ? currentFrame : null,
       extent.start,
       extent.end,
@@ -1964,7 +1959,7 @@ export function ghostTraverse(session, destination, options = {}) {
       draft.range,
       metric
     );
-    const endFrame = resolveIntervalEndpointFrame(
+    const endFrame = resolveActiveSpanEndpointFrame(
       activeEnd === "end" ? currentFrame : null,
       extent.end,
       extent.start,
@@ -1980,7 +1975,7 @@ export function ghostTraverse(session, destination, options = {}) {
       departureNeighborhood: activeEnd === "start" ? endFrame : startFrame,
       arrivalNeighborhood: currentFrame
     });
-    if (!draft.activeSpan) return { changed: false, reason: "invalid-ghost-interval" };
+    if (!draft.activeSpan) return { changed: false, reason: "invalid-ghost-active-span" };
     draft.lastOperator = operator;
     return {
       changed: true,
@@ -2002,7 +1997,7 @@ export function ghostTraverse(session, destination, options = {}) {
 // positive extent, and that extent is what they now have in view, even though
 // their net displacement is nothing. The retained envelope is the source ground
 // crossed -- it does not try to preserve the nonmonotonic traversal-trace path as
-// geometry, because a Active Span describes an extent and not a route.
+// geometry, because an Active Span describes an extent and not a route.
 export function settleGhostSequence(session, gesture) {
   if (!gesture?.changed) return unchanged(session, "no-ghost-sequence");
   const arrival = Number(session?.model?.neighborhood?.C);
@@ -2034,12 +2029,12 @@ export function settleGhostSequence(session, gesture) {
   const operator = gesture.lastSourceDirection === "backward"
     ? "ghostBackward"
     : "ghostForward";
-  const intervalDeparture = activeEnd === "start" ? visitedMaximum : visitedMinimum;
+  const activeSpanDeparture = activeEnd === "start" ? visitedMaximum : visitedMinimum;
   return amend(session, draft => {
     const extent = { start: visitedMinimum, end: visitedMaximum };
     const metric = gesture.projection?.metric || projectionForModel(draft).metric;
     const currentFrame = currentEndpointFrame(draft);
-    const startFrame = resolveIntervalEndpointFrame(
+    const startFrame = resolveActiveSpanEndpointFrame(
       Math.abs(arrival - visitedMinimum) <= EPSILON ? currentFrame : null,
       visitedMinimum,
       visitedMaximum,
@@ -2047,7 +2042,7 @@ export function settleGhostSequence(session, gesture) {
       draft.range,
       metric
     );
-    const endFrame = resolveIntervalEndpointFrame(
+    const endFrame = resolveActiveSpanEndpointFrame(
       Math.abs(arrival - visitedMaximum) <= EPSILON ? currentFrame : null,
       visitedMaximum,
       visitedMinimum,
@@ -2055,7 +2050,7 @@ export function settleGhostSequence(session, gesture) {
       draft.range,
       metric
     );
-    draft.activeSpan = createActiveSpan(intervalDeparture, arrival, operator, "ghost", {
+    draft.activeSpan = createActiveSpan(activeSpanDeparture, arrival, operator, "ghost", {
       extent,
       activeEnd,
       startFrame,
@@ -2119,7 +2114,7 @@ export function settleStepSequence(session, pending) {
     // upper side active. The opposite visited extreme is the retained endpoint
     // from which Switch End can reconstruct the complementary viewpoint.
     const activeEnd = pending.lastDirection === "backward" ? "start" : "end";
-    const intervalDeparture = activeEnd === "start"
+    const activeSpanDeparture = activeEnd === "start"
       ? visitedMaximum
       : visitedMinimum;
     const operator = pending.lastDirection === "backward"
@@ -2129,7 +2124,7 @@ export function settleStepSequence(session, pending) {
       const extent = { start: visitedMinimum, end: visitedMaximum };
       const metric = pending.projection?.metric || projectionForModel(draft).metric;
       const currentFrame = currentEndpointFrame(draft);
-      const startFrame = resolveIntervalEndpointFrame(
+      const startFrame = resolveActiveSpanEndpointFrame(
         Math.abs(arrival - visitedMinimum) <= EPSILON ? currentFrame : null,
         visitedMinimum,
         visitedMaximum,
@@ -2137,7 +2132,7 @@ export function settleStepSequence(session, pending) {
         draft.range,
         metric
       );
-      const endFrame = resolveIntervalEndpointFrame(
+      const endFrame = resolveActiveSpanEndpointFrame(
         Math.abs(arrival - visitedMaximum) <= EPSILON ? currentFrame : null,
         visitedMaximum,
         visitedMinimum,
@@ -2146,7 +2141,7 @@ export function settleStepSequence(session, pending) {
         metric
       );
       draft.activeSpan = createActiveSpan(
-        intervalDeparture,
+        activeSpanDeparture,
         arrival,
         operator,
         "direct",
