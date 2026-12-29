@@ -48,6 +48,10 @@ try {
 
   assert.ok(await page.isHidden(".reader-start"));
 
+  // Duration can arrive before the side players are cued. Disabled Play
+  // is correctly skipped by Tab, so test the loaded order once it is ready.
+  await page.waitForSelector("#center-transport-surface:enabled");
+
   // Give the blank media adapter one native control. Tab reaches the
   // audible player, skips the muted projections and returns to the reader.
   await page.evaluate(() => {
