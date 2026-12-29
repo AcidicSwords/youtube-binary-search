@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import {
   createSession,
   goTo,
-  step,
   refine,
   saveExtentAsSection,
   setGuideSectionWeighting,
@@ -24,7 +23,6 @@ import { createGuide } from "./guide.js";
 import {
   createTraversalTrace,
   appendAtomicTraversal,
-  appendObservedPassages,
   beginGhostRead,
   moveGhostRead
 } from "./traversal-trace.js";

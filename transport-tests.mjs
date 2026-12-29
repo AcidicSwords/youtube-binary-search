@@ -17,6 +17,7 @@ import {
   isProperRange,
   isTransportActive,
   playbackAllowsPanorama,
+  playbackPosition,
   rebasePlaybackTransport,
   resolveOfferedRate,
   resolvePlaybackRate,
@@ -76,9 +77,17 @@ assert.equal(isTransportActive(idle), false);
 assert.equal(isTransportActive(context), true);
 assert.equal(withTransportPhase(playback, "playing").phase, "playing");
 assert.equal(isProperRange({ start: 0, end: 100 }, 100), false);
+assert.equal(isProperRange({ start: 0.02, end: 100 }, 100), true);
+assert.equal(isProperRange({ start: 0, end: 99.98 }, 100), true);
 assert.equal(isProperRange({ start: 10, end: 100 }, 100), true);
 assert.equal(isProperRange({ start: 0, end: 90 }, 100), true);
 const wrapped = rebasePlaybackTransport(playback, 10, 1234);
+assert.equal(playbackPosition(context, 48.75), 48.75);
+assert.equal(playbackPosition(playback, 48.75), null);
+assert.equal(playbackPosition(playback, 50.15), 50.15);
+assert.equal(playbackPosition(wrapped, 80), null);
+assert.equal(playbackPosition({ ...wrapped, enteredPath: true }, 80), 80);
+assert.equal(playbackPosition({ ...wrapped, returnModel: { range: { start: 10, end: 10.3 } } }, 10.3), null);
 assert.equal(wrapped.cycles, 1);
 assert.equal(wrapped.enteredPath, false);
 assert.equal(wrapped.entry, 10);
@@ -174,10 +183,9 @@ const LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   assert.equal(panoramaTriplet(2, LADDER), null,
     "and at the top there is no Lead.");
 
-  // A missing neighbour suspends Panorama rather than substituting an
-  // asymmetric triplet, which would break the one relation the Panorama rests on.
+  // A missing neighbour rules out that specific symmetric step.
   assert.equal(panoramaTriplet(1, [0.5, 1, 1.25, 1.5]), null,
-    "A ladder without 0.75x cannot hold a triplet at 1x.");
+    "A ladder without 0.75x cannot hold the quarter-step pair at 1x.");
   assert.equal(panoramaTriplet(1, [0.5, 0.75, 1, 1.5]), null,
     "Neither can one without 1.25x.");
 
@@ -213,6 +221,16 @@ const LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     actualRate: 1
   });
   assert.equal(playbackAllowsPanorama(panorama), true);
+  for (const [offeredRates, expected] of [
+    [[0.5, 1, 1.5], true],
+    [[0.25, 1, 1.75], true],
+    [[0.5, 1, 1.25], false],
+    [[0.75, 1, 1.5], false]
+  ]) {
+    const policy = derivePlaybackPolicy({ shiftPlayback: true, texturedEnabled: true, offeredRates });
+    assert.equal(policy.panoramaEligibility, expected, "Any complete supported pair can cycle.");
+    assert.equal(playbackAllowsPanorama(panorama, { offeredRates }), expected);
+  }
 
   const shiftedAtOne = createPlaybackTransport({
     departure: 0,
@@ -298,8 +316,8 @@ const LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     offeredRates: [0.5, 1, 1.5],
     actualRate: 1
   });
-  assert.equal(narrowedOffer.panoramaEligibility, false,
-    "A known ladder missing either adjacent rate cannot sustain Panorama.");
+  assert.equal(narrowedOffer.panoramaEligibility, true,
+    "A half-step pair can sustain Panorama when the quarter-step pair is absent.");
 
   const active = createPlaybackTransport({
     departure: 20,
@@ -310,14 +328,17 @@ const LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     actualRate: 1
   });
   const activePlaying = withTransportPhase(active, "playing");
-  const reconfigured = withDerivedPlaybackPolicy(activePlaying, {
+  const inputs = {
     shiftPlayback: activePlaying.shiftPlayback,
     texturedEnabled: true,
     fixedRateWish: 2,
     effectiveWeight: 4,
     offeredRates: LADDER,
     actualRate: activePlaying.actualRate
-  });
+  };
+  const reconfigured = withDerivedPlaybackPolicy(activePlaying, inputs);
+  assert.equal(withDerivedPlaybackPolicy(reconfigured, inputs), reconfigured,
+    "Polling within the same texture keeps the existing Playback.");
   assert.equal(reconfigured.phase, "playing");
   assert.equal(reconfigured.startedAt, activePlaying.startedAt);
   assert.equal(reconfigured.departure, activePlaying.departure);

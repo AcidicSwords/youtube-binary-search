@@ -21,6 +21,7 @@ is a module and ownership map, not a history of earlier designs.
 | `chapters.js` | Parsing offered chapter Addresses into transient candidate extents |
 | `traversal-trace.js` | The append-only encounter ledger and frozen historical Ghost reads |
 | `traversal-prospects.js` | Immutable transient Ripple prospect identity, newest-first availability, exact consumption, and clearing |
+| `dom.js` | Compare properties and attributes before changing the DOM during repeated observations |
 | `view.js` | DOM projection, timeline Weight Gradient and Source-Time Grid, Guide rows, operator labels, and accessible state |
 | `app.js` | Composition, interaction acquisition, source generations, persistence, transient ownership, and adapter effects |
 
@@ -112,6 +113,15 @@ segment product is positive. Timeline Space is therefore continuous, strictly
 increasing, and singly invertible. Overlaps compose by multiplication without
 priority or stored hierarchy.
 
+The ordinary path multiplies Weights directly. In a stack of hundreds of
+Sections an intermediate product can exhaust the exponent range even if
+the final product is neutral. Recompute that interval by summing base-two
+logarithms before applying the numeric limits. Keep the resulting density
+at least the smallest normal JavaScript number. Reserve seven bits of
+headroom above the largest full-map distance for percentages. Beyond
+these limits allocations saturate. Further changes can become
+indistinguishable until Weights are relaxed. The stored values never change.
+
 The projection exposes its effective `segments`, `weightContributors`, and
 resolved `weightRelaxation`, together with source/timeline conversion,
 distance, midpoint, Step target, Pin-stop ordering, projected extents, and
@@ -120,8 +130,21 @@ spatial readouts, exact Source-Time Grid, Weight Gradient, and explicitly Textur
 all consume this same object. No consumer rereads raw Guide Weightings to decide
 what counts.
 
-Focus changes only the drawn viewport. The focused extent fills the Timeline,
-but the viewport cannot alter Effective Projection or operator arithmetic.
+For local motion, `displacement(from, to)` and `sourceAtOffset(from, delta)`
+walk that same partition from a source origin. Subtracting two absolute
+coordinates can lose an entire compressed passage to rounding. The view
+converts between source Addresses and fractions using its own start as the
+origin. Step, Refine, Carry and watched passages use the occupied Address.
+
+Focus sets Range and reopens the Current Neighborhood. The viewport fits
+that Range to the Timeline. It uses the same integral and inverse. Adaptive
+Reach reads the resulting Range width. Fixed Reach keeps its map distance.
+
+The application reuses a projection while Guide identity, duration, focused
+extent and Weight relaxation are unchanged. A passing Cursor leaves the map,
+Pin targets and Section lanes intact. `presentationModel()` supplies the
+prospective Playback result or Ghost Candidate to the readouts and Frames.
+Only settlement can promote it to accepted Session state.
 
 ### Relax and Restore Weights
 
@@ -219,19 +242,47 @@ only when evidence is safe.
 
 Every load produces an immutable request containing `generation`, `videoId`,
 `startSeconds`, and `metadataStartedAt`. Generations increase monotonically.
-Initialization requires both the current request generation and an adapter
-snapshot whose actual loaded `videoId` matches it; duration must also be valid.
-Thus an untagged stale CUED or metadata event from source A cannot initialize
-source B.
+Initialization requires a current request, a matching loaded `videoId` and a
+finite, positive duration. If video data omits the ID, the adapter checks
+the player’s current URL with the same parser as Load. It never substitutes
+the requested ID. An old CUED event from source A cannot initialize B.
+The player poll rechecks the prepared request even if CUED arrived before the
+identity or metadata. With confirmed identity and a delayed duration, Center
+can accept native Play while the reader waits for valid bounds.
 
-Before chaptering a new identity, `transitionSourceBoundary()` resolves all owners
+After initialization, Center events and polls still reject a reading that
+identifies another video. During that gap, a direct action can use the last
+matching Cursor. Source replacement clears that sample. A callback from a
+different identified video cannot restore audio for a pending still.
+
+Load may leave Center cued at its entry with a poster. A subsequent movement
+needs a still. On a confirmed source, the adapter temporarily mutes Center,
+seeks and immediately pauses if a cued or ended seek could start playback.
+A further movement replaces that pending still. The adapter restores sound
+only if it muted Center. A paused seek already stays paused. Tail and Lead
+stay muted and request their own pictures as soon as each source is ready.
+A prepared entry can stand in for a missing clock only on its matching cue.
+A delayed or duplicated Pause callback cannot stop a pass the adapter
+currently reports as playing or buffering. A matching poll can confirm
+an expected Play or Pause even if the message is late or lost. The first
+confirmed Play enters the same observation path as later polls. An idle
+clock on its own cannot promote a still to native Playback.
+A Play event needs a matching player state before it can take over a
+gesture. The poll can confirm the start if its event came first. An End
+notification asks the same poll to check the boundary. If the clock has
+already wrapped, this notification cannot restart the new pass. During
+Playback the same observation stops and resumes the sides with Center.
+A side losing or regaining a picture rechecks the Window immediately.
+That change of availability does not drive the Cycle.
+
+Before preparing a new video, `transitionSourceBoundary()` resolves all owners
 of the old source in one place. It cancels Current, Pin, Section, and Range
 drags to their origins; settles Nudge and pending Step; safely settles active
 Context or Playback; persists settled Guide changes; clears native Go and
 programmatic placement; closes transient dialogs and Pin clusters; cancels active
 Ripple and clears every Traversal Prospect; clears Chapters,
 selection, Guide Selection, Shift latches, Panorama runtime, and weight relaxation;
-then creates a fresh Session and chapters the new source. Player errors use the same
+then creates a fresh Session and prepares the new source. Player errors use the same
 boundary. No source Address, identity, timer, or history checkpoint may cross it.
 
 ## Nudge and direct manipulation
@@ -242,17 +293,40 @@ the Timeline Selection and then Current. It chooses the dominant wheel
 axis, treats right/up as forward, accumulates high-resolution deltas, calculates
 multiple quanta when earned, and uses one target-keyed settlement timer. Browser
 scroll is prevented only after a valid Shift-Nudge target exists. Form controls
-retain their own wheel behavior.
+retain their own wheel behavior. A stationary pointer retains its Timeline
+target during a wheel series. A new pointer position resolves the grip again.
+A closed cluster leaves the wheel unclaimed.
+
+The cluster index describes one layout. After Carry or a change of scale,
+resolve the Pin by identity in the new layout before returning keyboard focus.
+A menu can scroll to the chosen member without moving the page. Reattaching
+a control can blur it even when the node is still connected.
 
 Nudge Current uses the same sparse visited envelope and settlement law as Step,
 so a round trip retains one positive `Step Reversal` residue. Pin and Section
-round trips restore their exact origin and create no no-op history entry.
+round trips restore their exact origin and leave history alone. An increment
+updates the open editor in place while the Guide keeps the same order.
+Crossing another Address sorts the affected list and restores keyboard focus.
 
 Current drag is a Step gesture. Pin drag changes that Pin. A Section wire uses
-its end quarters for endpoint Pins and its middle for whole-Section translation;
-no additional Timeline node chrome exists. Every gesture snapshots one origin,
-amends it while moving, and checkpoints once on release. Escape or a lost
-pointer restores the origin.
+its end quarters for endpoint Pins and its middle for whole-Section translation.
+A quarter narrows when the projected source midpoint enters it, reserving
+one dot width for each grip where space allows. A clipped end has no grip.
+Preview, drag and Shift-wheel use the same hit test. Every gesture snapshots one origin,
+amends it while moving, and checkpoints once on release. Escape or a
+pointer cancellation restores the origin.
+
+The ruler and Go invert the same pixel. Keep the fractional release coordinate
+for the matching pointer click, since a browser can round the click itself.
+A stationary pointer keeps its screen coordinate across a change of projection.
+A held grip keeps its source Address and the projection captured on press.
+During a Range drag, only the boundary marks on the ruler need updating.
+
+Each drag updates the map and requested Frame immediately. Place the first
+picture, then send at most one new placement every 160 ms while moving.
+When motion stops the pending placement reads the latest candidate.
+Release uses its own coordinate and clears the pending placement. Cancel
+clears it too. Both give the next operation control of the pictures.
 
 ## Traversal Trace and Ghost Traversal
 
@@ -282,6 +356,10 @@ past LIFO ← Current → future LIFO
 ```
 
 `beginGhostRead()` chooses the newest historical occurrence matching Current.
+If Current has no matching occurrence it supplies the pivot between the
+available past and future. Watched passages retain exact boundaries. Inside
+each constant-Weight segment a run stores its first position, stride and
+count. The read supports indexed lookup without allocating every position.
 Past positions remain chronological and are read backward; valid Ripple
 prospects form the newest-first future side. The gesture also freezes Range,
 projection, and effective Step Distance. Reversing changes one index in the same
@@ -359,9 +437,28 @@ and reapplies their current requested rate. Proper-Range wrap rebases the same
 transport, preserves observation, resolves the fixed wish or Textured Effective
 Weight at Range Start, requests that rate, and creates no history.
 
-The centered parent overlay is non-blocking. Only its compact Play/Panorama
-button receives pointer events, leaving native YouTube seek, captions, settings,
-volume, and fullscreen controls reachable while paused or idle.
+While the transport is playing in a visible document, sample before paint.
+The 100 ms poll covers startup, stills, buffering, hidden documents and
+environments without animation frames. It yields to a pending visible frame.
+One Center reading serves the rate policy, Panorama, Cursor and projected
+operator consequences. The reported time remains distinct from
+the intended entry during pre-roll or a wrap. Each running side supplies its
+rate offer and picture from one sample. Reproject the same observation when
+a hover or Weight change redraws the map between ticks. Read again after
+placement and on activation. A reported media clock can lead the image
+actually presented. The display adds no easing to these observations.
+
+One centered Play button reaches the participating players in the same
+synchronous gesture. The surrounding control layer passes every other
+press to Center. Only Center joins the iframe Tab order. Muted projections
+offer Step on their panes.
+
+A rate acknowledgement can precede Play. The previous paused reading
+cannot cancel the three requests or start the Cycle. A side that actually
+advances beyond its allowance waits for Center. Until then the Window
+offers no destination. At rest a Range change can keep a paused picture
+when the source and exact old and new Addresses agree and no placement or
+pause is pending. A nearby keyframe still needs a placement.
 
 ## Panorama Frame and Panorama Cycle
 
@@ -375,9 +472,11 @@ its exact three-point extent. The Panorama controller receives only those source
 Addresses.
 
 `panorama-frame.js` gives each Frame a stable identity and direction. The runtime
-uses opacity-only transitions and coalesces rapid movement; semantic commits do
-not wait for animation. Superseded media callbacks are rejected by current
-placement ownership.
+coalesces rapid arrivals in one directional cue on the header. Semantic
+commits are immediate. A Frame supplies the only destinations for its
+sides. A completed transport resolves that Frame at the arrival even if
+the decoder has yet to acknowledge Pause. The dormant Cycle cannot seek
+to its own offsets on the way there.
 
 During ordinary Panorama playback, Frame ownership yields to Panorama Cycle. The
 conservative default is:
@@ -388,11 +487,59 @@ conservative default is:
 
 At Center `1×`, Tail/Center/Lead therefore request `0.75× / 1× / 1.25×` while
 cycling between 0.25 and 2.5 source seconds. The available settings remain
-wider; saved valid preferences are not replaced. The pure cycling state
-machine clamps against Range, excludes a side without the minimum room from its
-synchronization barrier, reverses only after every operational side arrives,
-and preserves phase through deliberate Freeze/Stretch. Freeze changes no semantic
-state or preference.
+wider. `resolveCycleStep()` finds the nearest symmetric pair usable on both
+legs of the cycle. The confirmed Center rate sets the middle of this pair.
+The difference from Center governs the change in offset per wall second.
+
+A Frame can already hold one or both opening pictures. For example, with
+Context Duration at 0.5 s, each Context edge can coincide with its Inner
+Offset. Each paused side can start in place if its last placement, loaded
+source and clock all agree with the request. Check the clock within one
+microsecond, independently of the wider drift allowance during motion. An
+unconfirmed picture still needs placement. Play reaches each participating
+side in the same gesture either way.
+
+`advanceCycle()` first evaluates the elapsed leg under its own speed and
+bounds. It then clips to the room shared by the operational sides and rebases
+at a turn or parameter change. On a Center stall, account for any last
+motion and pause moving sides at their existing rates. A side that is
+also buffering is stationary. Let its request finish. If it starts while
+Center still waits, its Play event or the next poll holds the picture.
+When Center starts again, the same leg continues from that offset,
+however long it took to resume. If the user presses Freeze then Stretch before the player confirms
+the first rate change, issue the second request anyway. The player may
+still be reporting the outward rates with a change to Center rate pending.
+
+A side with too little room parks. A side waiting for a source, buffering
+or blocked by the player cannot supply a live Step target.
+A new placement needs its directional rate even while it is buffering.
+Once a side has moved past that placement, keep its rate through a
+second wait. On the next moving sample, compare it with the current
+leg. A turn or Freeze may have happened in the meantime.
+If either Center or a side buffers, the side can recover its offset with
+a bounded rate adjustment while the picture keeps playing. A misplaced or crossed
+side may require a new placement. A fresh placement already two source
+seconds behind can justify a longer rate correction on the retry, up to
+four seconds of drift. A crossed Lead can aim ahead by its observed
+shortfall within that limit. Tail can advance only as far as Inner Offset.
+Neither correction changes the Cycle or offers the predicted Address as
+a destination. At a shared closing edge Lead parks at Range End and Tail
+follows the mirror `2 × Center − End` where possible.
+
+The Timeline projects the two observed Step Addresses, each through the
+same map as Cursor. The side clock must be on the correct side of Center
+and within the smaller of 0.28 s and half its target separation. This is
+the same tolerance used to correct drift. It limits what the clock can
+offer while a decoder catches up. The IFrame API gives no timestamp for
+the last picture actually painted. A live Step takes the sampled side Address
+and settles Playback at the Center sampled with it. Retain uses that same
+rule for both sides of a frozen Window. A later clock read can already be
+too close to Lead to permit the Step.
+
+Freeze holds the attained offsets. Stretch resumes in
+the same direction, using half the separation as the shared offset when the
+players disagree slightly. Neither action adds a history entry or changes a
+preference. A frozen Window becomes a Section only through explicit Retain.
 
 Context, Step Distance, Panorama offsets, and Weight have separate owners. Context and
 live Panorama displacement remain source-time geometry. Weight affects only

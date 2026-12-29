@@ -49,6 +49,24 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   return { addresses: seen, read: cursor };
 }
 
+// A recalled encounter and a future proposal obey exactly the same scope.
+// Pointer and minimum-movement tolerances cannot expand a frozen Range.
+{
+  const trace = appendSequenceTraversal(createTraversalTrace(19.98), {
+    points: [19.98, 40, 80.02, 50], cause: "step"
+  }).traversalTrace;
+  const scan = read(trace, 50, {
+    range: { start: 20, end: 80 },
+    futureEntries: [{ address: 80.02 }, { address: 80 }, { address: 19.98 }, { address: 20 }]
+  });
+  assert.deepEqual(walk(trace, scan, "backward").addresses, [40]);
+  assert.deepEqual(walk(trace, scan, "forward").addresses, [80, 20]);
+  const oldest = walk(trace, scan, "backward").read;
+  assert.equal(moveGhostRead(trace, oldest, "backward").reason, "range-blocked");
+  const latest = walk(trace, scan, "forward").read;
+  assert.equal(moveGhostRead(trace, latest, "forward").reason, "stream-end");
+}
+
 // ---------------------------------------------------------------------------
 // Appending
 // ---------------------------------------------------------------------------
@@ -228,7 +246,78 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     "Expanded ground yields finer recall; the same wheel notch covers less source time.");
 }
 
+// Long watches must stay reachable all the way to the last full quantum.
+// Read both extremes and a pivot in the middle without materializing the grid.
+{
+  const end = 12 * 3600 + 0.125;
+  const range = { start: 0, end };
+  const projection = projectionForModel({ duration: end, range });
+  const trace = appendObservedPassages(createTraversalTrace(), {
+    spans: [{ from: 0, to: end }]
+  }).traversalTrace;
+  const scan = read(trace, end, { projection, range, stepDistance: reach(0.25) });
+  assert.equal(scan.positions.length, 172802);
+  assert.equal(scan.index, 172801);
+  assert.deepEqual(walk(trace, scan, "backward", 3).addresses, [43200, 43199.75, 43199.5]);
+  const middle = read(trace, 21600, { projection, range, stepDistance: reach(0.25) });
+  assert.equal(middle.index, 86400);
+  assert.equal(moveGhostRead(trace, middle, "forward").address, 21600.25);
+  assert.equal(moveGhostRead(trace, middle, "backward").address, 21599.75);
+}
+
+// Compare the compact read with a literal Step grid. The two nested 4×
+// Sections put multiple grid points inside one source tolerance. On leaving
+// dense ground the grid must keep the phase set at the watched boundary.
+{
+  const guide = createGuide("passage");
+  for (const [a, b, weighting] of [[7, 32, 4], [12, 19, 4], [15, 23, 1.25], [31, 37, 0.5]]) {
+    createSectionFromTimes(guide, a, b, { weighting });
+  }
+  const range = { start: 3.125, end: 39.875 };
+  const projection = projectionForModel({ duration: 40, range, guide });
+  const stepDistance = { forward: 0.275, backward: 0.25 };
+  for (const sign of [1, -1]) {
+    const first = sign > 0 ? range.start : range.end;
+    const last = sign > 0 ? range.end : range.start;
+    const trace = appendObservedPassages(createTraversalTrace(), {
+      spans: [{ from: sign > 0 ? 0 : 40, to: sign > 0 ? 40 : 0 }]
+    }).traversalTrace;
+    const scan = read(trace, last, { range, projection, stepDistance });
+    const expected = [first];
+    const distance = sign > 0 ? stepDistance.forward : stepDistance.backward;
+    const origin = projection.sourceToTimeline(first);
+    for (let i = 1; i * distance < projection.timelineDistance(first, last); i += 1) {
+      const address = projection.timelineToSource(origin + sign * i * distance);
+      if (Math.abs(address - last) <= 0.04 + 1e-10) break;
+      if (Math.abs(address - expected.at(-1)) > 0.04 + 1e-10) expected.push(address);
+    }
+    expected.push(last);
+    assert.equal(scan.positions.length, expected.length);
+    const actual = walk(trace, scan, "backward", expected.length).addresses;
+    assert.equal(actual.length, expected.length - 1);
+    actual.forEach((address, i) => assert.ok(Math.abs(address - expected.at(-2 - i)) < 1e-9));
+  }
+}
+
 // ---------------------------------------------------------------------------
+// A tiny focused passage beside a large prefix uses its own Step grid.
+// Compression cannot turn a full viewing into just two boundary visits.
+{
+  const guide = createGuide("compressed");
+  for (let i = 0; i < 16; i++) {
+    createSectionFromTimes(guide, 41600 + i, 42400 - i, { weighting: 0.125 });
+  }
+  const range = { start: 41995, end: 42005 };
+  const projection = projectionForModel({ duration: 43200, range, guide, focus: {} });
+  for (const [from, to] of [[range.start, range.end], [range.end, range.start]]) {
+    const trace = appendObservedPassages(createTraversalTrace(), { spans: [{ from, to }] }).traversalTrace;
+    const scan = read(trace, to, { projection, range, stepDistance: reach(projection.viewSpan / 16) });
+    assert.equal(scan.positions.length, 17);
+    assert.equal(scan.positions.at(8).address, 42000);
+    assert.equal(scan.positions.at(1).address, from + (to - from) / 16);
+  }
+}
+
 // The active Range is the world Ghost is in
 // ---------------------------------------------------------------------------
 {
@@ -249,7 +338,11 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   const { addresses } = walk(traversalTrace, ghostRead, "backward");
   assert.deepEqual(addresses, [30, 10],
     "An Address outside the active Range is unavailable, not approximated.");
-  assert.equal(ghostRead.blocked, true, "and the gesture can say why it stopped.");
+  for (const direction of ["backward", "forward"]) {
+    const edge = walk(traversalTrace, ghostRead, direction).read;
+    assert.equal(moveGhostRead(traversalTrace, edge, direction).reason, "stream-end",
+      "A skipped middle occurrence does not obscure either end.");
+  }
 
   // A span is clipped to what the Range still contains.
   let spanning = createTraversalTrace(80);
@@ -266,6 +359,16 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
   const inside = walk(spanning, clipped, "forward");
   assert.equal(inside.addresses.at(-1), 100, "A watched span stops at the edge of the Range.");
   assert.ok(inside.addresses.every(address => address <= 100 + 1e-9));
+  assert.equal(moveGhostRead(spanning, inside.read, "forward").reason, "range-blocked");
+}
+
+{
+  const trace = appendAtomicTraversal(createTraversalTrace(20), { from: 20, to: 30 }).traversalTrace;
+  const anchor = read(trace, 55, { futureEntries: [{ id: "future", address: 90 }] });
+  const past = walk(trace, anchor, "backward");
+  assert.deepEqual(past.addresses, [30, 20]);
+  assert.deepEqual(walk(trace, past.read, "forward").addresses, [30, 55, 90]);
+  assert.equal(trace.records.length, 1, "An Anchor is not traversal evidence.");
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +393,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     projection: neutralProjection,
     stepDistance: reach(5)
   });
-  assert.equal(frozen.positions.some(position => position.address === 90), false,
+  assert.equal([...frozen.positions].some(position => position.address === 90), false,
     "A record appended after the boundary is invisible to the gesture.");
   const { addresses } = walk(grown, frozen, "backward");
   assert.deepEqual(addresses, [20, 10, 0],
@@ -304,7 +407,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     projection: neutralProjection,
     stepDistance: reach(5)
   });
-  assert.equal(unfrozen.positions.some(position => position.address === 90), true);
+  assert.equal([...unfrozen.positions].some(position => position.address === 90), true);
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +436,7 @@ function walk(traversalTrace, ghostRead, direction, limit = 40) {
     futureEntries: futures
   });
   assert.deepEqual(
-    stream.positions.map(position => position.address),
+    Array.from(stream.positions, position => position.address),
     [A, B, C, D, 70, 90],
     "Ripple endpoints are appended after the current Trace without becoming a second reader."
   );

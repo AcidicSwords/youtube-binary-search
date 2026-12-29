@@ -63,7 +63,9 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
 - **Inputs** Current Neighborhood, direction, Effective Projection; Step also
   reads Step Distance
 - **Relation** Refine chooses a projected midpoint; Step advances a projected
-  distance. Shift selects Local Refine or retained-Pin Step traversal.
+  distance. Refine keeps the departure until it reaches or crosses it. Step
+  edits the arrival about that departure. Shift selects Local Refine or
+  retained-Pin Step traversal.
 - **Outputs** Current, Current Neighborhood, Active Span
 - **Allowed mutations** those three Session dimensions and one history entry
 - **Protected non-effects** Range, Guide structure, Weighting, preferences
@@ -78,20 +80,28 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
   the gesture is spatial
 - **Relation** preview freely, then resolve once to the same exact operation used
   by buttons and keys
-- **Outputs** Current, Pin, Section endpoint, or whole Section displacement
+- **Outputs** Current, Range boundary, Pin, Section endpoint, or whole Section
+  displacement. The held map and Frame read the same candidate. Release
+  accepts the last displacement once. Cancel restores the opening pictures.
 - **Allowed mutations** only the acquired object and linked canonical relations
 - **Protected non-effects** unrelated Guide objects, playback policy, Weighting
 - **Proofs** `nudge-tests.mjs`, `interaction-smoke.mjs`,
-  `transaction-integrity-smoke.mjs`
+  `transaction-integrity-smoke.mjs`, `timeline-render-smoke.mjs`,
+  `transport-coherence-smoke.mjs`
 
 ## Focus
 
 - **Owner** `session.js`; viewport derivation in `timeline-projection.js`
-- **Inputs** Current or positive Active Span
-- **Relation** choose the visible source extent without defining another map
-- **Outputs** Focus state and viewport projection
-- **Allowed mutations** Focus and one semantic-history entry
-- **Protected non-effects** Range, Source Time, Guide, Weighting, prospect identity
+- **Inputs** acquired Timeline Section or positive Active Span, Range, Current,
+  Effective Projection
+- **Relation** save the previous Range, install the extent as Range and viewport,
+  and reopen the Current Neighborhood within it. Keep Current when inside.
+  Unfocus restores the saved Range and keeps Current within its bounds.
+- **Outputs** Focus, Range, Current Neighborhood and the corresponding viewport
+- **Allowed mutations** those dimensions, any Active Span falling outside the
+  new Range, and one semantic-history entry
+- **Protected non-effects** source duration and order, Guide, Weighting,
+  Weight relaxation, prospect identity
 - **Proofs** `focus-viewport-tests.mjs`, `system-coherence-tests.mjs`
 
 ## Carry
@@ -126,7 +136,10 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
 - **Relation** resolve observation policy and rate policy atomically. Fixed Shift
   is Center-only. Textured Shift reads Effective Weight and retains Panorama only
   when a complete symmetric side-rate triplet exists.
-- **Outputs** one coherent Playback transport and authoritative observed rate
+- **Outputs** one Playback transport. Sample Center before paint during
+  visible playback. The rate policy, Panorama, Cursor and projected operator
+  targets share that sample. A redraw between samples uses the same
+  observation. Activation or a new seek can require a fresh sample.
 - **Allowed mutations** transport and environmental player request
 - **Protected non-effects** Current until observation settles, Active Span,
   Guide, Weighting, semantic history
@@ -138,9 +151,11 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
 - **Owner** `panorama.js`; pure cycle in `panorama-geometry.js`
 - **Inputs** Center observation, available symmetric rates, Inner/Outer Offsets,
   Side Rate Step, Range
-- **Relation** present Tail–Center–Lead as one coordinated observation. Freeze
-  stops at attained offsets; Stretch resumes from them.
-- **Outputs** Panorama Cycle, panes, and a stable Panorama Window when frozen
+- **Relation** both offsets open or close by the same Side Rate Step per
+  second of running wall time. Resolve elapsed motion before a turn or change
+  to the shared bounds. Freeze holds the offsets. Stretch resumes from them.
+- **Outputs** Panorama Cycle, panes, and the Panorama Window between the
+  two currently available Step destinations. Freeze makes it retainable.
 - **Allowed mutations** Panorama runtime state; an explicit Retain may create an
   ordinary Section from a frozen positive Window
 - **Protected non-effects** Current, projection, Weightings, history, Trace

@@ -9,26 +9,20 @@
 // the projection, and nothing is traversable until the reader retains it as a
 // Pin or a Section. This module is pure — no DOM, no I/O, no Session.
 
+import { parseAddress } from "./format.js";
+
 // A chapter list is a contiguous partition, so every Chapter owns an extent: it
 // runs from its own Address to the next one's, and the last runs to the end of
 // the source. That is what lets a Chapter behave exactly like a Section row under
 // the Guide's existing composition rule rather than needing a grammar of its
 // own.
-const TIMESTAMP = /(?:^|[\s([\-–—|])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])/;
+const TIMESTAMP = /(?:^|[\s([\-–—|])((?:\d+:)?\d+:\d{2}(?:\.\d+)?)(?![\d:]|\.\d)/;
 
 // Separators a description conventionally puts between a timestamp and a title.
 const LEADING_SEPARATORS = /^[\s\-–—|:.)\]}·•>]+/;
 
 export function parseTimestamp(text) {
-  if (typeof text !== "string") return null;
-  const parts = text.split(":");
-  if (parts.length < 2 || parts.length > 3) return null;
-  const numbers = parts.map(part => Number(part));
-  if (numbers.some(value => !Number.isInteger(value) || value < 0)) return null;
-  const [seconds, minutes, hours = 0] = numbers.reverse();
-  if (seconds > 59) return null;
-  if (parts.length === 3 && minutes > 59) return null;
-  return hours * 3600 + minutes * 60 + seconds;
+  return typeof text === "string" && text.includes(":") ? parseAddress(text) : null;
 }
 
 // Real descriptions carry links, sponsor blocks and social handles between the
@@ -58,7 +52,7 @@ export function parseChapters(text, { duration = 0 } = {}) {
   const unique = [];
   for (const entry of found) {
     const previous = unique.at(-1);
-    if (previous && Math.abs(previous.time - entry.time) < 0.001) continue;
+    if (previous?.time === entry.time) continue;
     unique.push(entry);
   }
 

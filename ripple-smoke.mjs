@@ -52,6 +52,34 @@ const releaseGhost = async () => {
   await flush(3);
 };
 
+// An observation has no standing as a navigation. Even when the incoming
+// command cannot move, the next idle poll must not promote its Cursor to Go.
+for (const key of ["q", "a", "A", "s", "z", "c"]) {
+  await shiftClickTimeline(750);
+  assert.equal(center.currentTime, 72.5);
+  const event = { key, code: "Key" + key.toUpperCase(), shiftKey: key === "A" };
+  dispatchDocument("keydown", event);
+  dispatchDocument("keyup", event);
+  await flush();
+  assert.equal(center.currentTime, 0, key + " must return the displaced player to Current.");
+  await poll();
+  assert.equal(currentText(), acceptedCurrent);
+  assert.equal(byId.get("return-meta").textContent, historyBefore);
+}
+await env.delay(320);
+await poll();
+assert.equal(currentText(), acceptedCurrent);
+assert.equal(byId.get("return-meta").textContent, historyBefore);
+
+// A backward scrub left the observed window before its End. It must not
+// manufacture a pair of prospects (the empty Ghost read below checks this).
+await shiftClickTimeline(600);
+center.currentTime = 20;
+await poll();
+await flush();
+assert.equal(center.currentTime, 0);
+assert.equal(center.state, 2);
+
 await shiftClickTimeline(980);
 
 assert.equal(currentText(), acceptedCurrent,
@@ -76,7 +104,7 @@ assert.equal(byId.get("timeline").children.length, timelineChildren,
   "Ripple creates no dynamic Timeline children.");
 assert.equal(byId.get("cursor-marker").hidden, false,
   "Ripple observation projects the ordinary Cursor onto the Timeline.");
-assert.equal(byId.get("cursor-time").textContent, "1:35.5");
+assert.equal(byId.get("cursor-time").textContent, "1:35.50");
 
 await poll();
 await flush(2);
@@ -210,5 +238,62 @@ assert.equal(currentText(), currentBeforeCancel);
 assert.equal(center.state, 2);
 assert.match(byId.get("status").textContent, /Ripple cancelled/);
 assert.equal(byId.get("timeline").children.length, timelineChildren);
+
+// Editing Duration retargets the observation we are hearing, not the
+// Current we left behind. Completion must publish exactly the revised pair.
+await shiftClickTimeline(400);
+const plays = center.commands.filter(([op]) => op === "play").length;
+byId.get("context-duration").value = "2";
+byId.get("context-duration").dispatch("change");
+await flush();
+assert.equal(center.currentTime, 39);
+assert.equal(center.commands.filter(([op]) => op === "play").length, plays);
+await poll();
+assert.equal(tail.currentTime, 39);
+assert.equal(lead.currentTime, 41);
+// Leave the API reporting PLAYING until the requested Pause arrives.
+const pause = center.pauseVideo;
+const tailBefore = tail.commands.length;
+const leadBefore = lead.commands.length;
+center.pauseVideo = () => {};
+center.currentTime = 41;
+await poll();
+assert.equal(byId.get("panorama-transport-state").textContent, "Context Frame");
+assert.deepEqual(tail.commands.slice(tailBefore).filter(([op]) => op === "place"), [["place", 76.5]]);
+assert.deepEqual(lead.commands.slice(leadBefore).filter(([op]) => op === "place"), [["place", 78.5]],
+  "Ripple returns directly to the window at Current, without cycling through a stale Offset.");
+center.pauseVideo = pause;
+center.pauseVideo();
+await flush();
+assert.equal(currentText(), currentBeforeCancel);
+assert.equal(center.currentTime, 77.5);
+assert.match(byId.get("status").textContent, /Future endpoints are 0:39 and 0:41/);
+
+await beginGhost("forward");
+assert.equal(currentText(), "Ghost Candidate 0:41");
+const duration = byId.get("context-duration");
+duration.value = "4";
+duration.dispatch("change");
+await flush();
+assert.equal(center.currentTime, 39, "A Duration change also follows the held Ghost Candidate.");
+await moveGhost("forward");
+assert.equal(currentText(), "Ghost Candidate 0:39");
+dispatchDocument("keydown", { key: "Escape", code: "Escape" });
+await releaseGhost();
+assert.equal(currentText(), currentBeforeCancel);
+
+// A running clock, even without its PLAYING message, confirms the
+// observation. A later poll at End publishes the same two prospects.
+const notify = center.emitState;
+center.emitState = () => {};
+await shiftClickTimeline(500);
+center.emitState = notify;
+assert.equal(center.currentTime, 48);
+await poll();
+center.currentTime = 52;
+await poll();
+await flush(3);
+assert.match(byId.get("status").textContent, /Future endpoints are 0:48 and 0:52/);
+assert.equal(currentText(), currentBeforeCancel);
 
 console.log("Ripple smoke passed: ordinary Cursor with no Ripple-specific Timeline object, shared Context, completion-owned newest-first futures, one bidirectional Ghost stream, canonical future settlement, repeated reversal, cancellation, and Current/history non-effects.");

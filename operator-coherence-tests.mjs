@@ -371,6 +371,13 @@ assert.equal(
   nextPin(emptyGuide, 50, { start: 10, end: 90 }).stopKind,
   "range-boundary"
 );
+// A real Pin near the boundary may be too close to Step to. The boundary
+// remains a resolvable stop until a Pin owns its exact Address.
+const near = createGuide("near");
+ensurePin(near, 10.02);
+ensurePin(near, 89.98);
+assert.equal(previousPin(near, 10.05, { start: 10, end: 90 }).t, 10);
+assert.equal(nextPin(near, 89.95, { start: 10, end: 90 }).t, 90);
 const realEnd = ensurePin(emptyGuide, 90, { label: "Actual End" }).pin;
 assert.equal(nextPin(emptyGuide, 50, { start: 10, end: 90 }).id, realEnd.id);
 

@@ -175,8 +175,8 @@ const close = (actual, expected, tolerance = 1e-9) => {
   // The bounded, scrollable lane band must never reuse a lane by modulo; every
   // Section keeps its own reachable control even under dense overlap.
   assert.doesNotMatch(view, /lane % TIMELINE_SECTION_MAX_LANES/);
-  assert.match(app, /elements\["full-video-range"\]\.addEventListener\("click", \(\) => \{\n  if \(rejectFocusedRangeBoundaryEdit\(\)\) return;/);
-  assert.match(view, /elements\["full-video-range"\]\.disabled = interactionLocked\n      \|\| focusOwnsBoundaries/);
+  assert.match(app, /elements\["full-video-range"\]\.addEventListener\("click", \(\) => \{\s+if \(rejectFocusedRangeBoundaryEdit\(\)\) return;/);
+  assert.match(view, /setDisabled\("full-video-range", interactionLocked\s+\|\| focusOwnsBoundaries/);
   assert.match(styles, /\.guide-group-block/);
 }
 

@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-This document specifies Video Cartography package release **9.1.2**. `package.json` is the release-version authority; the final implementation and its release gates are executable proofs of this specification. A contradiction among code, tests, interface text, and this document is a defect, not an alternative product generation.
+This document specifies Video Cartography package release **9.2.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
 
 The objective is a stable video-comprehension instrument, not an editing suite or framework. Completion preserves these laws:
 
@@ -88,7 +88,9 @@ Range.start ≤ Current ≤ Range.end
 Range.start < Range.end, except the empty unloaded state
 ```
 
-An interface may clip a pointer candidate as it meets a physical boundary. Exact numeric input does not reinterpret the entered value.
+An interface may clip a pointer candidate as it meets a physical boundary. An exact Guide edit accepts the entered Address or refuses it.
+
+The 0.04 s threshold applies to resolvable motion and minimum extents in Source Time. Test a Step or Refine destination **after** inverting the projection. Range membership, Pin identity, and the boundaries of adjacent Weight contributions stay exact. Floating-point roundoff on a round trip may be reconciled at the boundary.
 
 ### 3.2 Range, Current Neighborhood, Current, and Cursor
 
@@ -119,14 +121,20 @@ It stores:
 
 It does not store a persistent path, visited-address ledger, exclusion tree, or object set. Composition resolves to the same two-bound representation.
 
-Plain Refine and consecutive Step operations retain an established anchor while that anchor remains outside the newly traversed path. When a reversal reaches or passes the retained departure, the complete Current-to-target movement becomes the new residue; the old departure cannot be reused to erase part of the movement.
+Refine and Step answer different questions about departure.
 
-A pending Step sequence may transiently record `visitedMinimum` and `visitedMaximum`. At settlement:
+- Plain Refine keeps the departure while it lies outside the movement from Current to target. A reversal reaching or crossing it draws the complete immediate movement. Local Refine always draws that movement.
+- Step edits the arrival about a fixed departure. It can shorten the Active Span to zero and extend it on the other side. A pending gesture keeps the original departure across repeats and reversals. Once an empty span settles, the next Step begins at Current.
 
-- one sequence creates one Undo transaction;
-- net forward or backward displacement receives the corresponding Step label;
-- a return to departure with positive visited extent is **Step Reversal** and retains that visited envelope with a deterministic active side;
-- the transient envelope is then discarded.
+A pending Step sequence keeps `visitedMinimum` and `visitedMaximum`. After each
+move the displayed Active Span and history label show what stopping here
+would keep. Another repeat measures from the original frame and anchor.
+Between taps, the preview uses the same frame, anchor and visited extent.
+It can show a destination with no Active Span when Step reaches the anchor.
+Each settled sequence creates one Undo transaction. The net direction
+determines the Step label. A return to departure with positive visited extent
+is **Step Reversal**. It retains that extent with a deterministic active side.
+Settlement then discards the transient envelope.
 
 Reopen restores excluded discrimination alternatives. Undo restores prior canonical state. Release clears the active residue. None requires a new persistent path type.
 
@@ -148,13 +156,17 @@ The canonical Weight ladder is:
 1.25×, 1.5×, 1.75×, 2×, 4×
 ```
 
+Each segment owns its Start up to, but excluding, its End. The last segment includes the final Address. Even a gap or overlap shorter than a Step receives its own contribution.
+
 Overlaps compose by multiplication. Their logarithms add, so composition is order-independent and requires no Section priority. `1×` contributes identity.
 
-Timeline extent is spatial, not temporal duration. A Section with source duration `d` under one isolated Weight `w` receives `w × d` Timeline units. Playback duration remains `d`.
+Measure local displacements by integrating between the two Addresses. Invert from the same origin. This preserves a small Focus even when the absolute coordinates of its edges would round to the same number.
+
+Timeline extent measures map distance. A Section with source duration `d` under one isolated Weight `w` receives `w × d` Timeline units. Playback duration remains `d`.
 
 ### 3.5 Focus and viewport
 
-Focus installs an acquired Section or Active Span as Range and saves the containing Range for Unfocus. The focused extent also becomes the viewport, so it fills the drawn Timeline at every Weight.
+Focus installs an acquired Section or Active Span as Range and saves the previous Range for Unfocus. The focused extent also becomes the viewport, so it fills the drawn Timeline at every Weight.
 
 Viewport changes presentation only. It cannot alter source↔Timeline conversion, Step, Refine, Reach, Weight, or Weight relaxation. Spatial Range-boundary edits that would change the world defining Focus are refused with a reason. Exact editing of a focused retained Section may rebase that Focus through the Guide’s canonical operation.
 
@@ -264,7 +276,10 @@ Weightings independently.
 - Hue states sign; log-magnitude states peak strength; source span diffuses the influence; each contribution fades beyond its bounds.
 - Overlap composes in log space, matching multiplicative geometry.
 - Source-Time Grid lines begin at uniform Source-Time increments and are
-  projected through the exact map. Their screen spacing is metric evidence.
+  projected through the exact map. Their settled spacing is metric evidence.
+  When spacing changes, each moving line represents the same source instant
+  throughout its motion. The ruler and all actions use the new projection
+  immediately. This animation has no transport or history effect.
 
 With complete-map relaxation, segments are identity, Source-Time Grid lines are
 evenly spaced, no compression or expansion class is present, and no colored
@@ -343,9 +358,15 @@ Reach may be:
 - fixed directional Timeline units, linked by the interface for symmetric ordinary use; or
 - adaptive `1/32`, `1/16`, or `1/8` of the active Range’s effective Timeline width.
 
-Adaptive Reach recomputes when Range, Weight, activity, or bypass changes. Fixed Reach does not.
+Adaptive Reach recomputes when Range, Weight, participation, or Weight relaxation changes. The manual limits of 0.25 to 300 Timeline units apply only to a fixed setting. The source displacement threshold applies in both modes.
 
-Pressed, held, repeated, and quickly tapped routes use one Step gesture owner. Current and physical players move immediately; history and automatic Context settle once. A reversal retains the transient visited envelope as specified in §3.3.
+Pressed, held, repeated, and quickly tapped routes use one Step gesture owner.
+A mouse or key press acts immediately. A touch acts on release or after a
+stationary 250 ms hold. For all three, the first repeat after pressing is at
+250 ms for mouse or keyboard and 350 ms for touch. The 100 ms cadence counts
+from the start of each repeat, including its rendering work. A delayed timer
+runs one Step. History and automatic Context settle once. A reversal retains
+the transient visited envelope as specified in §3.3.
 
 Shifted Step traverses to the previous or next visible Pin stop or synthetic Range boundary. It uses Step’s same Active Span and endpoint-frame law; it is not a separate Go operation.
 
@@ -393,13 +414,13 @@ Before retention the source object is always called an Active Span. Section name
 
 ### 5.9 Focus / Unfocus
 
-Focus chooses an acquired Timeline Section when available, otherwise a positive Active Span. It installs that extent as Range and viewport and stores the containing Range. Current remains if already inside; otherwise it moves to an effective spatial midpoint. Focus changes neither Weight nor weight relaxation.
+An acquired Timeline Section supplies Focus when it still matches the Active Span or when there is no Active Span. A different positive Active Span supplies its own Focus. Coincidence alone cannot acquire a Section. Focus saves the previous Range and installs the chosen extent as Range and viewport. Current remains if already inside. Otherwise it moves to the projected midpoint. Focus changes neither Weight nor weight relaxation.
 
-Unfocus restores the containing Range and a valid Current. Focused spatial boundary edits that cannot be represented truthfully are refused rather than approximated.
+Unfocus restores the saved Range and keeps Current within it. Both operations reopen the Current Neighborhood across the resulting Range and discard any Active Span that no longer fits. Focused spatial boundary edits that cannot be represented truthfully are refused rather than approximated.
 
 ### 5.10 Go
 
-Go commits an exact known source Address, seeds movement-scale Current Neighborhood, and leaves the positive departure-to-arrival residue. Bare Timeline ground performs Go only within Range and clears the Timeline Selection first. Pin activation performs the same canonical movement while acquiring that Pin.
+Go commits an exact known source Address, seeds movement-scale Current Neighborhood, and leaves the positive departure-to-arrival residue. Bare Timeline ground performs Go within Range. Plain Go releases Timeline Selection. Alt+Go keeps it for Carry. Pin activation performs the same canonical movement while acquiring that Pin.
 
 A Guide destination outside a focused Range may leave Focus or open Full Video as part of one reported transaction so the exact retained Address becomes admissible. Go to the existing Current is a no-op; Reopen is the explicit way to discard local scale at the same Current.
 
@@ -438,8 +459,7 @@ No channel may erase another state’s meaning.
 | Current marker | no generic Go | preview candidate, commit one Step |
 | single Pin | acquire exact Pin and move Current | move that Pin |
 | Pin cluster | open a vertical, wheel-scrollable exact-choice menu | drag the chosen Pin from its menu row |
-| Section wire end region | acquire the Section endpoint relation | move that endpoint Pin |
-| Section wire middle | make the Section the Active Span and center Current spatially | translate its two endpoint Pins |
+| Section wire | acquire the Section, make it the Active Span and center Current spatially | move a Pin at either end or translate both Pins from the middle |
 | Range boundary | keyboard or pointer acquisition | change Range when Focus permits |
 
 Section wire roles come from its end regions and middle. The Timeline does not draw redundant Start/midpoint/End node controls.
@@ -456,7 +476,13 @@ Pin and Section manipulation previews through the Panorama. A Pin uses its Step 
 
 ### Current drag and Nudge as Step
 
-Dragging Current is Step, not Go. Pointer movement changes only a candidate and Panorama preview; Session Current remains at departure until commit. Release converts the source candidate into an equivalent effective Timeline distance and commits one Step gesture. A stationary press is a no-op. Cancellation restores the origin.
+Dragging Current previews a Step while Session Current stays at departure.
+Release commits one Step to the source candidate. A stationary press,
+a return within the movement threshold, or cancellation restores the origin.
+A drag, a Nudge or a side picture already supplies an Address. Step keeps
+that Address exactly and measures the displacement on the captured map
+for the Neighborhood. A directional Step specified by distance uses the
+inverse map to find its arrival.
 
 This law preserves the established residue: moving Current extends or shortens the same traversal instead of inventing a fresh neighborhood around the landing point. Bare Timeline Go is the distinct route for that goal.
 
@@ -466,8 +492,15 @@ Nudge is one source-time operation reached by Timeline wheel, off-map wheel, key
 
 The target rule is:
 
-- over Timeline, the exact Pin or Section under the pointer; bare map targets Current;
-- elsewhere outside form controls, the Timeline Selection; absent one, Current.
+- a Pin, a named Pin in a cluster menu or the end grip of a wire targets that Pin
+- the body of a wire targets the Section
+- an unresolved cluster has no single target
+- bare Timeline targets Current
+- elsewhere outside form controls, the Timeline Selection or, absent one, Current
+
+Within a wheel gesture the first quantum holds its Timeline target at the
+pointer’s position. Movement of the object alone cannot change the target.
+Moving the pointer or beginning a new gesture resolves the target again.
 
 Shift-wheel selects the dominant of `deltaX` and `deltaY`. Wheel right or up moves forward; left or down moves backward. High-resolution deltas accumulate until the quantum threshold is crossed, and one event may produce multiple quanta. Browser default is prevented only after a valid target is acquired.
 
@@ -557,16 +590,21 @@ Tail 0.75× | Center 1× | Lead 1.25×
 
 Wider offsets and stronger supported symmetric pairs remain selectable. Existing saved preferences remain unchanged. Valid legacy side settings migrate to one bounded symmetric relation.
 
-The rate value is fractional spread around Center:
+For confirmed Center rate `c` and Side Rate Step `s` the outward rates are
 
 ```text
-outward Tail = Center × (1 - rate)
-outward Lead = Center × (1 + rate)
+Tail = c − s      Center = c      Lead = c + s
 ```
 
-During contraction the side roles exchange. A side reaching a boundary first follows Center at Center rate while preserving the attained offset. When every operational side reaches the same boundary, the phase reverses. A collapsed, hidden, unavailable, or Range-clipped side is excluded from this synchronization barrier. If a side has less room than Inner Offset, the minimum is not reduced; the side is parked within available room and does not cycle.
+The roles exchange on contraction. Each side must be able to take **both** rates. Of the symmetric pairs available on the participating players, choose the step nearest the preference, taking the smaller step on a tie. Keep the preference intact. If the known Center ladder has no pair, Center continues alone. A provisional single rate leaves the offer unknown. If a participating decoder cannot match the shared request, its picture follows the nearest usable rate with placement as needed. Show only the rates actually observed.
 
-Freeze Panorama preserves attained offsets, clears waiting state, and places frozen sides at Center rate without rewriting the configured bounds or phase direction. Stretch Panorama continues from that exact relation. Freeze and Cycle phase create no Session checkpoint.
+One second of wall time opens or closes the offset by `s` source seconds. At the defaults, the journey from 0.25 s to 2.5 s takes 9 s each way. The operational sides share the smaller available Outer Offset. A side with too little room to cycle parks within Range. Hidden, collapsed and unavailable sides do not hold up the other side.
+
+A turn, change of speed or moving Range edge first resolves elapsed time under the previous bounds and speed. Only subsequent motion uses the new bounds and speed. A Center stall suspends that clock. The last motion into the stall counts. The first running observation resumes from there even if no poll occurred during the wait. A side that buffers rejoins the ongoing Cycle. The players follow this relation. A pending, blocked or misplaced side cannot supply a Step destination.
+
+When both sides offer a live Step, the Panorama Window spans their observed Addresses. Each boundary uses the Effective Projection independently. Equal offsets in Source Time need not occupy equal distances on the Timeline.
+
+Freeze Panorama preserves attained offsets, clears waiting state, and places frozen sides at Center rate without rewriting the configured bounds or phase direction. A frozen Window can be retained as a Section. Retain samples both destinations again against one Center. If a destination has been lost, it creates nothing. Stretch Panorama continues the Cycle from the held separation and withdraws that Retain choice. Freeze and Cycle phase create no Session checkpoint.
 
 Panorama runtime suspends while Context, pending Step, direct manipulation, or an incompatible Playback policy/actual rate owns observation. Stale side-player events cannot revive a hidden, collapsed, unavailable, or superseded side.
 
@@ -575,6 +613,10 @@ Panorama runtime suspends while Context, pending Step, direct manipulation, or a
 ### 8.1 Context transport
 
 Context is transient source-contiguous Center observation around a semantic anchor. It plays at `1×` from its clipped start toward its clipped end, leaves Current unchanged, and keeps the Context Panorama Frame stable. A following semantic command may replace it without creating an intermediate history entry.
+
+Changing Context Duration during observation keeps its anchor. For Ripple this is the Ripple Observation Address. For a held Ghost scan it is the Candidate. Only the replacement window can complete. Off ends the observation.
+
+Context follows the same navigation when the page is scrolled. Hiding the document ends observation.
 
 Context duration and Panorama offsets are independent. Similar numeric displacement does not create shared state ownership.
 
@@ -654,17 +696,26 @@ Fixed wishes resolve against positive offered rates in logarithmic distance, bec
 Textured Playback requests:
 
 ```text
-wish = 1 - 0.25 × log₂(effective Weight at Current)
+wish = 1 - 0.25 × log₂(effective Weight at Cursor)
 ```
 
 The media adapter’s offered rates provide the real bounds. Textured Playback is
 the sole playback mode that reads effective projection Weight. Its Panorama
-remains eligible wherever the offered ladder supplies the adjacent Tail/Center/
-Lead rate triplet; at ladder ends Center continues alone.
+remains eligible while the players support a symmetric Tail/Center/Lead rate
+triplet. At ladder ends Center continues alone.
 
 ### 8.4 Retry, wrap, and settlement
 
-Retry preserves the active observation and rate policies, re-resolves the current offer, and does not reset to `1×`.
+Retry preserves the active observation and rate policies and re-resolves the
+current offer. Each pass gets one retry if the decoder misses its entry.
+An unconfirmed Context contributes no Ripple endpoints.
+
+YouTube can return a preceding keyframe for a requested Address. At rest,
+Cursor can show this displacement. Waiting on the same frame creates no
+Native Go. During Playback, frames before entry and a stale End from a
+preceding lap contribute no watched passage. While a wrap awaits its first
+sample, Range Start supplies the next operator, rate and Panorama relation.
+Pause before the first Play confirmation cancels that request.
 
 A proper-Range wrap:
 
@@ -705,7 +756,9 @@ Backward and forward move a single cursor through that stream. Reversing is
 fluid across the historical/future boundary and never switches reader, action,
 or presentation. Trace directions may move either way through source time.
 Watched passages are subdivided by the frozen Step law, so expanded ground
-yields finer recall while watched boundaries stay exact. An Address the active
+yields finer recall while watched boundaries stay exact. A long passage keeps
+its full reach. The frozen read stores runs of positions on each constant-Weight
+segment and resolves a requested position as needed. An Address the active
 Range excludes is unavailable rather than clamped, and Ghost never leaves
 Focus, widens Range, or opens Full Video.
 
@@ -731,7 +784,7 @@ and the prospect unchanged.
 
 ### 8.5 Native-player accessibility
 
-The container over Center is non-blocking. Only the centered parent-owned Play/Panorama control accepts pointer events; the rest of the overlay does not. Native seek, captions, settings, volume, quality, and fullscreen controls remain pointer-accessible while paused, idle, or playing.
+A single Play button occupies the middle of Center at rest. It starts the participating phases in the same gesture and yields the picture once Playback is running. Native seek, captions, settings, volume, quality and fullscreen controls remain accessible.
 
 Keyboard focus on a button, form control, menu item, slider, or other native Space owner keeps its native activation. Reader-background `Space` remains the universal playback toggle.
 
@@ -811,7 +864,7 @@ A stale state, duration, or CUED event from source A cannot initialize source B.
 
 ### 10.2 One source-transition boundary
 
-Before chaptering a new identity, one boundary resolves every old-source owner:
+The source transition boundary resolves each owner before preparing the new video.
 
 - settle or cancel the active Step sequence according to its existing law;
 - settle Nudge before its timer can checkpoint;
@@ -824,7 +877,7 @@ Before chaptering a new identity, one boundary resolves every old-source owner:
 - persist safe settled Guide changes;
 - clear Chapters, Timeline selection, Guide Selection, aligned Pins, Shift layers, direct preview, Panorama runtime, and weight relaxation;
 - reset source identity, Session, transport, offers, and physical side sources;
-- only then chapter the new source.
+- only then ask the adapter to prepare the new source.
 
 Player error and ordinary source replacement use the same boundary. No old Address, retained ID, timer, transport, preview, or history entry may reach the new Session.
 

@@ -18,6 +18,7 @@ import {
   EPSILON,
   clamp,
   contains,
+  sameAddress,
   getTargets,
   refineBlockReason
 } from "./range-geometry.js";
@@ -29,6 +30,8 @@ import {
   pinIsVisible,
   canLinkPins,
   resolveSection,
+  selectedSectionForSpan,
+  selectedPinExtent,
   orderedPins,
   previousPin,
   nextPin,
@@ -57,7 +60,8 @@ import {
   assignGuideSectionGroup,
   refine as refineSession,
   localRefine as localRefineSession,
-  step as stepSession,
+  beginStepSequence,
+  stepInSequence,
   stepToPin as stepToPinSession,
   setStepDistance as setSessionStepDistance,
   normalizeStepDistance,
@@ -98,11 +102,11 @@ import {
   idleTransport,
   isTransportActive,
   transportPanoramaRange,
+  playbackPosition,
   deriveContextWindow,
   isProperRange,
   createContextTransport,
   createPlaybackTransport,
-  derivePlaybackPolicy,
   fixedRatePolicy,
   texturedRatePolicy,
   resolveOfferedRate,
@@ -134,12 +138,13 @@ import {
 } from "./panorama-frame.js";
 import {
   DEFAULT_STEP_GESTURE_TIMING,
+  beginPress,
   bindStepPress,
   createStepGestureController
 } from "./step-gesture.js";
 import { parseChapters, chapterTitle } from "./chapters.js";
-import { sectionDisplayName, formatRate } from "./format.js";
-import { createView } from "./view.js";
+import { sectionDisplayName, formatClock, formatRate, parseAddress } from "./format.js";
+import { createView, presentationModel, STEP_LIMIT_MESSAGE } from "./view.js";
 
 const STORAGE_V9_PREFIX = "binary-youtube-reader:v9:";
 // Where a stored Guide that could not be read is kept, so a save cannot be the
@@ -155,14 +160,17 @@ const STORAGE_V2_PREFIX = "binary-youtube-reader:v2:";
 const STORAGE_V1_PREFIX = "binary-youtube-reader:v1:";
 const PREFERENCES_KEY = "binary-youtube-reader:preferences:v1";
 const POLL_MS = 100;
+const DRAG_FRAME_MS = 160;
 const STEP_TAP_SETTLE_MS = DEFAULT_STEP_GESTURE_TIMING.tapSettleMs;
 const STEP_PRESETS = [0.25, 0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120, 300];
 const STEP_FRACTIONS = [1 / 32, 1 / 16, 1 / 8];
 const NATIVE_GO_SETTLE_MS = 220;
 const TRANSPORT_START_GRACE_MS = 1600;
 const METADATA_GRACE_MS = 4000;
-const METADATA_RETRY_MS = 150;
 const PROGRAMMATIC_PLACEMENT_GRACE_MS = 2000;
+// YouTube describes a landing on the preceding keyframe, usually within
+// about two seconds. This is an attribution bound, never a map tolerance.
+const KEYFRAME_LEAD_SECONDS = 2;
 const NATIVE_POSITION_TOLERANCE_SECONDS = 0.25;
 const MAX_CONTEXT_DURATION = 300;
 // Bounds for the stored Shift rate. They bound the wish, not the offer: what is
@@ -180,7 +188,7 @@ const PIN_SNAP_ARM_MS = 450;
 // started from and move nothing. 1/24 s is the smallest frame-like increment
 // that clears EPSILON.
 const DEFAULT_NUDGE_DISTANCE = 1 / 24;
-const MIN_NUDGE_DISTANCE = EPSILON * 1.02;
+const MIN_NUDGE_DISTANCE = 0.041;
 const MAX_NUDGE_DISTANCE = 10;
 const NUDGE_WHEEL_THRESHOLD = 24;
 const NUDGE_GESTURE_SETTLE_MS = 420;
@@ -265,7 +273,7 @@ function readPreferences() {
       ),
       playbackRate: normalizePlaybackRate(value?.playbackRate),
       texturedPlaybackEnabled: value?.texturedPlaybackEnabled === true || value?.dynamicPlaybackRate === true,
-      panoramaEnabled: (value?.panoramaEnabled ?? value?.stepFieldEnabled) !== false, // lexicon-allow: v8 preference back-compat
+      panoramaEnabled: (value?.panoramaEnabled ?? value?.stepFieldEnabled ?? true) !== false, // lexicon-allow: v8 preference back-compat
       tailVisible: value?.tailVisible !== false,
       leadVisible: value?.leadVisible !== false
     };
@@ -290,6 +298,7 @@ const state = {
   session: createSession({ stepDistance: preferences.stepDistance }),
   playerReady: false,
   videoLoaded: false,
+  metadataWait: null,
   videoId: null,
   guideRecovery: null,
   playerState: YOUTUBE_STATE.UNSTARTED,
@@ -305,8 +314,6 @@ const state = {
   tailVisible: preferences.tailVisible,
   leadVisible: preferences.leadVisible,
   dragHandle: null,
-  rangeDragOrigin: null,
-  rangeDragProjection: null,
   guideTab: "sections",
   // Offered candidates. Never persisted, never projected, never traversed --
   // a Chapter is structure only once the reader retains it.
@@ -314,10 +321,9 @@ const state = {
   // Whether the offered Chapters are drawn on the map. A drawing only: it changes
   // what is visible and nothing about what any operator can reach.
   chaptersShownOnTimeline: false,
-  guideOpen: false,
-  railMode: "guide",
+  railMode: "auto",
   compactGuide: null,
-  guideReturnFocus: null,
+  railReturnFocus: null,
   nativeGo: null,
   programmaticPlacement: null,
   guideDialog: null,
@@ -328,14 +334,14 @@ const state = {
   guideSelection: null,
   selectedPinIds: [],
   guideDrag: null,
-  guideClickSuppressed: false,
+  suppressDragClick: false,
   carryModifier: false,
-  // Each surface owns its own one-shot Shift layer. They may coexist and only
-  // the owner whose latch supplied a modified action can consume its latch.
   // One transient, source-scoped weight relaxation. It changes the effective
   // projection used by every spatial consumer without editing or persisting
   // Weight. A new source always clears it.
   weightRelaxation: null,
+  // Each surface owns its own one-shot Shift layer. They may coexist and only
+  // the owner whose latch supplied a modified action can consume its latch.
   shiftLayers: { matrix: false, guide: false },
   shiftKeyHeld: false,
   panorama: null,
@@ -365,9 +371,6 @@ const state = {
   // The loaded source identity exposed to presentation and prospect filtering.
   // This is lifecycle state, not semantic Session state.
   sourceGeneration: null,
-  // Identity and presentation for the one Ripple currently being observed.
-  // Context remains the transport owner; this state never replaces it.
-  rippleObservation: null,
   // Armed by holding G. Holding alone does nothing at all -- no Anchor, no
   // history, no interruption of playback -- because a tap must cost nothing.
   ghostKeyHeld: false,
@@ -376,15 +379,19 @@ const state = {
 };
 
 let player = null;
+let apiScript = null;
+let apiWaitTimer = null;
 let panorama = null;
 let pendingLoad = null;
 let loadGeneration = 0;
-let chapterGeneration = 0;
+let preparedGeneration = 0;
 let rippleSequence = 0;
 let pollTimer = null;
-let metadataTimer = null;
+let framePending = false;
 let stepGesture = null;
 let centerPauseRequest = null;
+let pendingPlayEvent = false;
+let lastCenterSample = null;
 
 function model() {
   return state.session.model;
@@ -463,41 +470,21 @@ function panoramaStepPreview(center, kind = "step") {
   };
 }
 
-// The next settled Panorama Frame is resolved once per semantic movement. Context
-// has priority over operator framing, but only while Context is enabled.
-function sectionFrame(start, end, projection = timelineProjection()) {
-  return {
-    kind: "section",
-    start,
-    center: projection.timelineMidpoint(start, end),
-    end
-  };
-}
-
-function operatorFrameRequest() {
-  const center = currentNeighborhood().C;
+// Context takes priority over operator framing while enabled.
+function operatorFrameRequest(presented) {
+  const { neighborhood, range, activeSpan, lastOperator: operator } = presented;
+  const center = neighborhood.C;
   const projection = timelineProjection();
-  const operator = model().lastOperator;
-  const range = activeRange();
   if ([
     "refineBackward",
     "refineForward",
     "localRefineBackward",
-    "localRefineForward"
+    "localRefineForward",
+    "reopen"
   ].includes(operator)) {
-    const targets = getTargets(currentNeighborhood(), projection.metric);
+    const targets = getTargets(neighborhood, projection.metric);
     return {
-      kind: "refine",
-      center,
-      backward: targets.backward ?? center,
-      forward: targets.forward ?? center,
-      range
-    };
-  }
-  if (operator === "reopen") {
-    const targets = getTargets(currentNeighborhood(), projection.metric);
-    return {
-      kind: "reopen",
+      kind: operator === "reopen" ? "reopen" : "refine",
       center,
       backward: targets.backward ?? center,
       forward: targets.forward ?? center,
@@ -507,11 +494,10 @@ function operatorFrameRequest() {
   if (operator === "section") {
     // A retained Section supplies its Start and End only while Current owns its
     // midpoint. Otherwise the Frame returns to the exact Step neighbourhood.
-    const activeSpan = currentSpan();
     const midpoint = activeSpan
       ? projection.timelineMidpoint(activeSpan.start, activeSpan.end)
       : NaN;
-    if (Number.isFinite(midpoint) && Math.abs(center - midpoint) <= EPSILON) {
+    if (sameAddress(center, midpoint)) {
       return {
         kind: "section",
         center,
@@ -534,7 +520,7 @@ function operatorFrameRequest() {
   };
 }
 
-function panoramaFrameRequest() {
+function panoramaFrameRequest(center) {
   if (!state.videoLoaded || !currentNeighborhood() || !activeRange()) return null;
   // Direct manipulation temporarily supplies an exact Frame and has priority
   // over both Context and operator framing for the gesture's lifetime.
@@ -543,18 +529,17 @@ function panoramaFrameRequest() {
   }
   const transport = state.transport;
   const contextRunning = transport.kind === TRANSPORT_KIND.CONTEXT;
+  const presented = presentationModel(state);
   if (
     !contextRunning
     && (
       transport.kind !== TRANSPORT_KIND.IDLE
       || state.dragHandle
       || state.guideDrag?.moved
-      || [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(
-        playerSnapshot().state
-      )
     )
   ) {
-    // Ordinary Center playback hands presentation to the Panorama Cycle.
+    // Transport owns the handoff. The decoder can still report PLAYING
+    // while a completed Context is returning to Current.
     return null;
   }
   // Context has priority over operator framing whenever Context is *enabled* —
@@ -564,31 +549,27 @@ function panoramaFrameRequest() {
   if (state.contextDuration > EPSILON) {
     const window = contextRunning
       ? { start: transport.start, end: transport.end }
-      : deriveContextWindow(
-        currentNeighborhood().C,
-        activeRange(),
-        state.contextDuration
-      );
+      : deriveContextWindow(presented.neighborhood.C, presented.range, state.contextDuration);
     if (window) {
       return {
         owner: PANORAMA_FRAME_OWNER.CONTEXT,
         start: window.start,
         end: window.end,
-        current: contextRunning ? transport.anchor : currentNeighborhood().C,
-        cursor: contextRunning ? safeCurrentTime() : undefined,
+        current: contextRunning ? transport.anchor : presented.neighborhood.C,
+        cursor: contextRunning ? center.time : undefined,
         range: activeRange()
       };
     }
   }
-  return operatorFrameRequest();
+  return operatorFrameRequest(presented);
 }
 
 // One sequencer owns stable Frame identity, so republishing the same state and
 // Context transport inside a settled window create no new transition.
 const panoramaFrames = createPanoramaFrameSequencer();
 
-function panoramaOperatorPreview() {
-  const request = panoramaFrameRequest();
+function panoramaOperatorPreview(center) {
+  const request = panoramaFrameRequest(center);
   if (!request) {
     panoramaFrames.reset();
     return null;
@@ -629,18 +610,13 @@ function retainedIsOnTimeline(selection) {
     return Boolean(
       pin
       && pinIsVisible(guide(), pin)
-      && projection.withinView(pin.t)
+      && contains(activeRange(), pin.t)
     );
   }
   if (selection.kind === "section") {
     const section = resolveSection(guide(), selection.id);
     if (!section || !sectionIsVisible(guide(), section)) return false;
-    const extent = projection.projectExtent(section);
-    return Boolean(
-      extent
-      && extent.end > projection.viewStart - EPSILON
-      && extent.start < projection.viewEnd + EPSILON
-    );
+    return projection.overlapsView(section);
   }
   return false;
 }
@@ -658,35 +634,70 @@ function currentSpan() {
   return model().activeSpan;
 }
 
+function reconcileSelections() {
+  if (!retainedExists(state.guideSelection)) state.guideSelection = null;
+  if (!retainedIsOnTimeline(state.timelineSelection)) state.timelineSelection = null;
+  return syncActiveSpanPinSelection();
+}
+
 function syncActiveSpanPinSelection() {
+  const before = state.selectedPinIds;
   const activeSpan = currentSpan();
   if (!activeSpan) {
     state.selectedPinIds = [];
-    return;
+    return Boolean(before.length);
   }
-  const retainedSection = state.timelineSelection?.kind === "section"
-    ? resolveSection(guide(), state.timelineSelection.id)
-    : null;
-  const retainedMatches = retainedSection
-    && Math.abs(retainedSection.start - activeSpan.start) <= EPSILON
-    && Math.abs(retainedSection.end - activeSpan.end) <= EPSILON;
+  const retainedSection = selectedSectionForSpan(guide(), state.timelineSelection, activeSpan);
   // Alignment is a geometric relation, and geometry may coincide without
   // identity collapsing. Every visible Pin standing at a boundary is indicated
   // as aligned; choosing one by array order named an identity the reader never
   // picked. An exact retained Section still supplies its own two endpoints,
   // because there the identities are known rather than inferred.
-  const alignedAt = address => orderedPins(guide())
-    .filter(pin => Math.abs(pin.t - address) <= EPSILON);
-  const pins = retainedMatches
+  const visible = retainedSection ? null : orderedPins(guide());
+  const alignedAt = address => visible
+    .filter(pin => contains(activeRange(), pin.t) && sameAddress(pin.t, address));
+  const pins = retainedSection
     ? [retainedSection.startPin, retainedSection.endPin]
     : [...alignedAt(activeSpan.start), ...alignedAt(activeSpan.end)];
   state.selectedPinIds = [...new Set(
     pins.filter(Boolean).map(pin => pin.id)
   )];
+  return before.length !== state.selectedPinIds.length
+    || before.some((id, index) => id !== state.selectedPinIds[index]);
 }
 
+// Session edits replace the Guide. Moving Current leaves it intact. Reuse one
+// map for the player, controls and Timeline until a spatial input changes.
+// A drag keeps its own captured projection as the draft changes beneath it.
+let compiledMap = null;
+
 function timelineProjection() {
-  return effectiveProjectionForModel(model());
+  if (state.dragHandle) return state.dragHandle.projection;
+  if (state.guideDrag?.moved) return state.guideDrag.projection;
+  // Carry may move a weighted Section on each repeat. Keep the whole
+  // gesture on its opening map, including adaptive Reach and presentation.
+  if (state.pendingStep?.projection) return state.pendingStep.projection;
+  const source = model();
+  const viewport = source.focus ? source.range : null;
+  if (
+    !compiledMap
+    || compiledMap.guide !== source.guide
+    || compiledMap.duration !== source.duration
+    || compiledMap.start !== viewport?.start
+    || compiledMap.end !== viewport?.end
+    || compiledMap.relaxation !== state.weightRelaxation
+  ) {
+    const projection = effectiveProjectionForModel(source);
+    compiledMap = {
+      projection,
+      guide: source.guide,
+      duration: source.duration,
+      start: viewport?.start,
+      end: viewport?.end,
+      relaxation: state.weightRelaxation
+    };
+  }
+  return compiledMap.projection;
 }
 
 function effectiveProjectionForModel(sourceModel) {
@@ -695,18 +706,19 @@ function effectiveProjectionForModel(sourceModel) {
   });
 }
 
-function timelineGeometryKey(sourceModel) {
-  const projection = effectiveProjectionForModel(sourceModel);
-  return [
-    projection.timelineExtent,
-    ...projection.segments.map(segment =>
-      `${segment.start}:${segment.end}:${segment.weight}`
-    )
-  ].join("|");
+// A queued callback can outlive its source, even after the next cue was
+// accepted. Reject a known foreign clock at the same point for every event
+// and poll. Between readings, commands still have the last local Cursor.
+function readCenter() {
+  const sample = player?.read?.();
+  const source = pendingLoad?.videoId ?? state.videoId;
+  if (source && sample?.videoId && sample.videoId !== source) return null;
+  if (state.videoLoaded) lastCenterSample = sample;
+  return sample;
 }
 
 function playerSnapshot() {
-  return player?.read?.() || {
+  return readCenter() || lastCenterSample || {
     time: currentNeighborhood()?.C || 0,
     duration: model().duration || 0,
     videoId: null,
@@ -721,13 +733,22 @@ function safeCurrentTime() {
   return Number.isFinite(value) ? value : currentNeighborhood()?.C || 0;
 }
 
+// Hold the new pass at its entry while the decoder still reports an old
+// frame. The previous lap must not retune Textured Playback or the sides.
+function observationSnapshot(center = playerSnapshot()) {
+  return playbackPosition(state.transport, center.time) === null
+    ? { ...center, time: state.transport.entry, state: YOUTUBE_STATE.BUFFERING }
+    : center;
+}
+
 const view = createView({
   document,
   getState: () => state,
   getPlayerTime: safeCurrentTime,
+  getProjection: timelineProjection,
   minRangeSeconds: MIN_RANGE_SECONDS
 });
-const { elements, formatTime, formatRange, setStatus } = view;
+const { elements, formatTime, formatRange, setStatus, timeFromPointer } = view;
 
 // One definition, shared with the kernel's transaction labels, so the object an
 // Undo names is the object the status named when it happened.
@@ -843,7 +864,7 @@ function readStoredGuide(duration) {
 
   const unreadable = [];
   for (const [prefix, convert] of candidates) {
-    let stored = null;
+    let stored;
     try {
       stored = localStorage.getItem(storageKey(prefix));
     } catch (error) {
@@ -945,49 +966,61 @@ function clearProgrammaticPlacement() {
 // A gesture is a state, not a duration. Pointer drags last while the pointer is
 // down; a Ghost scan lasts while its Candidate is provisional. Neither can be
 // reinterpreted as a native seek however long the reader pauses to think.
+function pointerDrag() {
+  return state.dragHandle || state.guideDrag || state.currentDrag;
+}
+
 function directManipulationActive() {
   return Boolean(
-    state.dragHandle
-    || state.guideDrag
-    || state.currentDrag
+    pointerDrag()
+    || state.directFrame
     || state.ghostGesture
   );
 }
 
-function placePlayer(address) {
+function placePlayer(address, { playing = isTransportActive(state.transport) } = {}) {
   if (!player || !Number.isFinite(address)) return false;
   const bounded = clamp(address, 0, model().duration);
   state.programmaticPlacement = {
     address: bounded,
     expiresAt: Date.now() + PROGRAMMATIC_PLACEMENT_GRACE_MS
   };
-  player.place(bounded);
+  player.place(bounded, { playing });
   // Some adapters update their reported position synchronously. Acknowledging
   // that placement here prevents a subsequent genuine native scrub from being
   // hidden behind an already-completed programmatic-placement grace period.
   const observed = playerSnapshot().time;
-  if (
-    Number.isFinite(observed)
-    && Math.abs(observed - bounded) <= NATIVE_POSITION_TOLERANCE_SECONDS
-  ) {
-    clearProgrammaticPlacement();
-  }
+  if (Number.isFinite(observed)) programmaticPlacementOwns(observed);
   return true;
+}
+
+function atPlacedKeyframe(position) {
+  const frame = state.programmaticPlacement?.keyframe;
+  return Number.isFinite(frame) && Math.abs(frame - position) <= EPSILON;
 }
 
 function programmaticPlacementOwns(position) {
   const pending = state.programmaticPlacement;
   if (!pending) return false;
-  if (Math.abs(position - pending.address) <= NATIVE_POSITION_TOLERANCE_SECONDS) {
+  const lead = pending.address - position;
+  if (Math.abs(lead) <= NATIVE_POSITION_TOLERANCE_SECONDS) {
     clearProgrammaticPlacement();
     return true;
   }
-  if (Date.now() <= pending.expiresAt) return true;
+  // A paused decoder can stay on an earlier keyframe indefinitely. Waiting
+  // there is not a second Go. A subsequent change still belongs to the reader.
+  if (atPlacedKeyframe(position)) return true;
+  if (Date.now() <= pending.expiresAt) {
+    if (!isTransportActive(state.transport) && lead > 0 && lead <= KEYFRAME_LEAD_SECONDS) {
+      pending.keyframe = position;
+    }
+    return true;
+  }
   clearProgrammaticPlacement();
   return false;
 }
 
-function commitNativeGo(candidate) {
+function commitNativeGo(candidate, immediate = false) {
   if (!candidate || state.nativeGo !== candidate) return;
   if (
     !state.videoLoaded
@@ -999,13 +1032,18 @@ function commitNativeGo(candidate) {
     return;
   }
 
-  state.nativeGo = null;
+  clearNativeGo();
   const physical = safeCurrentTime();
-  if (Math.abs(physical - candidate.address) > 0.25) {
+  if (!immediate && Math.abs(physical - candidate.address) > NATIVE_POSITION_TOLERANCE_SECONDS) {
     scheduleNativeGo(physical);
     return;
   }
+  acceptNativePosition(physical);
+}
 
+// A scrub is the same jump whether it settles while paused or is followed
+// immediately by native Play. Never count its interior as watched material.
+function acceptNativePosition(physical) {
   const destination = clamp(physical, activeRange().start, activeRange().end);
   if (Math.abs(destination - currentNeighborhood().C) <= EPSILON) {
     if (Math.abs(physical - destination) > EPSILON) placePlayer(destination);
@@ -1013,15 +1051,14 @@ function commitNativeGo(candidate) {
     return;
   }
 
+  if (state.pendingStep || state.nudgeGesture) settleBeforeAction({ transport: false });
   const result = goTo(state.session, destination, {
     operator: "nativeGo",
     label: "Native Go",
     projection: timelineProjection()
   });
-  if (!result.changed) return;
   accept(result, {
     effect: false,
-    renderGuide: result.rangeChanged,
     status: Math.abs(destination - physical) > EPSILON
       ? `YouTube’s position was constrained to Range at ${formatTime(destination)}.`
       : `Current followed YouTube’s position to ${formatTime(destination)}.`
@@ -1059,6 +1096,24 @@ function locateAddress(address, {
   }
 }
 
+// Focus, its inverse and Range edits change the map around Current. Keep
+// an already decoded still only when the old and new Addresses and the
+// paused source agree exactly. A cue or a pending seek is not a picture.
+function locateAfterRangeChange(departure) {
+  const address = currentNeighborhood().C;
+  const still = departure === address && transportIs(TRANSPORT_KIND.IDLE)
+    && !state.programmaticPlacement && !centerPauseRequest && readCenter();
+  locateAddress(address, {
+    resetPanorama: true,
+    centerAligned: still?.state === YOUTUBE_STATE.PAUSED
+      && still.videoId === state.videoId && still.time === address
+  });
+}
+
+function insideContext(transport, time) {
+  return time >= transport.start - EPSILON && time < transport.end;
+}
+
 function startContext(anchor, options = {}) {
   const transport = createContextTransport({
     anchor,
@@ -1066,9 +1121,21 @@ function startContext(anchor, options = {}) {
     seconds: state.contextDuration
   });
 
-  if (transport.kind === TRANSPORT_KIND.IDLE) {
-    locateAddress(anchor, { preservePanorama: true });
-    return;
+  if (transport.kind === TRANSPORT_KIND.IDLE || document.hidden) {
+    locateAddress(options.ripple ? currentNeighborhood().C : anchor, { preservePanorama: true });
+    return false;
+  }
+
+  // Ripple belongs to this exact window. Retargeting, including a Duration
+  // change, replaces both in one operation. No identity can outlive Context.
+  if (options.ripple) {
+    transport.rippleObservation = {
+      id: `ripple-${loadGeneration}-${++rippleSequence}`,
+      generation: loadGeneration,
+      observationAddress: transport.anchor,
+      contextStart: transport.start,
+      contextEnd: transport.end
+    };
   }
 
   // A new Context owns the next PLAYING confirmation at its newly placed
@@ -1084,20 +1151,16 @@ function startContext(anchor, options = {}) {
   if (!options.retarget) panorama?.pause({ center: anchor, freeze: false });
   player.setRate(1);
   placePlayer(transport.start);
-  if (Math.abs(safeCurrentTime() - transport.start) <= 0.25) {
-    state.transport.enteredWindow = true;
-  }
+  const observed = safeCurrentTime();
+  state.transport.enteredWindow = insideContext(transport, observed)
+    && observed <= transport.start + NATIVE_POSITION_TOLERANCE_SECONDS;
   if (!options.retarget || state.playerState !== YOUTUBE_STATE.PLAYING) player.play();
+  return true;
 }
 
 function rippleOwnsContext(transport = state.transport) {
-  const ripple = state.rippleObservation;
-  return Boolean(
-    ripple
-    && ripple.generation === loadGeneration
-    && transport?.kind === TRANSPORT_KIND.CONTEXT
-    && Math.abs(transport.anchor - ripple.observationAddress) <= EPSILON
-  );
+  return transport.kind === TRANSPORT_KIND.CONTEXT
+    && transport.rippleObservation?.generation === loadGeneration;
 }
 
 function beginRippleObservation(observationAddress) {
@@ -1118,26 +1181,20 @@ function beginRippleObservation(observationAddress) {
     return false;
   }
 
+  if (document.hidden) {
+    return false;
+  }
   const retarget = rippleOwnsContext()
     && state.playerState === YOUTUBE_STATE.PLAYING;
   if (retarget) {
     // Settle every non-transport owner, but preserve the one running Context so
     // the next Ripple can retarget it without a stop/start seam.
     settleBeforeAction({ transport: false });
-    state.rippleObservation = null;
   } else {
     settleBeforeAction({ replacingContext: true });
   }
 
-  const id = `ripple-${loadGeneration}-${++rippleSequence}`;
-  state.rippleObservation = {
-    id,
-    generation: loadGeneration,
-    observationAddress,
-    contextStart: window.start,
-    contextEnd: window.end
-  };
-  startContext(observationAddress, { retarget });
+  if (!startContext(observationAddress, { retarget, ripple: true })) return false;
   setStatus(
     `Ripple observing ${formatTime(observationAddress)}. Current remains ${
       formatTime(currentNeighborhood().C)
@@ -1226,16 +1283,8 @@ function accept(result, options = {}) {
   const previousModel = model();
   state.session = result.session;
   recordTraversal(previousModel, options);
-  if (!retainedExists(state.guideSelection)) state.guideSelection = null;
-  // A hidden retained object still exists in the Guide, but it cannot remain a
-  // Timeline operand after its Group leaves the spatial surface.
-  if (!retainedIsOnTimeline(state.timelineSelection)) {
-    state.timelineSelection = null;
-  }
-  syncActiveSpanPinSelection();
+  const alignmentChanged = reconcileSelections();
   const guidePersisted = result.guideChanged ? persistGuide() : true;
-  const timelineGeometryChanged = timelineGeometryKey(previousModel)
-    !== timelineGeometryKey(model());
   const rangeAligned = result.rangeChanged === true
     && options.effect !== false;
   if (rangeAligned) {
@@ -1247,11 +1296,17 @@ function accept(result, options = {}) {
       panoramaAligned: rangeAligned
     });
   }
+  // Reopen and Release can change the Frame without moving Current.
+  if (!rangeAligned && !result.guideChanged && !Number.isFinite(result.place)
+    && previousModel.lastOperator !== model().lastOperator && transportIs(TRANSPORT_KIND.IDLE)) {
+    panorama?.tick();
+  }
   if (
     options.renderGuide
+    || alignmentChanged
     || result.guideChanged
     || result.rangeChanged
-    || timelineGeometryChanged
+    || previousModel.guide !== model().guide
   ) view.renderGuide();
   if (options.status && guidePersisted) setStatus(options.status);
   view.render();
@@ -1267,68 +1322,42 @@ function carryRetainedThrough(result, originModel, enabled, selection = state.ti
     || !Number.isFinite(result.session?.model?.neighborhood?.C)
   ) return result;
 
-  const projection = effectiveProjectionForModel(originModel);
+  const projection = timelineProjection();
   const originCurrent = originModel.neighborhood.C;
   const destination = result.session.model.neighborhood.C;
-  const originCoordinate = projection.sourceToTimeline(originCurrent);
-  const destinationCoordinate = projection.sourceToTimeline(destination);
-  const delta = destinationCoordinate - originCoordinate;
+  const delta = projection.displacement(originCurrent, destination);
+  const move = { amend: true, carry: true, projection };
   let carried = null;
   let carryClamped = false;
+
+  function carriedAddress(source) {
+    const edge = delta < 0 ? 0 : projection.duration;
+    carryClamped = Math.abs(delta) > projection.timelineDistance(source, edge);
+    return projection.sourceAtOffset(source, delta);
+  }
 
   if (selection.kind === "pin") {
     const originPin = getPin(originModel.guide, selection.id);
     if (!originPin) return { ...result, carryFailed: "missing-pin" };
-    const requestedCoordinate =
-      projection.sourceToTimeline(originPin.t) + delta;
-    const boundedCoordinate = clamp(
-      requestedCoordinate,
-      0,
-      projection.timelineExtent
-    );
-    const target = projection.timelineToSource(requestedCoordinate);
-    carried = moveGuidePin(result.session, selection.id, target, {
-      amend: true
-    });
-    carryClamped =
-      Math.abs(requestedCoordinate - boundedCoordinate) > EPSILON
-      || (
-        carried.changed
-        && Math.abs((carried.value?.destination ?? target) - target) > EPSILON
-      );
+    const target = carriedAddress(originPin.t);
+    carried = moveGuidePin(result.session, selection.id, target, move);
+    carryClamped ||= carried.changed && Math.abs((carried.value?.destination ?? target) - target) > EPSILON;
   } else if (selection.kind === "section") {
     const originSection = resolveSection(originModel.guide, selection.id);
     const currentSection = resolveSection(result.session.model.guide, selection.id);
     if (!originSection || !currentSection) {
       return { ...result, carryFailed: "missing-section" };
     }
-    const requestedCoordinate =
-      projection.sourceToTimeline(originSection.start) + delta;
-    const boundedCoordinate = clamp(
-      requestedCoordinate,
-      0,
-      projection.timelineExtent
-    );
-    const targetStart = projection.timelineToSource(requestedCoordinate);
+    const targetStart = carriedAddress(originSection.start);
     const requestedDelta = targetStart - currentSection.start;
-    carried = moveGuideSection(
-      result.session,
-      selection.id,
-      requestedDelta,
-      { amend: true }
-    );
-    carryClamped =
-      Math.abs(requestedCoordinate - boundedCoordinate) > EPSILON
-      || (
-        carried.changed
-        && Math.abs((carried.value?.delta ?? requestedDelta) - requestedDelta) > EPSILON
-      );
+    carried = moveGuideSection(result.session, selection.id, requestedDelta, move);
+    carryClamped ||= carried.changed && Math.abs((carried.value?.delta ?? requestedDelta) - requestedDelta) > EPSILON;
   }
 
   if (!carried?.changed) {
     if (
       ["unchanged-pin", "unchanged-section"].includes(carried?.reason)
-      && Math.abs(delta) <= EPSILON
+      && Math.abs(destination - originCurrent) <= EPSILON
     ) {
       return result;
     }
@@ -1371,16 +1400,17 @@ function retainedCarryStatus(result) {
 function recordPlaybackSpans(transport, current) {
   if (transport?.kind !== TRANSPORT_KIND.PLAYBACK) return false;
   if (state.ghostGesture) return false;
-  const departure = Number(transport.entry ?? transport.departure);
+  // A wrap rebases entry for the next lap. Only departure still identifies
+  // the beginning of the first passage.
+  const departure = Number(transport.departure);
   const end = Number(current);
   if (!Number.isFinite(departure) || !Number.isFinite(end)) return false;
   const range = activeRange();
   const cycles = Math.max(0, Number(transport.cycles) || 0);
   const spans = [];
   if (cycles > 0) {
-    // Each completed lap crossed the whole Range; the first and last are
-    // partial. Range wrap is a genuine source discontinuity, so the laps are
-    // separate spans rather than one long one.
+    // The first and last passages can be partial. Only intervening
+    // passages cross the full Range.
     spans.push({ from: departure, to: range.end });
     for (let lap = 1; lap < cycles; lap += 1) {
       spans.push({ from: range.start, to: range.end });
@@ -1392,6 +1422,12 @@ function recordPlaybackSpans(transport, current) {
   return recordTraversalSpans(spans, "playback");
 }
 
+function restoreObservationCenter(address) {
+  if (!Number.isFinite(address)) return;
+  placePlayer(address);
+  panorama?.translateToCurrent(address, { preserve: true });
+}
+
 function settleTransport(options = {}) {
   const active = state.transport;
   if (!isTransportActive(active)) return false;
@@ -1400,8 +1436,13 @@ function settleTransport(options = {}) {
   const issuePause = options.issuePause !== false;
   const handoffPanorama = options.handoffPanorama === true;
   const shouldRender = options.render !== false;
-  const current = clamp(safeCurrentTime(), activeRange().start, activeRange().end);
-  const cancelPendingStart = issuePause && active.phase === "starting";
+  // A pictured destination belongs to the Center that offered it. Even
+  // the next clock read can close the gap under a near Lead.
+  const observed = active.kind === TRANSPORT_KIND.PLAYBACK
+    ? playbackPosition(active, options.center ?? safeCurrentTime())
+    : null;
+  const cancelPendingStart = issuePause && active.phase === "starting"
+    && ![YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(state.playerState);
   if (cancelPendingStart) {
     centerPauseRequest = {
       transport: active,
@@ -1417,30 +1458,22 @@ function settleTransport(options = {}) {
   if (issuePause) player.pause();
 
   if (active.kind === TRANSPORT_KIND.CONTEXT) {
-    const ripple = rippleOwnsContext(active)
-      ? state.rippleObservation
-      : null;
-    if (ripple) {
-      if (options.completeRipple === true && ripple.generation === loadGeneration) {
-        const appended = appendRippleProspects(state.traversalProspects, {
-          rippleId: ripple.id,
-          generation: ripple.generation,
-          start: ripple.contextStart,
-          end: ripple.contextEnd
-        });
-        if (appended.changed) state.traversalProspects = appended.state;
-      }
-      state.rippleObservation = null;
+    const ripple = rippleOwnsContext(active) ? active.rippleObservation : null;
+    if (ripple && options.completeRipple === true) {
+      const appended = appendRippleProspects(state.traversalProspects, {
+        rippleId: ripple.id,
+        generation: ripple.generation,
+        start: ripple.contextStart,
+        end: ripple.contextEnd
+      });
+      if (appended.changed) state.traversalProspects = appended.state;
     }
     const observationCenter = ripple
       ? currentNeighborhood()?.C
       : Number.isFinite(active.anchor)
       ? active.anchor
       : currentNeighborhood()?.C;
-    if (restoreObservation && !handoffPanorama && Number.isFinite(observationCenter)) {
-      placePlayer(observationCenter);
-      panorama?.translateToCurrent(observationCenter, { preserve: true });
-    }
+    if (restoreObservation && !handoffPanorama) restoreObservationCenter(observationCenter);
     if (shouldRender) view.render();
     if (ripple && options.completeRipple === true) {
       setStatus(
@@ -1453,29 +1486,31 @@ function settleTransport(options = {}) {
   }
 
   if (active.kind === TRANSPORT_KIND.PLAYBACK) {
+    const current = clamp(observed ?? active.entry, activeRange().start, activeRange().end);
     // Voluntary watched source time enters the Trace. A wrapped Range crosses
     // its material more than once, and each crossing remains directed.
     recordPlaybackSpans(active, current);
-    // Ordinary pause freezes the visible Panorama once. A direct handoff skips
-    // that intermediate formation because the next transport will establish
-    // its own Panorama around the newly settled Current in the same action.
-    if (!handoffPanorama) panorama?.pause({ center: current, freeze: true });
     const result = completePlayback(state.session, {
+      ...active,
       current,
-      departure: active.departure,
-      parentNeighborhood: active.parentNeighborhood,
-      parentNeighborhoodBasis: active.parentNeighborhoodBasis,
-      returnModel: active.returnModel,
-      cycles: active.cycles || 0,
-      label: active.label,
-      operator: active.operator || "playback"
+      projection: timelineProjection()
     });
     if (result.changed) {
       state.session = result.session;
       syncActiveSpanPinSelection();
-      if (!handoffPanorama) panorama?.translateToCurrent(current, { preserve: true });
+    }
+    // Resolve the idle Frame from the arrival before parking either
+    // side. A handoff establishes its own Panorama in the same gesture.
+    if (!handoffPanorama) {
+      if (observed === null) placePlayer(current);
+      panorama?.pause({ center: current, freeze: true });
+      if (result.changed) panorama?.translateToCurrent(current, { preserve: true });
+    }
+    if (result.changed) {
       persistPreferences();
-      view.renderGuide();
+      // A typed Address may just have taken over observation. Replacing its
+      // field mid-input would dispatch a change and commit the draft.
+      if (!document.activeElement?.dataset?.addressInput) view.renderGuide();
     }
     if (shouldRender) view.render();
     return true;
@@ -1485,9 +1520,9 @@ function settleTransport(options = {}) {
   return true;
 }
 
-function settlePausedTransport() {
+function settlePausedTransport(center) {
   const kind = state.transport.kind;
-  if (!settleTransport({ issuePause: false })) return false;
+  if (!settleTransport({ issuePause: false, center })) return false;
   if (kind === TRANSPORT_KIND.PLAYBACK) setStatus("Playback paused.");
   else setStatus("Context stopped.");
   return true;
@@ -1505,19 +1540,13 @@ function flushPendingStep(options = {}) {
   clearTimeout(pending.timer);
   state.pendingStep = null;
 
-  const settled = settleStepSequence(state.session, pending);
-  if (pending.started) state.session = settled.session;
   if (pending.started) {
     recordTraversalSequence(pending.traversalPoints, "step-sequence");
   }
-  const direction = settled.direction ?? null;
+  const direction = pending.direction ?? null;
 
-  let guidePersisted = true;
-  if (pending.guideChanged) {
-    guidePersisted = persistGuide();
-    view.invalidateTimelinePins();
-    view.renderGuide();
-  }
+  const guidePersisted = !pending.guideChanged || persistGuide();
+  if (pending.started && reconcileSelections()) view.renderGuide();
 
   if (options.effect !== false) {
     applyPlayerEffect({
@@ -1545,21 +1574,19 @@ function completePendingStep(options = {}) {
     effect: options.effect !== false
   });
   if (!outcome.flushed) return outcome;
-  const activeSpan = currentSpan();
-  const activeSpanStatus = activeSpan
-    ? formatRange(activeSpan)
-    : `cleared at ${formatTime(currentNeighborhood().C)}`;
-  if (outcome.guidePersisted !== false) {
-    const arrival = formatTime(currentNeighborhood().C);
-    setStatus(
-      `${outcome.direction
-        ? `Stepped ${outcome.direction === "backward" ? "Backward" : "Forward"} to ${arrival}`
-        : `Step sequence returned to ${arrival}`
-      }; Active Span ${activeSpanStatus}.${retainedCarryStatus(outcome)}`
-    );
-  }
+  if (outcome.guidePersisted !== false) setStepStatus(outcome);
   view.render();
   return outcome;
+}
+
+function setStepStatus(outcome) {
+  const activeSpan = currentSpan();
+  const arrival = formatTime(currentNeighborhood().C);
+  const movement = outcome.direction
+    ? `Stepped ${outcome.direction === "backward" ? "Backward" : "Forward"} to ${arrival}`
+    : `Step sequence returned to ${arrival}`;
+  const extent = activeSpan ? formatRange(activeSpan) : `cleared at ${arrival}`;
+  setStatus(`${movement}; Active Span ${extent}.${retainedCarryStatus(outcome)}`);
 }
 
 function deferPendingStepCompletion(options = {}) {
@@ -1575,6 +1602,7 @@ function deferPendingStepCompletion(options = {}) {
 function setStepGesturePresentation({ active, selection }) {
   const direction = active ? selection?.direction : null;
   state.stepGestureActive = Boolean(active);
+  if (active) view.clearPreview();
   for (const [id, controlDirection] of [
     ["step-backward", "backward"],
     ["tail-player-surface", "backward"],
@@ -1588,33 +1616,30 @@ function setStepGesturePresentation({ active, selection }) {
   }
 }
 
-stepGesture = createStepGestureController({
-  // The Shift layer turns Step into Pin traversal, and a pressed control must
-  // mean exactly what the same operator means from the keyboard. Traversal is a
-  // discrete jump between retained landmarks: one press, one Pin, one
-  // checkpoint. Reporting no ongoing gesture publishes no repeat cadence, so a
-  // held button never walks the Guide at Step speed, and the synthesized click
-  // is suppressed so one press cannot traverse twice.
-  perform: selection => {
-    if (selection.pinTraversal) {
-      traverseToAdjacentPin(
-        selection.direction,
-        selection.carryRetained === true,
-        selection.consumeShiftOwner || null
-      );
-      return false;
-    }
-    return performStep(
+// A click, a held press and its repeats all take the same selection.
+// Pin traversal is discrete. Returning false prevents Step repeats.
+function activateStep(selection, gesture) {
+  if (selection.pinTraversal) {
+    traverseToAdjacentPin(
       selection.direction,
-      selection.distance,
-      {
-        waitForGestureEnd: true,
-        carryRetained: selection.carryRetained === true
-      }
+      selection.carryRetained === true,
+      selection.consumeShiftOwner || null
     );
-  },
+    return false;
+  }
+  return performStep(selection.direction, selection.distance, {
+    waitForGestureEnd: Boolean(gesture),
+    repeated: gesture?.repeated,
+    center: selection.center,
+    address: selection.address,
+    carryRetained: selection.carryRetained === true
+  });
+}
+
+stepGesture = createStepGestureController({
+  perform: activateStep,
   finish: detail => {
-    if (detail.defer && detail.effect && detail.repeats === 0) {
+    if (detail.defer && (!detail.effect || detail.repeats === 0)) {
       deferPendingStepCompletion({ observe: detail.observe });
       return;
     }
@@ -1635,15 +1660,17 @@ stepGesture = createStepGestureController({
 // Current forward. A gesture that has changed the Session is a transaction that
 // has not been written down yet; nothing else may commit in front of it.
 function settleBeforeAction(options = {}) {
-  clearNativeGo();
+  if (state.nativeGo) commitNativeGo(state.nativeGo, true);
   // A held Ghost gesture is an uncommitted movement. Another operator acting on
   // top of it would act against an amended origin, so it settles first -- except
   // when the caller is Ghost itself, capturing its own Anchor.
   if (options.ghost !== false) settleGhostGesture();
   stepGesture?.cancel({ finalize: false });
   settleNudgeGesture();
-  view.closePinClusterMenu();
-  view.setPreviewAction(null);
+  if (!options.preservePreview) {
+    view.closePinClusterMenu();
+    view.clearPreview();
+  }
   const replacingContext = options.replacingContext === true;
   const handoffTransport = options.handoffTransport === true;
   // A following command supersedes the pending Step's automatic Context. The
@@ -1661,15 +1688,30 @@ function settleBeforeAction(options = {}) {
     });
   } else if (options.transport !== false) {
     settleTransport({
+      center: options.center,
       issuePause: !handoffTransport,
       handoffPanorama: handoffTransport
     });
   }
 }
 
+// A second movement takes over a Context without seeking back to its
+// anchor on the way through. If the command has no destination, that return
+// is still owed. Otherwise the next idle poll reads the abandoned Cursor
+// as a native seek, even for a Ripple many minutes away from Current.
+function prepareMovement(center) {
+  const interrupted = transportIs(TRANSPORT_KIND.CONTEXT);
+  settleBeforeAction({ replacingContext: true, center });
+  return function stay() {
+    if (interrupted) restoreObservationCenter(currentNeighborhood().C);
+    return false;
+  };
+}
+
 function moveToAddress(destination, options = {}) {
   if (!state.videoLoaded || !Number.isFinite(destination)) return false;
-  settleBeforeAction({ replacingContext: true });
+  closeCompactGuideAfterSelection();
+  const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
   const carrySelection = state.timelineSelection
     ? { ...state.timelineSelection }
@@ -1684,12 +1726,12 @@ function moveToAddress(destination, options = {}) {
       projection: operationProjection
     });
   if (!result.changed) {
-    locateAddress(departure);
+    stay();
     setStatus(options.unchangedStatus || `Already at ${formatTime(departure)}.`);
     // Guide Selection is not Current and is not Timeline operand selection. A
     // Guide navigation whose Address is already Current still needs its Guide
     // render so the requested retained row remains inspectable.
-    if (options.renderGuide === true) view.renderGuide();
+    if (reconcileSelections() || options.renderGuide === true) view.renderGuide();
     view.render();
     return false;
   }
@@ -1718,7 +1760,7 @@ function moveToAddress(destination, options = {}) {
 
 function refine(direction, options = {}) {
   if (!state.videoLoaded) return;
-  settleBeforeAction({ replacingContext: true });
+  const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
   const originModel = snapshotModel(model(), { cloneGuide: carry });
   const local = options.local === true;
@@ -1739,7 +1781,7 @@ function refine(direction, options = {}) {
         ? `Cannot Refine ${label}: this side has reached the refinement limit. Reopen or Step to restore scale.`
         : `Cannot Refine ${label}: Current is at the Range ${direction === "backward" ? "start" : "end"}.`
     );
-    return;
+    return stay();
   }
   result = carryRetainedThrough(result, originModel, carry);
   const activeSpanDescription = result.activeSpan
@@ -1769,7 +1811,7 @@ function reopenFully() {
 
 function switchActiveEnd(options = {}) {
   if (!state.videoLoaded) return;
-  settleBeforeAction({ replacingContext: true });
+  const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
   const originModel = snapshotModel(model(), { cloneGuide: carry });
   const activeSpan = currentSpan();
@@ -1778,7 +1820,7 @@ function switchActiveEnd(options = {}) {
   });
   if (!result.changed) {
     setStatus("There is no Active End to switch.");
-    return;
+    return stay();
   }
   result = carryRetainedThrough(result, originModel, carry);
   accept(result, {
@@ -1853,12 +1895,12 @@ function toggleWeightRelaxation() {
   // Pending spatial gestures must become exact before their projection changes.
   // Playback deliberately continues; a Textured Shift transaction atomically
   // reads the new Effective Weight immediately.
-  settleBeforeAction({ transport: false });
+  // The same hovered or focused operand can now be read on both maps.
+  settleBeforeAction({ transport: false, preservePreview: true });
   const scope = resolvedWeightRelaxationScope();
   const restoring = sameWeightRelaxation(validWeightRelaxation(), scope);
   state.weightRelaxation = restoring ? null : scope;
   applyActiveShiftPlaybackPolicy({ reason: "weight-relaxation" });
-  view.invalidateTimelinePins();
   view.renderGuide();
   view.render();
   const section = scope.kind === "section"
@@ -1879,37 +1921,19 @@ function toggleWeightRelaxation() {
 function focusOrUnfocus() {
   if (!state.videoLoaded) return false;
   if (model().focus) return unfocus();
-  const working = currentSpan();
-  const selected = state.timelineSelection?.kind === "section"
-    ? resolveSection(guide(), state.timelineSelection.id)
-    : sectionForSelectedPinExtent();
-  if (selected) {
-    if (
-      selected
-      && (
-        !working
-        || (
-          Math.abs(selected.start - working.start) <= EPSILON
-          && Math.abs(selected.end - working.end) <= EPSILON
-        )
-      )
-    ) {
-      return focusSection(selected.id);
-    }
-  }
-  if (working) return focusActiveSpan();
-  setStatus("Establish an Active Span or select a Section before Focus.");
-  return false;
+  settleBeforeAction();
+  const selected = selectedSectionForSpan(guide(), state.timelineSelection, currentSpan());
+  return selected ? applySectionFocus(selected.id) : applyActiveSpanFocus();
 }
 
 function traverseHistory(transform, emptyMessage, completedVerb, cause) {
-  settleBeforeAction({ replacingContext: true });
+  const stay = prepareMovement();
   const previousModel = model();
   const departure = currentNeighborhood().C;
   const result = transform(state.session);
   if (!result.changed) {
     setStatus(emptyMessage);
-    return false;
+    return stay();
   }
   state.session = result.session;
   // Semantic history and the Traversal Trace are different orders, and traversing one
@@ -1921,22 +1945,24 @@ function traverseHistory(transform, emptyMessage, completedVerb, cause) {
   // and still writes nothing -- the test is the Address, as it is everywhere
   // else.
   recordTraversal(previousModel, { cause });
-  syncActiveSpanPinSelection();
+  reconcileSelections();
   persistPreferences();
   const guidePersisted = result.guideChanged ? persistGuide() : true;
   const destination = currentNeighborhood().C;
-  const currentMoved = Math.abs(destination - departure) > EPSILON;
-  const rangeChanged = Math.abs(previousModel.range.start - activeRange().start) > EPSILON
-    || Math.abs(previousModel.range.end - activeRange().end) > EPSILON;
+  const currentMoved = !sameAddress(destination, departure);
+  const rangeChanged = !sameAddress(previousModel.range.start, activeRange().start)
+    || !sameAddress(previousModel.range.end, activeRange().end);
   if (currentMoved && state.contextDuration > 0) {
     if (rangeChanged) panorama?.resetAtCurrent?.();
     else panorama?.translateToCurrent(destination, { preserve: true });
     startContext(destination);
-  } else if (currentMoved || rangeChanged) {
-    locateAddress(destination, {
-      preservePanorama: !rangeChanged,
-      resetPanorama: rangeChanged
-    });
+  } else if (rangeChanged) {
+    locateAfterRangeChange(departure);
+  } else if (currentMoved) {
+    locateAddress(destination, { preservePanorama: true });
+  } else {
+    stay();
+    if (!result.guideChanged) panorama?.tick();
   }
   view.renderGuide();
   if (guidePersisted) setStatus(`${completedVerb} ${result.label}.`);
@@ -1962,59 +1988,64 @@ function redoLastAction() {
   );
 }
 
+// Project the consequence of stopping after each accepted move. A reversal
+// already owns a switchable, retainable passage before the next tap arrives.
+// The next repeat still works from the original frame and anchor.
+function advanceStepSequence(session, gesture, direction) {
+  const current = session.model.neighborhood.C;
+  gesture.started = true;
+  gesture.lastDirection = direction;
+  gesture.traversalPoints.push(current);
+  gesture.visitedMinimum = Math.min(gesture.visitedMinimum, current);
+  gesture.visitedMaximum = Math.max(gesture.visitedMaximum, current);
+  const settled = settleStepSequence(session, gesture);
+  gesture.direction = settled.direction;
+  if (gesture.target) {
+    // Nudge defers its checkpoint. Keep the previous history untouched.
+    gesture.label = settled.retainedEnvelope ? settled.label : "Nudge Current";
+    return { ...session, model: settled.session.model };
+  }
+  return settled.session;
+}
+
 function performStep(direction, distance = reachFor(direction), options = {}) {
   if (!state.videoLoaded) return false;
-  const resolvedDistance = Number(distance);
-  if (!(Number.isFinite(resolvedDistance) && resolvedDistance > 0)) return false;
+  const carry = Boolean(state.timelineSelection && (options.carryRetained || state.carryModifier));
+  // Rapid taps coalesce only while they mean the same operation. A held
+  // press keeps its initial modifier even when the operator releases Alt.
+  if (state.pendingStep && !options.repeated && state.pendingStep.carryRetained !== carry) {
+    flushPendingStep({ effect: false });
+  }
+  const stay = state.pendingStep ? () => false : prepareMovement(options.center);
+  if (options.address === undefined && !(Number.isFinite(distance) && distance > 0)) return stay();
   if (!state.pendingStep) {
-    settleBeforeAction({ replacingContext: true });
-    const departure = currentNeighborhood().C;
-    const carry = options.carryRetained === true || state.carryModifier;
     const originModel = snapshotModel(model(), { cloneGuide: carry });
-    const activeSpanDeparture = originModel.activeSpan
-      && Math.abs(originModel.activeSpan.arrival - departure) <= EPSILON
-      ? originModel.activeSpan.departure
-      : departure;
     state.pendingStep = {
-      traversalPoints: [currentNeighborhood().C],
-      departure,
-      activeSpanDeparture,
-      originModel,
+      ...beginStepSequence(originModel, timelineProjection()),
       timer: null,
-      started: false,
-      lastDirection: direction,
       waitForGestureEnd: options.waitForGestureEnd === true,
       carryRetained: carry,
       carrySelection: state.timelineSelection
         ? { ...state.timelineSelection }
         : null,
-      visitedMinimum: departure,
-      visitedMaximum: departure,
-      projection: timelineProjection(),
       guideChanged: false,
       carriedRetained: false,
       carryClamped: false,
       carryFailed: null
     };
   } else {
-    state.pendingStep.lastDirection = direction;
     state.pendingStep.waitForGestureEnd ||= options.waitForGestureEnd === true;
   }
 
   const previousModel = model();
-  const result = stepSession(state.session, direction, resolvedDistance, {
-    departure: state.pendingStep.departure,
-    activeSpanDeparture: state.pendingStep.activeSpanDeparture,
-    originActiveSpan: state.pendingStep.originModel.activeSpan,
-    originNeighborhood: state.pendingStep.originModel.neighborhood,
-    originNeighborhoodBasis: state.pendingStep.originModel.neighborhoodBasis,
-    amend: state.pendingStep.started,
-    projection: state.pendingStep.projection
+  const result = stepInSequence(state.session, direction, state.pendingStep, {
+    seconds: distance, address: options.address
   });
   if (!result.changed) {
     if (!state.pendingStep.started) state.pendingStep = null;
-    setStatus(`Step ${direction === "backward" ? "Backward" : "Forward"} is at the Range boundary.`);
-    return false;
+    setStatus(result.reason === "step-limit" ? STEP_LIMIT_MESSAGE
+      : `Step ${direction === "backward" ? "Backward" : "Forward"} is at the Range boundary.`);
+    return stay();
   }
   const carried = carryRetainedThrough(
     result,
@@ -2026,24 +2057,9 @@ function performStep(direction, distance = reachFor(direction), options = {}) {
   state.pendingStep.carriedRetained = Boolean(carried.carriedRetained);
   state.pendingStep.carryClamped = carried.carryClamped === true;
   state.pendingStep.carryFailed = carried.carryFailed || null;
-  state.pendingStep.started = true;
-  state.session = carried.session;
-  // Every repeat is an encounter, in order, including the ones that came back.
-  state.pendingStep.traversalPoints.push(currentNeighborhood().C);
-  state.pendingStep.visitedMinimum = Math.min(
-    state.pendingStep.visitedMinimum,
-    currentNeighborhood().C
-  );
-  state.pendingStep.visitedMaximum = Math.max(
-    state.pendingStep.visitedMaximum,
-    currentNeighborhood().C
-  );
-  syncActiveSpanPinSelection();
-  if (
-    timelineGeometryKey(previousModel) !== timelineGeometryKey(model())
-  ) {
-    view.renderGuide();
-  }
+  state.session = advanceStepSequence(carried.session, state.pendingStep, direction);
+  const alignmentChanged = reconcileSelections();
+  if (alignmentChanged || previousModel.guide !== model().guide || carried.rangeChanged) view.renderGuide();
   if (carried.rangeChanged) panorama?.resetAtCurrent?.();
   else panorama?.translateToCurrent(currentNeighborhood().C, { preserve: true });
   // A pending Step delays only automatic Context and history settlement. Its
@@ -2060,28 +2076,25 @@ function performStep(direction, distance = reachFor(direction), options = {}) {
     }, STEP_TAP_SETTLE_MS);
   }
   view.render();
+  setStepStatus(state.pendingStep);
   return true;
 }
 
-function startNativePlaybackSession() {
+function startNativePlaybackSession(snapshot) {
   if (!state.videoLoaded || transportIs(TRANSPORT_KIND.PLAYBACK)) return;
-  clearNativeGo();
-  clearProgrammaticPlacement();
-  const current = clamp(safeCurrentTime(), activeRange().start, activeRange().end);
-
-  if (Math.abs(current - currentNeighborhood().C) > NATIVE_POSITION_TOLERANCE_SECONDS) {
-    const direct = goTo(state.session, current, {
-      operator: "nativeGo",
-      label: "Native Go",
-      projection: timelineProjection()
-    });
-    if (direct.changed) {
-      state.session = direct.session;
-      syncActiveSpanPinSelection();
-    }
+  if (pointerDrag() || state.directFrame) {
+    player.pause();
+    return;
   }
-
-  const snapshot = playerSnapshot();
+  clearNativeGo();
+  settleBeforeAction({ transport: false });
+  const physical = snapshot.time;
+  const atKeyframe = atPlacedKeyframe(physical);
+  clearProgrammaticPlacement();
+  if (!atKeyframe && Math.abs(physical - currentNeighborhood().C) > NATIVE_POSITION_TOLERANCE_SECONDS) {
+    acceptNativePosition(physical);
+  }
+  const current = currentNeighborhood().C;
   state.transport = createPlaybackTransport({
     departure: current,
     parentNeighborhood: copy(currentNeighborhood()),
@@ -2094,7 +2107,7 @@ function startNativePlaybackSession() {
     offeredRates: offeredRates(),
     actualRate: snapshot.rate
   });
-  state.transport.enteredPath = true;
+  state.transport.enteredPath = !atKeyframe;
   state.transport = withTransportPhase(state.transport, "playing");
   if (playbackAllowsPanorama(state.transport, { offeredRates: offeredRates() })) {
     panorama?.resumeAt?.({ center: current, reason: "native-playback" });
@@ -2113,7 +2126,7 @@ function startPanoramaPlaybackFromGesture(options = {}) {
   centerPauseRequest = null;
   const destination = currentNeighborhood().C;
   if (Math.abs(safeCurrentTime() - destination) > NATIVE_POSITION_TOLERANCE_SECONDS) {
-    placePlayer(destination);
+    placePlayer(destination, { playing: true });
   }
   const shifted = options.shifted === true;
   const textured = shifted && state.texturedPlaybackEnabled === true;
@@ -2173,6 +2186,12 @@ function startPanoramaPlaybackFromGesture(options = {}) {
 function requestCenterPause() {
   const transport = state.transport;
   if (!isTransportActive(transport)) return false;
+  // A second Space may beat the first PLAYING event. Close the transaction
+  // now and let the pending cancellation catch a late confirmation.
+  if (transport.phase === "starting"
+    && ![YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(state.playerState)) {
+    return settleTransport();
+  }
   centerPauseRequest = {
     transport,
     kind: transport.kind,
@@ -2182,9 +2201,8 @@ function requestCenterPause() {
   return true;
 }
 
-// Play is one command carrying one rate. Plain issues it at 1x with the
-// Panorama; Shift issues it at the configured rate with Center alone. Either way
-// a running playback pauses, so each engagement stays a toggle.
+// Plain and Textured Playback admit Panorama at supported rates. Fixed
+// Shift plays Center alone. A second engagement pauses any of the three.
 function toggleNativePlayback(options = {}) {
   if (!state.videoLoaded) return;
   if (transportIs(TRANSPORT_KIND.CONTEXT)) {
@@ -2204,7 +2222,7 @@ function toggleNativePlayback(options = {}) {
     // Native controls can start Center before the corresponding PLAYING event
     // reaches the parent. Materialize that playback transaction first so this
     // Pause has one explicit owner.
-    startNativePlaybackSession();
+    startNativePlaybackSession(snapshot);
     requestCenterPause();
   } else {
     startPanoramaPlaybackFromGesture({ shifted: options.fast === true });
@@ -2241,36 +2259,32 @@ function wrapPlaybackRange() {
   return true;
 }
 
-function frozenPanoramaWindow() {
-  const span = state.panorama?.span;
-  return span?.frozen && span.available ? { start: span.start, end: span.end } : null;
-}
-
 function acceptRangeTransition(result, { status, closeGuide = false } = {}) {
+  const departure = currentNeighborhood().C;
   const accepted = accept(result, {
     effect: false,
     renderGuide: true,
     status
   });
   if (!accepted) return false;
-  locateAddress(currentNeighborhood().C, { resetPanorama: true });
+  locateAfterRangeChange(departure);
   if (closeGuide) closeCompactGuideAfterSelection();
   return true;
 }
 
-function setRange(start, end, current, label, status) {
+function setRange(start, end, label, status) {
   settleBeforeAction();
-  const result = setSessionRange(state.session, start, end, current, label);
+  const current = currentNeighborhood().C;
+  const result = setSessionRange(state.session, start ?? current, end ?? current, current, label);
   if (!result.changed) {
     if (result.reason === "unchanged-range") setStatus("Range is already set to those boundaries.");
     else setStatus("Range must remain within the video and have positive duration.", true);
     return false;
   }
-  return acceptRangeTransition(result, { status });
+  return acceptRangeTransition(result, { status: status || `${label} to ${formatTime(current)}.` });
 }
 
-function focusSection(sectionId) {
-  settleBeforeAction();
+function applySectionFocus(sectionId) {
   const section = resolveSection(guide(), sectionId);
   if (!section) return;
   const result = focusSessionSection(state.session, sectionId, {
@@ -2289,8 +2303,7 @@ function focusSection(sectionId) {
   });
 }
 
-function focusActiveSpan() {
-  settleBeforeAction();
+function applyActiveSpanFocus() {
   const activeSpan = currentSpan();
   if (!activeSpan) {
     setStatus("Establish an Active Span before focusing it.", true);
@@ -2302,7 +2315,7 @@ function focusActiveSpan() {
     return;
   }
   acceptRangeTransition(result, {
-    status: `Focused Active Span ${formatRange(activeSpan)} without saving it.`
+    status: `Focused Active Span ${formatRange(activeSpan)}.`
   });
 }
 
@@ -2316,6 +2329,7 @@ function unfocus() {
 }
 
 function changeSectionWeighting(sectionId, weight) {
+  settleBeforeAction({ transport: false });
   const section = resolveSection(guide(), sectionId);
   if (!section) return false;
   const name = sectionName(section);
@@ -2333,7 +2347,6 @@ function changeSectionWeighting(sectionId, weight) {
     return false;
   }
   focusGuideRetained({ kind: "section", id: sectionId });
-  view.invalidateTimelinePins();
   const next = result.value;
   accept(result, {
     effect: false,
@@ -2344,33 +2357,13 @@ function changeSectionWeighting(sectionId, weight) {
   return true;
 }
 
-function selectedPinExtent() {
-  const pins = state.selectedPinIds
-    .map(id => getPin(guide(), id))
-    .filter(Boolean)
-    .sort((first, second) => first.t - second.t);
-  if (pins.length !== 2 || Math.abs(pins[1].t - pins[0].t) <= EPSILON) {
-    return null;
-  }
-  return {
-    start: pins[0].t,
-    end: pins[1].t,
-    startPinId: pins[0].id,
-    endPinId: pins[1].id
-  };
-}
-
-function sectionForSelectedPinExtent() {
-  const extent = selectedPinExtent();
-  if (!extent) return null;
-  const matches = guide().sections
-    .map(section => resolveSection(guide(), section))
-    .filter(section =>
-      section
-      && section.startPinId === extent.startPinId
-      && section.endPinId === extent.endPinId
-    );
-  return matches.length === 1 ? matches[0] : null;
+// A successful Enter finishes the title. Return the next key to the
+// reader, or keep it inside the compact Guide while that sheet is open.
+function finishRetainTitle(input) {
+  input.value = "";
+  if (document.activeElement !== input) return;
+  if (compactGuideOpen()) elements[`guide-tab-${state.guideTab}`].focus({ preventScroll: true });
+  else input.blur();
 }
 
 function retainCurrentAsPin(event = null, options = {}) {
@@ -2379,11 +2372,18 @@ function retainCurrentAsPin(event = null, options = {}) {
     ? ""
     : elements["pin-label"]?.value?.trim?.() || "";
   settleBeforeAction();
-  const result = pinSessionCurrent(state.session, label);
+  const selection = state.guideSelection?.kind === "pin" ? state.guideSelection : state.timelineSelection;
+  const result = pinSessionCurrent(state.session, label, selection);
+  if (result.reason === "ambiguous-pin") {
+    selectGuideTab("pins");
+    setStatus("Several Pins share this Address. Select one in Guide.");
+    return;
+  }
   if (!result.changed) {
     const pin = result.value?.pin;
     if (pin) {
       selectTimelineRetained({ kind: "pin", id: pin.id });
+      syncActiveSpanPinSelection();
       selectGuideTab("pins");
       view.renderGuide();
       view.render();
@@ -2392,27 +2392,13 @@ function retainCurrentAsPin(event = null, options = {}) {
     return;
   }
   const { pin } = result.value;
+  if (options.useFormLabel !== false) finishRetainTitle(elements["pin-label"]);
   selectTimelineRetained({ kind: "pin", id: pin.id });
   accept(result, {
     renderGuide: true,
     status: `Pinned Current at ${formatTime(pin.t)}.`
   });
-  if (options.useFormLabel !== false && elements["pin-label"]) {
-    elements["pin-label"].value = "";
-  }
   selectGuideTab("pins");
-}
-
-function selectedSectionExtent(source = null) {
-  const kind = source || elements["section-source"]?.value || "active-span";
-  return {
-    kind,
-    extent: kind === "panorama-span"
-      ? frozenPanoramaWindow()
-      : kind === "selected-pins"
-        ? selectedPinExtent()
-        : currentSpan()
-  };
 }
 
 function retainSectionFromSource(event = null, options = {}) {
@@ -2420,11 +2406,17 @@ function retainSectionFromSource(event = null, options = {}) {
   const label = options.useFormLabel === false
     ? ""
     : elements["section-label"].value.trim();
-  const { kind, extent } = selectedSectionExtent(options.source);
+  // Capture an explicit pair of Pins or Panorama Window before settling
+  // playback. The Active Span includes the passage just watched.
+  const kind = options.source || elements["section-source"].value || "active-span";
+  const captured = kind === "panorama-span"
+    ? panorama?.frozenWindow()
+    : kind === "selected-pins" ? selectedPinExtent(guide(), state.selectedPinIds) : null;
+  if (kind === "active-span" || captured) settleBeforeAction({ center: captured?.center });
+  const extent = kind === "active-span" ? currentSpan() : captured;
   if (!extent) return setStatus("Establish the selected Extent before saving a Section.", true);
-  settleBeforeAction();
   const result = kind === "active-span"
-    ? retainSessionActiveSpanAsSection(state.session, label)
+    ? retainSessionActiveSpanAsSection(state.session, label, state.timelineSelection)
     : saveExtentAsSection(
       state.session,
       extent,
@@ -2449,6 +2441,8 @@ function retainSectionFromSource(event = null, options = {}) {
     return;
   }
   if (kind === "selected-pins") state.selectedPinIds = [];
+  if (!options.source) elements["section-source"].value = "active-span";
+  if (options.useFormLabel !== false) finishRetainTitle(elements["section-label"]);
   selectTimelineRetained({
     kind: "section",
     id: result.value.section.id
@@ -2459,7 +2453,6 @@ function retainSectionFromSource(event = null, options = {}) {
       ? `Saved Section “${label}”.`
       : `Saved untitled Section ${formatRange(extent)}.`
   });
-  if (options.useFormLabel !== false) elements["section-label"].value = "";
   selectGuideTab("sections");
 }
 
@@ -2628,9 +2621,6 @@ function revealPin(pinId) {
   focusGuideRetained({ kind: "pin", id: pin.id });
   view.renderGuide();
   view.render();
-  elements["pins-list"]
-    ?.querySelector?.(`[data-pin-go="${pin.id}"]`)
-    ?.scrollIntoView?.({ block: "nearest" });
   setStatus(`Showing ${pinNameFor(pin.id)} in Pins.`);
 }
 
@@ -2763,7 +2753,6 @@ function submitGuideDialog(event) {
     );
     if (result.changed) {
       focusGuideRetained({ kind: "section", id: action.id });
-      view.invalidateTimelinePins();
     }
     status = result.changed
       ? `Unlinked the ${action.role} endpoint. Drag its Pin onto another Pin and pause to link them.`
@@ -2810,17 +2799,17 @@ function goToPin(pin, operator = "pin", options = {}) {
     view.renderGuide();
     view.render();
   }
-  closeCompactGuideAfterSelection();
 }
 
 function goToAdjacentPin(direction, options = {}) {
+  const stay = prepareMovement();
   const projection = timelineProjection();
   const pin = direction === "backward"
     ? previousPin(guide(), currentNeighborhood().C, activeRange(), projection)
     : nextPin(guide(), currentNeighborhood().C, activeRange(), projection);
   if (!pin) {
     setStatus(`There is no ${direction === "backward" ? "previous" : "next"} Pin within the active Range.`);
-    return false;
+    return stay();
   }
   const destinationSelection = pin.stopKind === "range-boundary"
     ? null
@@ -2830,7 +2819,6 @@ function goToAdjacentPin(direction, options = {}) {
   const carry = options.carryRetained === true || state.carryModifier;
   const hasCarrySelection = carry && Boolean(state.timelineSelection);
   if (!carry && destinationSelection) selectTimelineRetained(destinationSelection);
-  settleBeforeAction({ replacingContext: true });
   const originModel = snapshotModel(model(), { cloneGuide: carry });
   let result = stepToPinSession(state.session, pin.t, direction, {
     stepSeconds: reachFor(direction),
@@ -2838,7 +2826,7 @@ function goToAdjacentPin(direction, options = {}) {
   });
   if (!result.changed) {
     setStatus(`Current is already at that Pin.`);
-    return false;
+    return stay();
   }
   result = carryRetainedThrough(
     result,
@@ -2924,6 +2912,8 @@ function extendIntervalToRetained(kind, id, name, options = {}) {
 // is not in the Guide and owns no identity -- composes exactly as a Section
 // does. Composition is a fact about extents, not about retained objects.
 function extendIntervalToExtent(extent, name, selection = null, options = {}) {
+  // Extend the passage that would settle now, including fresh playback.
+  settleBeforeAction({ replacingContext: true });
   const activeSpan = currentSpan();
   if (!activeSpan || !extent) return false;
   const span = {
@@ -2949,7 +2939,6 @@ function extendIntervalToExtent(extent, name, selection = null, options = {}) {
   if (options.consumeShiftOwner) {
     consumeShiftLayer(options.consumeShiftOwner);
   }
-  closeCompactGuideAfterSelection();
   return true;
 }
 
@@ -2984,12 +2973,6 @@ function selectSectionAsActiveSpan(sectionId, options = {}) {
     view.renderGuide();
     view.render();
   }
-  closeCompactGuideAfterSelection();
-}
-
-function clearMetadataRetry() {
-  if (metadataTimer !== null) clearTimeout(metadataTimer);
-  metadataTimer = null;
 }
 
 // Chapters, selections, previews, and gesture accumulators have meaning only inside
@@ -2997,16 +2980,17 @@ function clearMetadataRetry() {
 // different video is cued so no route can carry an Address or retained identity
 // across source identity.
 function resetSourceScopedState() {
+  elements["section-source"].value = "active-span";
   state.chapters = [];
   state.chaptersShownOnTimeline = false;
-  if (elements["chapter-source"]) elements["chapter-source"].value = "";
+  for (const id of ["pin-label", "section-label", "chapter-source"]) elements[id].value = "";
   state.timelineSelection = null;
   state.guideSelection = null;
   state.selectedPinIds = [];
   state.shiftLayers = { matrix: false, guide: false };
   state.shiftKeyHeld = false;
   state.guideDrag = null;
-  state.guideClickSuppressed = false;
+  state.suppressDragClick = false;
   state.currentDrag = null;
   state.directFrame = null;
   state.weightRelaxation = null;
@@ -3022,13 +3006,13 @@ function resetSourceScopedState() {
   state.traversalTrace = createTraversalTrace(0);
   state.traversalProspects = clearTraversalProspects();
   state.sourceGeneration = null;
-  state.rippleObservation = null;
   state.ghostKeyHeld = false;
   state.ghostGesture = null;
   state.ghostWheel = null;
   state.panorama = null;
-  view.setPreviewAction(null);
-  view.setPreviewSection(null);
+  timelineRelease = null;
+  view.readRuler(null);
+  view.clearPreview();
 }
 
 function createLoadRequest(parsed) {
@@ -3054,7 +3038,8 @@ function currentLoadRequest(request) {
 // adapter receives the next identity. No timer, preview or transaction may be
 // allowed to checkpoint against the next Session.
 function transitionSourceBoundary() {
-  clearMetadataRetry();
+  pendingPlayEvent = false;
+  state.metadataWait = null;
   stepGesture?.cancel({ finalize: false });
   if (state.currentDrag) {
     finishCurrentDrag({ pointerId: state.currentDrag.pointerId }, { cancel: true });
@@ -3081,15 +3066,14 @@ function transitionSourceBoundary() {
   resetSourceScopedState();
   state.pendingStep = null;
   state.dragHandle = null;
-  state.rangeDragOrigin = null;
-  state.rangeDragProjection = null;
   state.transport = idleTransport();
   state.availableRates = [1];
   state.videoLoaded = false;
+  lastCenterSample = null;
   state.videoId = null;
+  state.playerState = YOUTUBE_STATE.UNKNOWN;
   panorama?.resetSources?.();
   state.session = createSession({ stepDistance: preferences.stepDistance });
-  view.invalidateTimelinePins();
   view.renderGuide();
   view.render();
 }
@@ -3099,30 +3083,28 @@ function initializeVideo(request = pendingLoad) {
   const snapshot = playerSnapshot();
   // CUED and duration events are not generation-tagged by YouTube. The loaded
   // adapter identity closes that gap: stale A can never initialize request B.
-  if (!snapshot.videoId || snapshot.videoId !== request.videoId) return;
+  const prepared = snapshot.state === YOUTUBE_STATE.CUED || state.playerState === YOUTUBE_STATE.CUED;
+  const missingSource = !snapshot.videoId || snapshot.videoId !== request.videoId
+    || (!prepared && state.metadataWait !== "duration");
   const duration = snapshot.duration;
-  if (!Number.isFinite(duration) || duration <= 0) {
-    const startedAt = request.metadataStartedAt || Date.now();
-    if (!request.metadataStartedAt) {
-      request = Object.freeze({ ...request, metadataStartedAt: startedAt });
-      if (currentLoadRequest(pendingLoad)) pendingLoad = request;
+  if (missingSource || !Number.isFinite(duration) || duration <= 0) {
+    // The existing player poll retries the same immutable request. Some
+    // videos publish metadata only after native playback begins. Expose
+    // Center then, but never show an unconfirmed source or invent a Range.
+    if (Date.now() - request.metadataStartedAt < METADATA_GRACE_MS) return;
+    const waiting = missingSource ? "identity" : "duration";
+    if (state.metadataWait !== waiting) {
+      state.metadataWait = waiting;
+      setStatus(missingSource
+        ? "Waiting for YouTube to confirm the video. Check the link or try Load again."
+        : "Waiting for the duration. Press Play in Center to load the video.");
+      view.render();
     }
-    if (Date.now() - startedAt < METADATA_GRACE_MS) {
-      setStatus("Reading YouTube video metadata…");
-      if (metadataTimer === null) {
-        metadataTimer = window.setTimeout(() => {
-          metadataTimer = null;
-          initializeVideo(request);
-        }, METADATA_RETRY_MS);
-      }
-      return;
-    }
-    clearMetadataRetry();
-    if (currentLoadRequest(request)) pendingLoad = null;
-    setStatus("YouTube did not provide a valid duration.", true);
     return;
   }
-  clearMetadataRetry();
+  const nativeStart = state.metadataWait === "duration"
+    && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(snapshot.state);
+  state.metadataWait = null;
 
   const requestedStart = clamp(request.startSeconds || 0, 0, duration);
   state.videoId = request.videoId;
@@ -3136,12 +3118,11 @@ function initializeVideo(request = pendingLoad) {
   });
   state.sourceGeneration = request.generation;
   state.videoLoaded = true;
+  lastCenterSample = snapshot;
   centerPauseRequest = null;
   state.transport = idleTransport();
   state.pendingStep = null;
   state.dragHandle = null;
-  state.rangeDragOrigin = null;
-  state.rangeDragProjection = null;
   state.timelineSelection = null;
   state.guideSelection = null;
   state.selectedPinIds = [];
@@ -3150,11 +3131,11 @@ function initializeVideo(request = pendingLoad) {
   state.availableRates = snapshot.availableRates;
   renderPlaybackRateChoices();
   state.playerState = snapshot.state;
-  view.invalidateTimelinePins();
   if (currentLoadRequest(request)) pendingLoad = null;
 
-  locateAddress(requestedStart);
-  // Build and chapter Tail/Lead before the Center transport surface becomes active.
+  if (!nativeStart) locateAddress(requestedStart);
+  else if (snapshot.state === YOUTUBE_STATE.PLAYING) startNativePlaybackSession(snapshot);
+  // Prepare Tail and Lead before the Center transport surface becomes active.
   // This keeps the first parent-owned playback gesture synchronous across all
   // ready players instead of racing the polling interval.
   panorama?.tick();
@@ -3191,21 +3172,27 @@ function initializeVideo(request = pendingLoad) {
   view.render();
 }
 
-function chapterPendingVideo() {
+function preparePendingVideo() {
   if (!state.playerReady || !pendingLoad) return;
-  if (pendingLoad.generation === chapterGeneration) return;
+  if (pendingLoad.generation === preparedGeneration) return;
   const request = Object.freeze({
     ...pendingLoad,
     metadataStartedAt: Date.now()
   });
   pendingLoad = request;
-  chapterGeneration = request.generation;
+  preparedGeneration = request.generation;
   transitionSourceBoundary();
-  player.chapter(request.videoId, request.startSeconds || 0);
+  player.prepareVideo(request.videoId, request.startSeconds || 0);
   setStatus("Loading YouTube video metadata…");
 }
 
 function handlePlayerStateChange(name, _rawState, metadata = {}) {
+  // An old PLAYING notification cannot accept a Ghost or flush a held
+  // Step. If the event leads the clock, the poll can confirm it instead.
+  const sample = metadata.sample ?? readCenter();
+  if (!sample) return;
+  pendingPlayEvent = name === YOUTUBE_STATE.PLAYING && sample.state !== name && state.videoLoaded;
+  if (pendingPlayEvent) return;
   state.playerState = name;
   if ([
     YOUTUBE_STATE.PLAYING,
@@ -3225,6 +3212,14 @@ function handlePlayerStateChange(name, _rawState, metadata = {}) {
     return;
   }
 
+  // End may describe an earlier lap. A stall or restart can precede
+  // the poll by a full tick. Always check the clock of the current pass.
+  const continuing = state.transport.phase === "playing" && !centerPauseRequest
+    && (name === YOUTUBE_STATE.BUFFERING || name === YOUTUBE_STATE.PLAYING);
+  if (transportIs(TRANSPORT_KIND.PLAYBACK) && (name === YOUTUBE_STATE.ENDED || continuing)) {
+    return observeCenter(sample);
+  }
+
   if (name === YOUTUBE_STATE.PLAYING) {
     if (centerPauseRequest?.cancelOnPlaying) {
       centerPauseRequest = null;
@@ -3233,17 +3228,20 @@ function handlePlayerStateChange(name, _rawState, metadata = {}) {
       return;
     }
     if (isTransportActive(state.transport)) {
-      state.transport = withTransportPhase(state.transport, "playing");
-      // Pause can be requested while YouTube still reports its preceding
-      // paused/cued state. Reissue the owned command once the iframe confirms
-      // that it can consume Pause.
-      if (centerPauseRequest && pauseRequestOwns(state.transport)) {
-        player.pause();
+      if (transportIs(TRANSPORT_KIND.PLAYBACK) && state.transport.phase === "starting" && !centerPauseRequest) {
+        setStatus(`Playing through Range ${formatRange(activeRange())}.`);
       }
-      view.render();
-      return;
+      state.transport = withTransportPhase(state.transport, "playing");
+      // Pause can beat the first Play confirmation. Reissue the owned
+      // command once the iframe can consume it.
+      if (pauseRequestOwns(state.transport)) {
+        player.pause();
+        view.render(sample);
+        return;
+      }
+      return observeCenter(sample);
     }
-    startNativePlaybackSession();
+    startNativePlaybackSession(sample);
     return;
   }
 
@@ -3253,7 +3251,7 @@ function handlePlayerStateChange(name, _rawState, metadata = {}) {
     && pauseRequestOwns(state.transport)
     && isTransportActive(state.transport)
   ) {
-    settlePausedTransport();
+    settlePausedTransport(sample.time);
     return;
   }
 
@@ -3267,14 +3265,7 @@ function handlePlayerStateChange(name, _rawState, metadata = {}) {
   }
 
   if (name === YOUTUBE_STATE.PAUSED && isTransportActive(state.transport)) {
-    settlePausedTransport();
-    return;
-  }
-
-  if (name === YOUTUBE_STATE.ENDED && transportIs(TRANSPORT_KIND.PLAYBACK)) {
-    if (wrapPlaybackRange()) return;
-    settleTransport({ issuePause: false });
-    setStatus("Playback reached Range End.");
+    settlePausedTransport(sample.time);
     return;
   }
 
@@ -3282,37 +3273,40 @@ function handlePlayerStateChange(name, _rawState, metadata = {}) {
 }
 
 function handlePlaybackRateChange(rate) {
+  const sample = readCenter();
+  if (!sample) return;
   if (!transportIs(TRANSPORT_KIND.PLAYBACK)) {
     view.render();
     return;
   }
+  const confirmed = withPlaybackActualRate(state.transport, rate);
+  if (confirmed === state.transport) return;
   const panoramaWasAvailable = playbackAllowsPanorama(state.transport, { offeredRates: offeredRates() });
-  state.transport = withPlaybackActualRate(state.transport, rate);
+  state.transport = confirmed;
   if (state.transport.shiftPlayback) {
     applyActiveShiftPlaybackPolicy({
       issueRate: false,
+      sample,
       panoramaWasAvailable,
       reason: "confirmed-playback-rate"
     });
-    view.render();
-    return;
+  } else {
+    reconcilePlaybackPanorama(panoramaWasAvailable, "confirmed-playback-rate", sample);
   }
-  reconcilePlaybackPanorama(panoramaWasAvailable, "confirmed-playback-rate");
-  view.render();
+  // Retune both sides as soon as Center confirms its new rate.
+  tickObservation(sample);
 }
 
-function reconcilePlaybackPanorama(panoramaWasAvailable, reason) {
+function reconcilePlaybackPanorama(panoramaWasAvailable, reason, sample) {
   if (!transportIs(TRANSPORT_KIND.PLAYBACK)) return;
   const panoramaIsAvailable = playbackAllowsPanorama(
     state.transport,
     { offeredRates: offeredRates() }
   );
-  const center = clamp(safeCurrentTime(), activeRange().start, activeRange().end);
-  if (panoramaIsAvailable && !panoramaWasAvailable) {
-    panorama?.resumeAt?.({ center, reason });
-  } else if (!panoramaIsAvailable && panoramaWasAvailable) {
-    panorama?.pause({ center, freeze: false });
-  }
+  if (panoramaIsAvailable === panoramaWasAvailable) return;
+  const center = clamp(observationSnapshot(sample).time, activeRange().start, activeRange().end);
+  if (panoramaIsAvailable) panorama?.resumeAt?.({ center, reason });
+  else panorama?.pause({ center, freeze: false });
 }
 
 // Reconfigure one live Shift Playback without settling, rebasing, or replacing
@@ -3320,6 +3314,7 @@ function reconcilePlaybackPanorama(panoramaWasAvailable, reason) {
 // atomic pure result; actual-rate evidence then owns the Panorama edge.
 function applyActiveShiftPlaybackPolicy({
   issueRate = true,
+  sample,
   panoramaWasAvailable = null,
   reason = "playback-policy"
 } = {}) {
@@ -3328,49 +3323,39 @@ function applyActiveShiftPlaybackPolicy({
     || state.transport.shiftPlayback !== true
   ) return false;
 
-  const priorEligibility = panoramaWasAvailable ?? playbackAllowsPanorama(
-    state.transport,
-    { offeredRates: offeredRates() }
-  );
-  const previousRequestedRate = state.transport.requestedRate;
-  const policyInputs = {
+  const previous = state.transport;
+  const center = clamp(observationSnapshot(sample).time, activeRange().start, activeRange().end);
+  const rates = offeredRates();
+  state.transport = withDerivedPlaybackPolicy(previous, {
     shiftPlayback: true,
     texturedEnabled: state.texturedPlaybackEnabled === true,
     fixedRateWish: state.playbackRate,
-    effectiveWeight: timelineProjection().effectiveWeightAtSource(safeCurrentTime()),
-    offeredRates: offeredRates(),
-    actualRate: state.transport.actualRate
-  };
-  const policy = derivePlaybackPolicy(policyInputs);
-  state.transport = withDerivedPlaybackPolicy(state.transport, policyInputs);
-
-  if (issueRate && state.transport.requestedRate !== previousRequestedRate) {
+    effectiveWeight: timelineProjection().effectiveWeightAtSource(center),
+    offeredRates: rates,
+    actualRate: previous.actualRate
+  });
+  // A new offer or rate confirmation can change eligibility on its own.
+  // Between those events most samples stay on the same step of the ladder.
+  if (previous === state.transport && panoramaWasAvailable === null) return true;
+  if (issueRate && state.transport.requestedRate !== previous.requestedRate) {
     player.setRate(state.transport.requestedRate);
   }
-  const center = clamp(safeCurrentTime(), activeRange().start, activeRange().end);
-  if (policy.panoramaEligibility && !priorEligibility) {
-    panorama?.resumeAt?.({ center, reason });
-  } else if (!policy.panoramaEligibility && priorEligibility) {
-    panorama?.pause({ center, freeze: false });
-  }
+  const prior = panoramaWasAvailable ?? playbackAllowsPanorama(previous, { offeredRates: rates });
+  reconcilePlaybackPanorama(prior, reason, sample);
   return true;
 }
 
 function handleAutoplayBlocked() {
-  if (isTransportActive(state.transport)) settleTransport({ issuePause: false });
+  const sample = readCenter();
+  if (!sample) return;
+  if (isTransportActive(state.transport)) settleTransport({ issuePause: false, center: sample.time });
   setStatus("The browser blocked scripted observation. Start the video once with YouTube’s native control, then retry.", true);
 }
 
 function handlePlayerError(code) {
-  const actualVideoId = playerSnapshot().videoId;
-  if (
-    pendingLoad
-    && actualVideoId
-    && actualVideoId !== pendingLoad.videoId
-  ) return;
+  if (!readCenter()) return;
   transitionSourceBoundary();
   pendingLoad = null;
-  state.playerState = YOUTUBE_STATE.UNKNOWN;
   view.render();
   const messages = {
     2: "Invalid YouTube video identifier.",
@@ -3383,16 +3368,60 @@ function handlePlayerError(code) {
   setStatus(messages[code] || `YouTube embed error ${code}.`, true);
 }
 
+function missedEntry(transport, position) {
+  const lead = transport.entry - position;
+  // Allow the decoder to play through a preceding keyframe, including
+  // at a slow Shift rate. An unreachable entry gets one retry per pass.
+  const grace = lead > 0 && lead <= KEYFRAME_LEAD_SECONDS
+    ? Math.max(TRANSPORT_START_GRACE_MS, KEYFRAME_LEAD_SECONDS * 1000 / (transport.actualRate || 1) + POLL_MS)
+    : TRANSPORT_START_GRACE_MS;
+  return Date.now() - transport.startedAt > grace;
+}
+
+// One observation drives all three panes and the map. Sample moving
+// pictures before paint. The ordinary poll handles preparation, stills,
+// stalls and environments where animation frames are unavailable.
+function followPictures() {
+  framePending = false;
+  if (isTransportActive(state.transport) && state.playerState === YOUTUBE_STATE.PLAYING) {
+    pollPlayer();
+  }
+}
+
 function pollPlayer() {
-  if (!state.videoLoaded || !player || !state.playerReady) {
-    panorama?.tick();
+  if (framePending && !document.hidden) return;
+  if (!player || !state.playerReady) return;
+  if (!state.videoLoaded) {
+    if (pendingLoad?.generation === preparedGeneration) initializeVideo();
     return;
   }
-  // YouTube commonly reports only 1x until the iframe has actually entered
-  // playback, so the offer is re-read rather than trusted once at load. Unknown
-  // is not the same as unsupported -- the same rule the Panorama already follows.
-  const offered = playerSnapshot().availableRates;
-  if (offered.join(",") !== (state.availableRates || []).join(",")) {
+  const sample = readCenter();
+  if (!sample) return;
+  // A drag supplies its own Frame and seeks. Keep Cursor honest if a
+  // decoder arrives while the hand is still.
+  if (state.directFrame && pointerDrag()) return view.renderTransport(sample);
+  // A physical Play can precede (or outlive) its notification. Confirm
+  // only an expected start. An unowned sample may be decoding a still.
+  const awaitingPlay = pendingPlayEvent || state.transport.phase === "starting"
+    || centerPauseRequest?.cancelOnPlaying;
+  if (awaitingPlay && sample.state === YOUTUBE_STATE.PLAYING) {
+    return handlePlayerStateChange(sample.state, sample.rawState, { sample });
+  }
+  observeCenter(sample);
+}
+
+// Rate choice, Panorama, Cursor and every projected action share one
+// observation. A 1× offer can expand after the first Play.
+function observeCenter(sample) {
+  if (!framePending && sample.state === YOUTUBE_STATE.PLAYING && isTransportActive(state.transport)
+    && !document.hidden && window.requestAnimationFrame) {
+    framePending = true;
+    window.requestAnimationFrame(followPictures);
+  }
+  if (transportIs(TRANSPORT_KIND.PLAYBACK)) state.playerState = sample.state;
+  const offered = sample.availableRates;
+  const changedOffer = offered.join(",") !== (state.availableRates || []).join(",");
+  if (changedOffer) {
     const panoramaWasAvailable = transportIs(TRANSPORT_KIND.PLAYBACK)
       ? playbackAllowsPanorama(state.transport, { offeredRates: offeredRates() })
       : false;
@@ -3402,14 +3431,15 @@ function pollPlayer() {
       if (state.transport.shiftPlayback) {
         applyActiveShiftPlaybackPolicy({
           panoramaWasAvailable,
+          sample,
           reason: "playback-rate-offer"
         });
       } else {
-        reconcilePlaybackPanorama(panoramaWasAvailable, "playback-rate-offer");
+        reconcilePlaybackPanorama(panoramaWasAvailable, "playback-rate-offer", sample);
       }
     }
   }
-  const now = safeCurrentTime();
+  const now = sample.time;
   let transport = state.transport;
   const programmaticPlacementActive = programmaticPlacementOwns(now);
 
@@ -3417,11 +3447,12 @@ function pollPlayer() {
   // complete policy is re-derived even when only Effective Weight changed, so
   // no event path can partially update a running transaction.
   if (
-    transport.kind === TRANSPORT_KIND.PLAYBACK
+    !changedOffer && transport.kind === TRANSPORT_KIND.PLAYBACK
     && transport.shiftPlayback === true
     && transport.ratePolicy?.kind === RATE_POLICY_KIND.TEXTURED
   ) {
     applyActiveShiftPlaybackPolicy({
+      sample,
       reason: "effective-weight"
     });
     transport = state.transport;
@@ -3429,36 +3460,52 @@ function pollPlayer() {
 
   if (
     isTransportActive(transport)
-    && transport.phase === "playing"
-    && state.playerState === YOUTUBE_STATE.PAUSED
+    && (transport.phase === "playing" || pauseRequestOwns(transport))
+    && sample.state === YOUTUBE_STATE.PAUSED
   ) {
-    settlePausedTransport();
+    // A genuine pause can become observable after the callback. Conversely,
+    // a late acknowledgement alone cannot stop a newer playing pass.
+    state.playerState = sample.state;
+    settlePausedTransport(now);
     return;
   }
 
   if (transport.kind === TRANSPORT_KIND.CONTEXT) {
-    const inside = now >= transport.start - EPSILON && now < transport.end - EPSILON;
+    const inside = insideContext(transport, now);
     if (!transport.enteredWindow) {
       if (inside) transport.enteredWindow = true;
-      else if (Date.now() - transport.startedAt > TRANSPORT_START_GRACE_MS) {
+      else if (missedEntry(transport, now)) {
+        if (transport.retries || document.hidden) {
+          settleTransport();
+          setStatus("Context stopped before reaching the requested passage.");
+          return;
+        }
+        transport.retries++;
         transport.startedAt = Date.now();
         placePlayer(transport.start);
         player.setRate(1);
         player.play();
+        return tickObservation();
       }
     } else if (!inside) {
-      settleTransport({ completeRipple: rippleOwnsContext(transport) });
+      // Leaving through the Start (e.g. a backward scrub) interrupted this
+      // observation. Only a confirmed passage to the End contributes futures.
+      settleTransport({
+        completeRipple: transport.phase === "playing" && now >= transport.end
+      });
       return;
     }
-  } else if (transport.kind === TRANSPORT_KIND.PLAYBACK && state.playerState === YOUTUBE_STATE.PLAYING) {
+  } else if (transport.kind === TRANSPORT_KIND.PLAYBACK
+    && (sample.state === YOUTUBE_STATE.PLAYING || sample.state === YOUTUBE_STATE.ENDED)) {
     if (!transport.enteredPath) {
-      const entry = Number.isFinite(transport.entry)
-        ? transport.entry
-        : transport.departure;
-      const entered = now >= entry - NATIVE_POSITION_TOLERANCE_SECONDS
-        && now <= entry + 1.5;
-      if (entered) transport.enteredPath = true;
-      else if (Date.now() - transport.startedAt > TRANSPORT_START_GRACE_MS) {
+      const entry = transport.entry;
+      if (playbackPosition(transport, now) !== null) transport.enteredPath = true;
+      else if (missedEntry(transport, now)) {
+        if (transport.retries) {
+          settleTransport({ center: now });
+          setStatus("Playback stopped before reaching the requested Address.", true);
+          return;
+        }
         state.transport = retryPlaybackTransport(state.transport);
         state.transport = withPlaybackRequestedRate(
           state.transport,
@@ -3471,16 +3518,16 @@ function pollPlayer() {
         placePlayer(entry);
         player.setRate(transport.requestedRate);
         player.play();
+        return tickObservation();
       }
-      panorama?.tick();
-      view.renderTransport();
-      return;
+      return tickObservation(sample);
     }
     if (now < activeRange().start - EPSILON) {
       placePlayer(activeRange().start);
-    } else if (now >= activeRange().end - EPSILON) {
+      return tickObservation();
+    } else if (now >= activeRange().end || sample.state === YOUTUBE_STATE.ENDED) {
       if (wrapPlaybackRange()) return;
-      settleTransport();
+      settleTransport({ center: now });
       setStatus("Playback reached Range End.");
       return;
     }
@@ -3499,73 +3546,67 @@ function pollPlayer() {
   // Transport owns discontinuities such as Range wrap. Resolve those first so
   // the Panorama observes the rebased Center once instead of reacting to the
   // out-of-window frame and then being placed again by the wrap.
-  panorama?.tick();
-  view.renderTransport();
+  tickObservation(sample);
 }
 
-function timeFromPointer(
-  event,
-  projection = timelineProjection(),
-  constrainToRange = false
-) {
-  const rect = elements.timeline.getBoundingClientRect();
-  if (!Number.isFinite(rect.width) || rect.width <= 0) return currentNeighborhood().C;
-  const coordinate = projection.fractionToCoordinate(
-    (event.clientX - rect.left) / rect.width
-  );
-  const source = projection.timelineToSource(coordinate);
-  if (!constrainToRange) return source;
-  const range = activeRange();
-  const projectedStart = projection.sourceToTimeline(range.start);
-  const projectedEnd = projection.sourceToTimeline(range.end);
-  if (
-    coordinate < Math.min(projectedStart, projectedEnd) - EPSILON
-    || coordinate > Math.max(projectedStart, projectedEnd) + EPSILON
-  ) {
-    return source;
+function tickObservation(sample = playerSnapshot()) {
+  // A changed Panorama already renders the observation through onChange.
+  const before = state.panorama;
+  panorama?.tick(sample);
+  if (state.panorama === before) view.renderTransport(sample);
+}
+
+// All direct manipulation measures displacement from the point picked up.
+// The finger may be well inside a wire or off the centre of a wide target.
+// A change of gain during a drag starts at the last candidate, so engaging
+// or releasing Shift never rescales the distance already travelled.
+function captureGrip(event, source) {
+  // The first move can already cross into the Center iframe. Capture on
+  // the hit control now so even a stationary press keeps its click target.
+  capturePointer(event.target, event);
+  return {
+    pointerId: event.pointerId,
+    surfaceWidth: elements.timeline.getBoundingClientRect().width,
+    projection: timelineProjection(),
+    originClientX: event.clientX,
+    originSource: source,
+    gripX: event.clientX,
+    gripSource: source,
+    precision: event.shiftKey === true
+  };
+}
+
+function capturePointer(element, event) {
+  try {
+    element?.setPointerCapture?.(event.pointerId);
+  } catch {
+    // The document also tracks movement, release and cancellation.
   }
-  return clamp(source, range.start, range.end);
 }
 
-function sourceFromPointerInProjection(
-  event,
-  projection,
-  originSource
-) {
-  const rect = elements.timeline.getBoundingClientRect();
-  if (!Number.isFinite(rect.width) || rect.width <= 0) return originSource;
-  const coordinate = projection.fractionToCoordinate(
-    (event.clientX - rect.left) / rect.width
-  );
-  return projection.timelineToSource(coordinate);
-}
-
-function sourceFromRelativeDragDelta(event, drag) {
-  const width = drag.surfaceWidth;
-  if (!Number.isFinite(width) || width <= 0) return drag.originSource;
-  const originCoordinate = drag.projection.sourceToTimeline(drag.originSource);
-  const coordinate = clamp(
-    originCoordinate
-      + drag.projection.fractionToDistance(
-          (event.clientX - drag.originClientX) / width
-        ),
-    drag.projection.viewStart,
-    drag.projection.viewEnd
-  );
-  return drag.projection.timelineToSource(coordinate);
-}
-
-// Fine movement is performed in source time and then reprojected, so Section
-// Weight cannot change the temporal size of one nudge.
-function precisionDragSource(event, drag) {
-  const range = activeRange();
-  const rect = elements.timeline.getBoundingClientRect();
-  const width = Number(drag.surfaceWidth) || Number(rect.width) || 1;
-  const span = Math.max(EPSILON, range.end - range.start);
-  const quantum = nudgeQuantum();
-  const raw = drag.originSource
-    + (event.clientX - drag.originClientX) / width * span * PRECISION_DRAG_GAIN;
-  return clamp(Math.round(raw / quantum) * quantum, range.start, range.end);
+function dragSource(event, drag) {
+  const { surfaceWidth, projection } = drag;
+  if (!(surfaceWidth > 0)) return drag.originSource;
+  const precision = event.shiftKey === true;
+  if (precision !== drag.precision) {
+    drag.gripX = drag.lastX ?? drag.originClientX;
+    drag.gripSource = drag.lastSource ?? drag.gripSource;
+    drag.precision = precision;
+  }
+  const fraction = (event.clientX - drag.gripX) / surfaceWidth;
+  const { start, end } = projection.viewExtent;
+  let candidate;
+  if (precision) {
+    // Precision is measured in source quanta, independent of Weight.
+    const range = drag.originModel?.range || activeRange();
+    const quantum = nudgeQuantum();
+    const delta = fraction * (range.end - range.start) * PRECISION_DRAG_GAIN;
+    candidate = drag.gripSource + Math.round(delta / quantum) * quantum;
+  } else {
+    candidate = projection.sourceAtOffset(drag.gripSource, projection.fractionToDistance(fraction));
+  }
+  drag.lastX = event.clientX;
+  return clamp(candidate, start, end);
 }
 
 function pinSnapCandidate(drag, address) {
@@ -3574,21 +3615,19 @@ function pinSnapCandidate(drag, address) {
   if (!sectionsForPin(sourceGuide, drag.id).length) return null;
   const width = Number(drag.surfaceWidth);
   if (!Number.isFinite(width) || width <= 0) return null;
-  const coordinate = drag.projection.sourceToTimeline(address);
+  const distance = pin => drag.projection.timelineDistance(address, pin.t);
   const maximumDistance = drag.projection.fractionToDistance(
     PIN_SNAP_DISTANCE_PX / width
   );
   return orderedPins(sourceGuide)
     .filter(pin =>
       pin.id !== drag.id
-      && Math.abs(
-        drag.projection.sourceToTimeline(pin.t) - coordinate
-      ) <= maximumDistance
+      && contains(activeRange(), pin.t)
+      && distance(pin) <= maximumDistance
       && canLinkPins(sourceGuide, drag.id, pin.id).allowed
     )
     .sort((first, second) =>
-      Math.abs(drag.projection.sourceToTimeline(first.t) - coordinate)
-      - Math.abs(drag.projection.sourceToTimeline(second.t) - coordinate)
+      distance(first) - distance(second)
       || sectionsForPin(sourceGuide, second.id).length
         - sectionsForPin(sourceGuide, first.id).length
       || first.createdAt - second.createdAt
@@ -3596,10 +3635,13 @@ function pinSnapCandidate(drag, address) {
 }
 
 function clearPinSnapArm(drag) {
-  if (drag?.snapArmTimer !== null && drag?.snapArmTimer !== undefined) {
-    window.clearTimeout(drag.snapArmTimer);
+  if (!drag) return;
+  window.clearTimeout(drag.snapArmTimer);
+  drag.snapArmTimer = null;
+  if (drag.snapArmed) {
+    drag.snapArmed = false;
+    setStatus(drag.previousStatus.text, drag.previousStatus.error);
   }
-  if (drag) drag.snapArmTimer = null;
 }
 
 function updatePinSnapTarget(drag, target) {
@@ -3607,7 +3649,6 @@ function updatePinSnapTarget(drag, target) {
   if (targetId === drag.snapTargetPinId) return;
   clearPinSnapArm(drag);
   drag.snapTargetPinId = targetId;
-  drag.snapArmed = false;
   if (!targetId) return;
   drag.snapArmTimer = window.setTimeout(() => {
     if (
@@ -3615,9 +3656,11 @@ function updatePinSnapTarget(drag, target) {
       || drag.snapTargetPinId !== targetId
     ) return;
     drag.snapArmTimer = null;
+    drag.previousStatus = {
+      text: elements.status.textContent, error: elements.status.classList.contains("error")
+    };
     drag.snapArmed = true;
     const targetPin = getPin(guide(), targetId);
-    view.invalidateTimelinePins();
     view.renderGuide();
     view.render();
     setStatus(
@@ -3637,11 +3680,7 @@ function updatePinSnapTarget(drag, target) {
 function composesFocusedRange(pin, section) {
   if (!model().focus) return false;
   const range = activeRange();
-  const onBoundary = address => Number.isFinite(address)
-    && (
-      Math.abs(address - range.start) <= EPSILON
-      || Math.abs(address - range.end) <= EPSILON
-    );
+  const onBoundary = address => sameAddress(address, range.start) || sameAddress(address, range.end);
   if (pin) return onBoundary(pin.t);
   if (section) return onBoundary(section.start) || onBoundary(section.end);
   return false;
@@ -3650,8 +3689,7 @@ function composesFocusedRange(pin, section) {
 function beginGuideDrag(kind, id, event, options = {}) {
   if (
     !state.videoLoaded
-    || state.dragHandle
-    || state.guideDrag
+    || pointerDrag()
     || (Number.isFinite(event.button) && event.button !== 0)
   ) return;
   const pin = kind === "pin" ? getPin(guide(), id) : null;
@@ -3663,28 +3701,17 @@ function beginGuideDrag(kind, id, event, options = {}) {
     );
     return;
   }
-  const timelineSurface = elements.timeline.contains?.(event.target);
-  const surface = options.surface || (timelineSurface ? "timeline" : "relative");
-  const timelineWidth = elements.timeline.getBoundingClientRect().width;
+  const grip = pin?.t ?? clamp(timeFromPointer(event.clientX, false), section.start, section.end);
   state.guideDrag = {
+    ...captureGrip(event, grip),
     kind,
     id,
-    pointerId: event.pointerId,
-    originClientX: event.clientX,
-    surface,
-    surfaceWidth: Number(options.surfaceWidth) || timelineWidth,
-    origin: options.origin || (timelineSurface ? "timeline" : "guide"),
+    origin: options.origin || "timeline",
     sectionId: options.sectionId || null,
-    originSource: pin?.t ?? section.start,
-    originSection: section
-      ? { start: section.start, end: section.end }
-      : null,
     originModel: null,
     originHistory: null,
     originFuture: null,
-    projection: timelineProjection(),
     threshold: Number(options.threshold) || 6,
-    precision: event.shiftKey === true,
     moved: false,
     changed: false,
     blockedReason: null,
@@ -3695,56 +3722,67 @@ function beginGuideDrag(kind, id, event, options = {}) {
   };
 }
 
-function previewGuideDrag(drag) {
-  const sectionId = drag.kind === "section" ? drag.id : drag.sectionId;
-  const section = sectionId ? resolveSection(guide(), sectionId) : null;
-  const pin = drag.kind === "pin" ? getPin(guide(), drag.id) : null;
-  const sectionPreview = section
-    ? sectionFrame(section.start, section.end)
-    : null;
-  const center = sectionPreview?.center ?? pin?.t;
-  if (!Number.isFinite(center)) return;
-  if (
-    !Number.isFinite(drag.previewCenter)
-    || Math.abs(drag.previewCenter - center) > 0.04
-  ) {
-    drag.previewCenter = center;
-    placePlayer(center);
-  }
-  const frame = section
-    ? sectionPreview
-    : (() => {
-      const step = panoramaStepPreview(center, "pin");
-      return { kind: "pin", start: step.start, center, end: step.end };
-    })();
+// Keep the map and all three requested Addresses under the hand. Give
+// the decoders time to finish a picture between seeks. A pause in motion
+// always lands on the latest candidate, even a fraction of a second away.
+function previewDragFrame(drag, frame) {
   state.directFrame = frame;
-  panorama?.previewExtent?.(frame);
+  const place = drag.previewTimer == null;
+  if (place) {
+    drag.previewTimer = window.setTimeout(() => {
+      drag.previewTimer = null;
+      if (pointerDrag() === drag && state.directFrame && state.directFrame !== frame) {
+        previewDragFrame(drag, state.directFrame);
+      }
+    }, DRAG_FRAME_MS);
+    if (frame.center !== drag.placedCenter) {
+      placePlayer(frame.center);
+      drag.placedCenter = frame.center;
+    }
+  }
+  const before = state.panorama;
+  panorama?.previewExtent?.(frame, { place });
+  if (state.panorama === before) view.render();
 }
 
-function clearGuideDragPreview({ restore = true } = {}) {
+function guideEditFrame(source, sectionId, pinId) {
+  if (sectionId) {
+    const section = resolveSection(source, sectionId);
+    return section && {
+      kind: "section",
+      start: section.start,
+      center: timelineProjection().timelineMidpoint(section.start, section.end),
+      end: section.end
+    };
+  }
+  const pin = getPin(source, pinId);
+  return pin && panoramaStepPreview(pin.t, "pin");
+}
+
+function clearDirectFrame() {
   state.directFrame = null;
   panorama?.clearPreview?.({ restore: false });
-  if (!restore || !state.videoLoaded || !currentNeighborhood()) return;
-  const current = currentNeighborhood().C;
-  placePlayer(current);
-  panorama?.translateToCurrent?.(current, { preserve: true });
+}
+
+function restoreCurrent() {
+  locateAddress(currentNeighborhood().C, { preservePanorama: true });
+}
+
+function startTimelineDrag(drag, event) {
+  drag.moved = true;
+  // Capture transfers to the map so the grip may move or disappear. The
+  // control that received the press will no longer receive the release.
+  capturePointer(elements.timeline, event);
+  releasePointerControlFocus(event);
+  settleBeforeAction();
 }
 
 function updateGuideDrag(event) {
   const drag = state.guideDrag;
-  if (!drag || event.pointerId !== drag.pointerId) return;
   const distance = Math.abs(event.clientX - drag.originClientX);
   if (!drag.moved && distance < drag.threshold) return;
   if (!drag.moved) {
-    try {
-      elements.timeline.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Document-level listeners retain the drag if pointer capture is absent.
-    }
-    // Keep the pointer-down semantic projection authoritative while transport
-    // settles so drag geometry cannot shift beneath the pointer.
-    drag.moved = true;
-    settleBeforeAction();
+    startTimelineDrag(drag, event);
     const pin = drag.kind === "pin" ? getPin(guide(), drag.id) : null;
     const section = drag.kind === "section"
       ? resolveSection(guide(), drag.id)
@@ -3753,30 +3791,21 @@ function updateGuideDrag(event) {
       drag.blockedReason = "missing-retained-object";
       return;
     }
-    drag.originSource = pin?.t ?? section.start;
-    drag.originSection = section
-      ? { start: section.start, end: section.end }
-      : null;
     drag.originModel = snapshotModel(model(), { cloneGuide: true });
+    drag.timelineSelection = state.timelineSelection;
+    drag.guideSelection = state.guideSelection;
     drag.originHistory = state.session.history;
     drag.originFuture = state.session.future || [];
-    drag.projection = effectiveProjectionForModel(drag.originModel);
+    const selection = drag.sectionId
+      ? { kind: "section", id: drag.sectionId }
+      : { kind: drag.kind, id: drag.id };
+    if (drag.origin === "timeline") selectTimelineRetained(selection);
+    else focusGuideRetained(selection);
   }
   event.preventDefault?.();
   event.stopPropagation?.();
 
-  // Shift-drag is precision mode: it reduces movement gain and quantizes the
-  // resulting source Address, keeping the same semantic gesture owner.
-  drag.precision = drag.precision || event.shiftKey === true;
-  const source = drag.precision
-    ? precisionDragSource(event, drag)
-    : drag.surface === "relative"
-      ? sourceFromRelativeDragDelta(event, drag)
-      : sourceFromPointerInProjection(
-          event,
-          drag.projection,
-          drag.originSource
-        );
+  const source = dragSource(event, drag);
   const baseSession = {
     model: drag.originModel,
     history: drag.originHistory,
@@ -3789,7 +3818,7 @@ function updateGuideDrag(event) {
     : moveGuideSection(
         baseSession,
         drag.id,
-        source - drag.originSection.start,
+        source - drag.originSource,
         { amend: true }
       );
   if (result.changed) {
@@ -3797,24 +3826,33 @@ function updateGuideDrag(event) {
     drag.changed = true;
     drag.blockedReason = null;
     drag.rangeChanged = Boolean(result.rangeChanged);
+    drag.lastSource = drag.kind === "pin"
+      ? result.value.destination
+      : drag.originSource + result.value.delta;
   } else if (["unchanged-pin", "unchanged-section"].includes(result.reason)) {
     state.session = baseSession;
     drag.changed = false;
     drag.blockedReason = null;
     drag.rangeChanged = false;
+    drag.lastSource = drag.originSource;
   } else {
     drag.blockedReason = result.reason || "unavailable";
   }
-  const dragSelection = drag.sectionId
-    ? { kind: "section", id: drag.sectionId }
-    : { kind: drag.kind, id: drag.id };
-  focusGuideRetained(dragSelection);
-  if (drag.origin === "timeline") selectTimelineRetained(dragSelection);
   syncActiveSpanPinSelection();
-  previewGuideDrag(drag);
-  view.invalidateTimelinePins();
+  if (event.type === "pointerup") return;
   view.renderGuide();
-  view.render();
+  const sectionId = drag.kind === "section" ? drag.id : drag.sectionId;
+  const frame = guideEditFrame(guide(), sectionId, drag.id);
+  if (frame) previewDragFrame(drag, frame);
+}
+
+function releaseDragPointer(drag, cancelled) {
+  window.clearTimeout(drag.previewTimer);
+  if (drag.moved) clearDirectFrame();
+  state.suppressDragClick = drag.moved || cancelled === true;
+  if (elements.timeline.hasPointerCapture?.(drag.pointerId)) {
+    elements.timeline.releasePointerCapture(drag.pointerId);
+  }
 }
 
 function finishGuideDrag(event, options = {}) {
@@ -3827,38 +3865,27 @@ function finishGuideDrag(event, options = {}) {
     && Boolean(drag.snapTargetPinId);
   clearPinSnapArm(drag);
   state.guideDrag = null;
-  try {
-    if (
-      !elements.timeline.hasPointerCapture
-      || elements.timeline.hasPointerCapture(drag.pointerId)
-    ) {
-      elements.timeline.releasePointerCapture?.(drag.pointerId);
-    }
-  } catch {
-    // The document-level release remains authoritative if capture was lost.
-  }
+  releaseDragPointer(drag, options.cancel);
   if (!drag.moved || options.cancel === true) {
     if (options.cancel === true && drag.moved) {
+      state.timelineSelection = drag.timelineSelection;
+      state.guideSelection = drag.guideSelection;
       state.session = {
         model: drag.originModel,
         history: drag.originHistory,
         future: drag.originFuture
       };
       syncActiveSpanPinSelection();
-      view.invalidateTimelinePins();
+      restoreCurrent();
       view.renderGuide();
       view.render();
-      clearGuideDragPreview();
     }
     return false;
   }
 
-  state.guideClickSuppressed = true;
-  window.setTimeout(() => {
-    state.guideClickSuppressed = false;
-  }, 0);
   if (!drag.changed && !willLink) {
-    clearGuideDragPreview();
+    restoreCurrent();
+    view.renderGuide();
     setStatus(
       drag.blockedReason === "invalid-guide-geometry"
         ? "That move would collapse or reverse one of the linked Sections."
@@ -3881,14 +3908,13 @@ function finishGuideDrag(event, options = {}) {
           baseSession,
           drag.id,
           targetPin.t,
-          { amend: true }
+          { amend: true, exact: true }
         )
       : { changed: false, reason: "missing-target-pin" };
     if (!snapped.changed && snapped.reason !== "unchanged-pin") {
       state.session = baseSession;
-      clearGuideDragPreview();
+      restoreCurrent();
       syncActiveSpanPinSelection();
-      view.invalidateTimelinePins();
       view.renderGuide();
       view.render();
       setStatus("That Pin can no longer be linked at this Address.", true);
@@ -3908,9 +3934,8 @@ function finishGuideDrag(event, options = {}) {
         history: drag.originHistory,
         future: drag.originFuture
       };
-      clearGuideDragPreview();
+      restoreCurrent();
       syncActiveSpanPinSelection();
-      view.invalidateTimelinePins();
       view.renderGuide();
       view.render();
       setStatus("Those Pins cannot be linked without invalidating a Section.", true);
@@ -3932,16 +3957,12 @@ function finishGuideDrag(event, options = {}) {
       : "Move Section";
   const committed = checkpoint(state.session, label, drag.originModel);
   state.session = committed.session;
-  syncActiveSpanPinSelection();
+  recordTraversal(drag.originModel, { cause: label });
+  reconcileSelections();
   const guidePersisted = persistGuide();
-  if (drag.rangeChanged) {
-    clearGuideDragPreview({ restore: false });
-    locateAddress(currentNeighborhood().C, { resetPanorama: true });
-  } else {
-    clearGuideDragPreview();
-  }
+  if (drag.rangeChanged) locateAfterRangeChange(drag.originModel.neighborhood.C);
+  else restoreCurrent();
   if (drag.origin === "cluster-menu") view.closePinClusterMenu();
-  view.invalidateTimelinePins();
   view.renderGuide();
   view.render();
   const value = drag.kind === "pin"
@@ -3959,98 +3980,44 @@ function finishGuideDrag(event, options = {}) {
   return true;
 }
 
-// Dragging Current is an exact Go gesture. Pressing Current acquires the marker
+// Dragging Current is one Step. Pressing Current acquires the marker
 // before the Timeline can interpret the gesture as generic Go; only crossing the
 // movement threshold begins the candidate preview.
 function beginCurrentDrag(event) {
   if (
     !state.videoLoaded
-    || state.dragHandle
-    || state.guideDrag
-    || state.currentDrag
+    || pointerDrag()
     || !currentNeighborhood()
+    || (Number.isFinite(event.button) && event.button !== 0)
   ) return;
   event.stopPropagation?.();
   state.currentDrag = {
-    pointerId: event.pointerId,
-    originClientX: event.clientX,
-    originSource: currentNeighborhood().C,
-    // The projection captured at pointer-down stays authoritative so the
-    // geometry cannot jump if Weight or another derived condition changes.
-    projection: timelineProjection(),
+    ...captureGrip(event, currentNeighborhood().C),
     candidate: currentNeighborhood().C,
     threshold: 6,
-    moved: false,
-    precision: event.shiftKey === true
+    moved: false
   };
-}
-
-function currentDragCandidate(event, drag) {
-  const range = activeRange();
-  if (drag.precision || event.shiftKey === true) {
-    // Shift-drag is precision mode: reduced gain, quantized in source time and
-    // then reprojected. Section Weighting cannot change the size of one quantum.
-    const rect = elements.timeline.getBoundingClientRect();
-    const width = Number(rect.width) || 1;
-    const span = range.end - range.start;
-    const quantum = nudgeQuantum();
-    const raw = drag.originSource
-      + (event.clientX - drag.originClientX) / width * span * PRECISION_DRAG_GAIN;
-    return clamp(Math.round(raw / quantum) * quantum, range.start, range.end);
-  }
-  return clamp(
-    sourceFromPointerInProjection(event, drag.projection, drag.originSource),
-    range.start,
-    range.end
-  );
 }
 
 function updateCurrentDrag(event) {
   const drag = state.currentDrag;
-  if (!drag || event.pointerId !== drag.pointerId) return;
   if (!drag.moved && Math.abs(event.clientX - drag.originClientX) < drag.threshold) {
     return;
   }
   if (!drag.moved) {
-    drag.moved = true;
-    settleBeforeAction();
+    startTimelineDrag(drag, event);
     drag.originSource = currentNeighborhood().C;
-    drag.projection = timelineProjection();
-    try {
-      elements.timeline.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Document-level listeners retain the gesture if capture is unavailable.
-    }
   }
   event.preventDefault?.();
   event.stopPropagation?.();
-  drag.precision = drag.precision || event.shiftKey === true;
-  drag.candidate = currentDragCandidate(event, drag);
-  // Center displays the candidate frame; Session Current remains unchanged.
-  placePlayer(drag.candidate);
-  showCurrentDragFrame(drag.candidate);
-  view.render();
-}
-
-// The candidate Panorama Frame during a Current drag: the Context Frame when
-// Context is enabled, otherwise the exact Go/operator Frame around the
-// candidate Address.
-function showCurrentDragFrame(candidate) {
-  const contextHalf = state.contextDuration / 2;
   const range = activeRange();
-  const frame = state.contextDuration > 0
-    ? {
-        kind: "current",
-        start: Math.max(range.start, candidate - contextHalf),
-        center: candidate,
-        end: Math.min(range.end, candidate + contextHalf)
-      }
-    : (() => {
-        const step = panoramaStepPreview(candidate, "current");
-        return { kind: "current", start: step.start, center: candidate, end: step.end };
-      })();
-  state.directFrame = frame;
-  panorama?.previewExtent?.(frame);
+  drag.candidate = clamp(dragSource(event, drag), range.start, range.end);
+  drag.lastSource = drag.candidate;
+  if (event.type === "pointerup") return;
+  const context = deriveContextWindow(drag.candidate, range, state.contextDuration);
+  previewDragFrame(drag, context
+    ? { ...context, kind: "current", center: drag.candidate }
+    : panoramaStepPreview(drag.candidate, "current"));
 }
 
 function finishCurrentDrag(event, options = {}) {
@@ -4059,46 +4026,22 @@ function finishCurrentDrag(event, options = {}) {
     return false;
   }
   state.currentDrag = null;
-  try {
-    if (
-      !elements.timeline.hasPointerCapture
-      || elements.timeline.hasPointerCapture(drag.pointerId)
-    ) {
-      elements.timeline.releasePointerCapture?.(drag.pointerId);
-    }
-  } catch {
-    // The document-level release remains authoritative if capture was lost.
-  }
-  state.directFrame = null;
+  releaseDragPointer(drag, options.cancel);
   // A stationary press performs no movement.
   if (!drag.moved) return false;
-  state.guideClickSuppressed = true;
-  window.setTimeout(() => {
-    state.guideClickSuppressed = false;
-  }, 0);
-  if (options.cancel === true) {
-    // Cancellation restores the original Current presentation and creates no
-    // semantic change and no history.
-    panorama?.clearPreview?.({ restore: false });
-    locateAddress(currentNeighborhood().C);
-    panorama?.translateToCurrent?.(currentNeighborhood().C, { preserve: true });
+  if (options.cancel || Math.abs(drag.candidate - drag.originSource) <= EPSILON) {
+    // A return to the grip restores the original presentation, like Escape.
+    restoreCurrent();
     view.render();
     return false;
   }
-  panorama?.clearPreview?.({ restore: false });
   // Releasing commits one Step, not one Go: dragging Current extends or shortens
   // the retained traversal exactly as a Step of that distance would.
-  const projection = drag.projection;
-  const origin = drag.originSource;
-  const distance = Math.abs(
-    projection.sourceToTimeline(drag.candidate) - projection.sourceToTimeline(origin)
+  const committed = performStep(
+    drag.candidate < drag.originSource ? "backward" : "forward",
+    null,
+    { address: drag.candidate }
   );
-  const committed = distance > 0
-    && performStep(
-      drag.candidate < origin ? "backward" : "forward",
-      distance,
-      { waitForGestureEnd: false }
-    );
   if (committed) completePendingStep();
   else {
     locateAddress(currentNeighborhood().C);
@@ -4108,25 +4051,28 @@ function finishCurrentDrag(event, options = {}) {
   return Boolean(committed);
 }
 
+// Click coordinates can lose the fractional part of a CSS pixel. On a
+// compressed Timeline that can cost seconds. Use this press's release
+// coordinate when available, preserving ordinary click activation.
+let timelineRelease = null;
+
+function bareTimeline(event) {
+  if (!state.videoLoaded || directManipulationActive()) return false;
+  const { target } = event;
+  return !target.closest(".range-handle")
+    && !target.closest(".timeline-pin")
+    && !target.closest(".pin-cluster-menu")
+    && !target.closest("[data-section-go]")
+    && !target.closest("#current-marker");
+}
+
 function handleTimelineClick(event) {
-  if (
-    !state.videoLoaded
-    || state.dragHandle
-    || state.guideDrag
-    || state.currentDrag
-    || state.ghostGesture
-  ) return;
-  if (
-    event.target.closest(".range-handle")
-    || event.target.closest(".timeline-pin")
-    || event.target.closest(".pin-cluster-menu")
-    || event.target.closest("[data-section-go]")
-    || event.target.closest("#current-marker")
-    || event.target.closest("[data-ripple-address]")
-    || event.target.closest("[data-traversal-prospect]")
-  ) return;
+  if (!bareTimeline(event)) return;
   view.closePinClusterMenu();
-  const time = timeFromPointer(event, timelineProjection(), true);
+  const x = event.detail && timelineRelease && timelineRelease.id === event.pointerId
+    ? timelineRelease.x : event.clientX;
+  timelineRelease = null;
+  const time = timeFromPointer(x);
   if (!contains(activeRange(), time)) {
     setStatus("That Address is outside Range.", true);
     return;
@@ -4135,114 +4081,83 @@ function handleTimelineClick(event) {
     beginRippleObservation(time);
     return;
   }
-  // Bare map ground acquires no retained object. Clear the spatial operand
-  // before Go so X naturally resolves to the complete Timeline while Guide
-  // focus remains an independent inspection state.
-  state.timelineSelection = null;
-  state.selectedPinIds = [];
+  // Plain ground clears acquisition. With Alt the ground is a destination
+  // for the already acquired operand, just as it is for a keyboard move.
+  const carry = event.altKey === true || state.carryModifier;
+  if (!carry) {
+    state.timelineSelection = null;
+    state.selectedPinIds = [];
+  }
   moveToAddress(time, {
     operator: "timeline",
     label: "Timeline Click",
-    carryRetained: event.altKey === true,
+    carryRetained: carry,
     status: destination => `Clicked to ${formatTime(destination)}.`
   });
 }
 
 function beginRangeDrag(kind, event) {
-  if (!state.videoLoaded) return;
+  if (
+    !state.videoLoaded || pointerDrag()
+    || (Number.isFinite(event.button) && event.button !== 0)
+  ) return;
   event.preventDefault();
   event.stopPropagation();
   if (rejectFocusedRangeBoundaryEdit()) return;
-  state.dragHandle = kind;
-  state.rangeDragProjection = timelineProjection();
-  // Range owns the semantic projection visible at pointer-down.
   settleBeforeAction();
-  state.rangeDragOrigin = snapshotModel(model());
-  state.rangeDragProjection = effectiveProjectionForModel(state.rangeDragOrigin);
-  event.currentTarget.setPointerCapture?.(event.pointerId);
+  state.dragHandle = {
+    ...captureGrip(event, activeRange()[kind]),
+    kind,
+    placedCenter: currentNeighborhood().C,
+    originModel: snapshotModel(model())
+  };
 }
 
 function updateRangeDrag(event) {
-  if (!state.dragHandle || !state.videoLoaded || !state.rangeDragOrigin) return;
-  const origin = state.rangeDragOrigin;
-  const time = timeFromPointer(
-    event,
-    state.rangeDragProjection || effectiveProjectionForModel(origin)
-  );
-  const start = state.dragHandle === "start"
+  const drag = state.dragHandle;
+  drag.moved = true;
+  const origin = drag.originModel;
+  const time = dragSource(event, drag);
+  const start = drag.kind === "start"
     ? clamp(time, 0, origin.range.end - MIN_RANGE_SECONDS)
     : origin.range.start;
-  const end = state.dragHandle === "end"
+  const end = drag.kind === "end"
     ? clamp(time, origin.range.start + MIN_RANGE_SECONDS, origin.duration)
     : origin.range.end;
   const current = clamp(origin.neighborhood.C, start, end);
-  const sameBoundaries = Math.abs(start - origin.range.start) <= EPSILON
-    && Math.abs(end - origin.range.end) <= EPSILON;
-
-  if (sameBoundaries) {
-    state.session = {
-      model: origin,
-      history: state.session.history,
-      future: state.session.future || []
-    };
-  } else {
-    const baseSession = {
-      model: origin,
-      history: state.session.history,
-      future: state.session.future || []
-    };
-    const result = previewRange(baseSession, start, end, current);
-    if (result.changed) state.session = result.session;
-  }
+  const base = { ...state.session, model: origin };
+  state.session = previewRange(base, start, end, current).session;
+  drag.lastSource = activeRange()[drag.kind];
   syncActiveSpanPinSelection();
-  view.render();
+  if (event.type === "pointerup") return;
+  previewDragFrame(drag, { kind: "range", ...activeRange(), center: currentNeighborhood().C });
 }
 
-function finishRangeDrag() {
-  if (!state.dragHandle) return;
-  const origin = state.rangeDragOrigin;
-  const changed = Boolean(origin) && (
-    Math.abs(origin.range.start - activeRange().start) > EPSILON
-    || Math.abs(origin.range.end - activeRange().end) > EPSILON
-  );
+function finishRangeDrag(event, { cancel = false } = {}) {
+  const drag = state.dragHandle;
+  if (!drag || (event && event.pointerId !== drag.pointerId)) return false;
+  const origin = drag.originModel;
   state.dragHandle = null;
-  state.rangeDragOrigin = null;
-  state.rangeDragProjection = null;
-  if (changed) {
+  releaseDragPointer(drag, cancel);
+  if (cancel || sameAddress(origin.range[drag.kind], activeRange()[drag.kind])) {
+    state.session = { ...state.session, model: origin };
+    syncActiveSpanPinSelection();
+    if (drag.moved) restoreCurrent();
+    if (cancel) setStatus("Range adjustment cancelled.");
+  } else {
     state.session = checkpoint(state.session, "Adjust Range", origin).session;
-    locateAddress(currentNeighborhood().C, { resetPanorama: true });
+    recordTraversal(origin, { cause: "range" });
+    reconcileSelections();
+    locateAfterRangeChange(drag.placedCenter);
     view.renderGuide();
     setStatus(`Range set to ${formatRange(activeRange())}.`);
-  } else if (origin) {
-    state.session = {
-      model: origin,
-      history: state.session.history,
-      future: state.session.future || []
-    };
-    syncActiveSpanPinSelection();
   }
-  view.render();
-}
-
-function cancelRangeDrag() {
-  if (!state.dragHandle) return false;
-  const origin = state.rangeDragOrigin;
-  state.dragHandle = null;
-  state.rangeDragOrigin = null;
-  state.rangeDragProjection = null;
-  if (origin) {
-    state.session = {
-      model: origin,
-      history: state.session.history,
-      future: state.session.future || []
-    };
-    syncActiveSpanPinSelection();
-    locateAddress(currentNeighborhood().C);
-    view.renderGuide();
-  }
-  setStatus("Range adjustment cancelled.");
   view.render();
   return true;
+}
+
+function cancelRangeDrag(event) {
+  return finishRangeDrag(event, { cancel: true });
 }
 
 function adjustRangeHandle(kind, event) {
@@ -4269,20 +4184,20 @@ function adjustRangeHandle(kind, event) {
 
   if (kind === "start") {
     value = clamp(value, 0, range.end - MIN_RANGE_SECONDS);
-    setRange(value, range.end, currentNeighborhood().C, "Adjust Range Start", `Range Start is ${formatTime(value)}.`);
+    setRange(value, range.end, "Adjust Range Start", `Range Start is ${formatTime(value)}.`);
   } else {
     value = clamp(value, range.start + MIN_RANGE_SECONDS, model().duration);
-    setRange(range.start, value, currentNeighborhood().C, "Adjust Range End", `Range End is ${formatTime(value)}.`);
+    setRange(range.start, value, "Adjust Range End", `Range End is ${formatTime(value)}.`);
   }
 }
 
 function presetStep(value, delta) {
   const current = clamp(Number(value), 0.25, 300);
   if (delta < 0) {
-    const candidates = STEP_PRESETS.filter(item => item < current - EPSILON);
+    const candidates = STEP_PRESETS.filter(item => item < current);
     return candidates.at(-1) ?? STEP_PRESETS[0];
   }
-  return STEP_PRESETS.find(item => item > current + EPSILON) ?? STEP_PRESETS.at(-1);
+  return STEP_PRESETS.find(item => item > current) ?? STEP_PRESETS.at(-1);
 }
 
 function commitStepDistance(nextReach, label, options = {}) {
@@ -4293,7 +4208,7 @@ function commitStepDistance(nextReach, label, options = {}) {
     view.render();
     return false;
   }
-  if (options.settle !== false) settleBeforeAction({ replacingContext: true });
+  if (options.settle !== false) settleBeforeAction();
   const result = setSessionStepDistance(state.session, nextReach, label);
   if (!result.changed) {
     view.render();
@@ -4301,10 +4216,11 @@ function commitStepDistance(nextReach, label, options = {}) {
   }
   state.session = result.session;
   persistPreferences();
+  if (transportIs(TRANSPORT_KIND.IDLE)) panorama?.tick();
   const effective = currentStepDistance();
   setStatus(
     result.stepDistance.mode === STEP_DISTANCE_MODE.ADAPTIVE
-      ? `${label}: 1/${Math.round(1 / result.stepDistance.fraction)} of active Range (${effective.forward.toFixed(2)} Timeline units).`
+      ? `${label}: 1/${Math.round(1 / result.stepDistance.fraction)} of active Range (${Number(effective.forward.toPrecision(6))} Timeline units).`
       : `${label}: ${result.stepDistance.forward} Timeline units.`
   );
   view.render();
@@ -4335,8 +4251,12 @@ function adjustStepPreset(direction) {
 }
 
 function changeStepSeconds(value) {
+  if (!String(value).trim() || !Number.isFinite(Number(value)) || Number(value) <= 0) {
+    setStatus("Step distance must be a positive number of Timeline units.", true);
+    view.render();
+    return;
+  }
   const amount = clamp(Number(value), 0.25, 300);
-  if (!Number.isFinite(amount)) return;
   const current = configuredStepDistance();
   commitStepDistance({
     ...current,
@@ -4370,11 +4290,7 @@ function setStepFraction(value) {
   }, `Set Adaptive Step to 1/${Math.round(1 / fraction)}`);
 }
 
-function prefersReducedMotion() {
-  return Boolean(
-    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
-  );
-}
+const motionPreference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
 // Inner and Outer Offset are the bounds of one Panorama relation, not two
 // independent side settings. 0 < x < y is enforced against the sibling bound.
@@ -4386,10 +4302,12 @@ function changePanoramaBoundary(boundary, value) {
     return false;
   }
   const cycle = currentPanoramaCycle();
-  const amount = clamp(parsed, 0.25, 300);
-  const next = boundary === "inner"
-    ? { ...cycle, inner: Math.min(amount, cycle.outer) }
-    : { ...cycle, outer: Math.max(amount, cycle.inner) };
+  const next = { ...cycle, [boundary]: parsed };
+  if (parsed < 0.25 || parsed > 300 || next.inner >= next.outer) {
+    setStatus("Use offsets from 0.25 to 300 s. Inner offset must be less than Outer offset.", true);
+    view.render();
+    return false;
+  }
   state.panoramaCycle = normalizePanoramaCycle(next);
   persistPreferences();
   panorama?.reconfigureOffset?.();
@@ -4417,34 +4335,15 @@ function formatQuantum(value) {
   return `${Number(Number(value).toFixed(3))}s`;
 }
 
-function nudgeUnitLabel() {
-  return frameDuration() ? "frame" : formatQuantum(nudgeQuantum());
-}
-
 function beginNudgeGesture(target) {
   const key = nudgeTargetKey(target);
-  if (state.nudgeGesture?.key === key) {
-    window.clearTimeout(state.nudgeGesture.timer);
-  } else {
-    settleNudgeGesture();
-    const origin = snapshotModel(model(), { cloneGuide: true });
-    const departure = origin.neighborhood.C;
+  if (state.nudgeGesture?.key !== key) {
+    settleBeforeAction();
     state.nudgeGesture = {
+      ...beginStepSequence(snapshotModel(model()), timelineProjection()),
       key,
-      traversalPoints: [departure],
       target: { kind: target.kind, id: target.id || null },
-      origin,
-      // Nudging Current is Step, not Go: it extends or shortens the retained
-      // traversal from the same anchor instead of drawing a new one.
-      departure,
-      visitedMinimum: departure,
-      visitedMaximum: departure,
-      lastDirection: null,
-      projection: timelineProjection(),
-      activeSpanDeparture: origin.activeSpan
-        && Math.abs(origin.activeSpan.arrival - departure) <= EPSILON
-        ? origin.activeSpan.departure
-        : departure,
+      offset: 0,
       history: state.session.history,
       future: state.session.future || [],
 
@@ -4452,11 +4351,14 @@ function beginNudgeGesture(target) {
       timer: null
     };
   }
-  state.nudgeGesture.timer = window.setTimeout(
-    settleNudgeGesture,
-    NUDGE_GESTURE_SETTLE_MS
-  );
+  deferNudgeSettlement(state.nudgeGesture);
   return state.nudgeGesture;
+}
+
+function deferNudgeSettlement(gesture) {
+  window.clearTimeout(gesture.timer);
+  gesture.press = null;
+  gesture.timer = window.setTimeout(settleNudgeGesture, NUDGE_GESTURE_SETTLE_MS);
 }
 
 // One continuous wheel series or held-key repetition settles as at most one
@@ -4468,102 +4370,34 @@ function settleNudgeGesture() {
   window.clearTimeout(gesture.timer);
   state.nudgeGesture = null;
   if (!gesture.changed) return false;
-  // Only Current moving is the reader moving. Nudging a Pin or a Section edits
-  // the world without taking anyone anywhere.
   if (gesture.target?.kind === "current") {
     recordTraversalSequence(gesture.traversalPoints, "nudge-sequence");
-  }
-
-  // A retained object that returns to its exact acquired geometry has no
-  // residue. Restore the origin snapshot so timestamps and rebased frames do
-  // not manufacture a no-op Undo entry. Current is deliberately excluded: a
-  // Current round trip is a Step Reversal and retains its visited extent.
-  const originTarget = gesture.target?.kind === "pin"
-    ? getPin(gesture.origin.guide, gesture.target.id)
-    : gesture.target?.kind === "section"
-      ? resolveSection(gesture.origin.guide, gesture.target.id)
-      : null;
-  const currentTarget = gesture.target?.kind === "pin"
-    ? getPin(guide(), gesture.target.id)
-    : gesture.target?.kind === "section"
-      ? resolveSection(guide(), gesture.target.id)
-      : null;
-  const returnedToOrigin = gesture.target?.kind === "pin"
-    ? Boolean(
-        originTarget
-        && currentTarget
-        && Math.abs(originTarget.t - currentTarget.t) <= EPSILON
-      )
-    : gesture.target?.kind === "section"
-      ? Boolean(
-          originTarget
-          && currentTarget
-          && originTarget.startPinId === currentTarget.startPinId
-          && originTarget.endPinId === currentTarget.endPinId
-          && Math.abs(originTarget.start - currentTarget.start) <= EPSILON
-          && Math.abs(originTarget.end - currentTarget.end) <= EPSILON
-        )
-      : false;
-  if (returnedToOrigin) {
-    state.session = {
-      model: gesture.origin,
-      history: gesture.history,
-      future: gesture.future
-    };
-    syncActiveSpanPinSelection();
-    view.invalidateTimelinePins();
-    view.renderGuide();
-    view.render();
-    return false;
+  } else {
+    // A moving bound can pass Current in the Active Span or Focus.
+    recordTraversal(gesture.originModel, { cause: "nudge" });
   }
 
   const committed = checkpoint(
     state.session,
     gesture.label || "Nudge",
-    gesture.origin
+    gesture.originModel
   );
   state.session = committed.session;
-  const currentReversal = gesture.target?.kind === "current"
-    && Math.abs(currentNeighborhood().C - gesture.departure) <= EPSILON
-    && gesture.visitedMaximum - gesture.visitedMinimum > EPSILON;
-  if (currentReversal) {
-    const settled = settleStepSequence(state.session, {
-      started: true,
-      departure: gesture.departure,
-      visitedMinimum: gesture.visitedMinimum,
-      visitedMaximum: gesture.visitedMaximum,
-      lastDirection: gesture.lastDirection,
-      projection: gesture.projection
-    });
-    if (settled.changed) state.session = settled.session;
-  }
   syncActiveSpanPinSelection();
-  persistGuide();
-  view.invalidateTimelinePins();
-  view.renderGuide();
+  // The final Nudge already drew the Guide. A checkpoint changes only
+  // history. Replacing the controls here interrupts the next action.
+  if (gesture.target?.kind !== "current") persistGuide();
   view.render();
   return true;
 }
 
-// Current is displaced by Step rather than by Go, so a drag or a Nudge extends
-// or shortens the retained traversal instead of replacing it with a new Working
-// Interval and a new Current Neighborhood. If a fresh neighbourhood is wanted, that is
-// what clicking the Timeline is for.
-function stepCurrentBySourceDelta(session, sourceDelta, options = {}) {
-  const projection = options.projection || timelineProjection();
-  const range = activeRange();
-  const current = session.model.neighborhood.C;
-  const destination = clamp(current + sourceDelta, range.start, range.end);
-  const distance = Math.abs(
-    projection.sourceToTimeline(destination) - projection.sourceToTimeline(current)
-  );
-  if (!(distance > 0)) return { changed: false, reason: "range-edge", session };
-  return stepSession(
-    session,
-    sourceDelta < 0 ? "backward" : "forward",
-    distance,
-    { ...options, projection }
-  );
+// Source Nudge uses the same Step anchor as a keyboard or pointer sequence.
+function stepCurrentBySourceDelta(session, sourceDelta, gesture) {
+  const { range, neighborhood } = session.model;
+  const destination = clamp(neighborhood.C + sourceDelta, range.start, range.end);
+  return stepInSequence(session, sourceDelta < 0 ? "backward" : "forward", gesture, {
+    address: destination, amend: true
+  });
 }
 
 function nudgeTargetKey(target) {
@@ -4578,138 +4412,101 @@ function nudgeTarget(target, direction, options = {}) {
   if (!steps) return false;
   const delta = direction * steps * nudgeQuantum();
   const gesture = beginNudgeGesture(target);
+  gesture.wheelPoint = options.wheelPoint;
   const base = {
-    model: gesture.origin,
+    model: gesture.originModel,
     history: gesture.history,
     future: gesture.future
   };
-  // Each nudge amends the same origin snapshot; only settlement appends history.
-  const amendable = { model: model(), history: base.history, future: base.future };
-  let result = null;
+  const previous = currentNeighborhood().C;
+  let moved;
   if (target.kind === "current") {
-    gesture.label = "Nudge Current";
-    // Current moves by Step law. The quantum is source time, so it is converted
-    // to the equivalent Timeline distance at Current before it is stepped —
-    // Section Weighting therefore cannot change the temporal size of one Nudge.
-    result = stepCurrentBySourceDelta(amendable, delta, {
-      departure: gesture.departure,
-      activeSpanDeparture: gesture.activeSpanDeparture,
-      originActiveSpan: gesture.origin.activeSpan,
-      originNeighborhood: gesture.origin.neighborhood,
-      originNeighborhoodBasis: gesture.origin.neighborhoodBasis,
-      amend: true,
-      projection: gesture.projection
-    });
-    if (result.changed) state.session = result.session;
-  } else if (target.kind === "pin") {
-    gesture.label = "Nudge Pin";
-    const pin = getPin(guide(), target.id);
-    if (!pin) return false;
-    result = moveGuidePin(amendable, target.id, pin.t + delta, { amend: true });
-    if (result.changed) state.session = result.session;
-  } else if (target.kind === "section") {
-    gesture.label = "Nudge Section";
-    const section = resolveSection(guide(), target.id);
-    if (!section) return false;
-    result = moveGuideSection(amendable, target.id, delta, { amend: true });
-    if (result.changed) state.session = result.session;
+    const result = stepCurrentBySourceDelta(state.session, delta, gesture);
+    if (!result.changed) return false;
+    state.session = advanceStepSequence(result.session, gesture, direction > 0 ? "forward" : "backward");
+    gesture.changed = true;
+    moved = currentNeighborhood().C - previous;
   } else {
-    return false;
+    // Like a wire drag, amend the original geometry. An inward Nudge of
+    // a focused boundary must not make the reverse Nudge impossible.
+    // Accumulate only the distance actually moved, so a stop has no debt.
+    const pin = target.kind === "pin" ? getPin(base.model.guide, target.id) : null;
+    if (!pin && target.kind !== "section") return false;
+    gesture.label = pin ? "Nudge Pin" : "Nudge Section";
+    const requested = gesture.offset + delta;
+    const result = pin
+      ? moveGuidePin(base, target.id, pin.t + requested, { amend: true })
+      : moveGuideSection(base, target.id, requested, { amend: true });
+    if (!result.changed && !["unchanged-pin", "unchanged-section"].includes(result.reason)) return false;
+    const next = !result.changed ? 0 : pin ? result.value.destination - pin.t : result.value.delta;
+    if (sameAddress(next, gesture.offset)) return false;
+    moved = next - gesture.offset;
+    gesture.offset = next;
+    gesture.changed = result.changed;
+    state.session = result.session;
   }
-  if (!result?.changed) {
-    view.render();
-    return false;
-  }
-  if (target.kind === "current") {
-    const current = currentNeighborhood().C;
-    gesture.traversalPoints.push(current);
-    gesture.lastDirection = direction > 0 ? "forward" : "backward";
-    gesture.visitedMinimum = Math.min(gesture.visitedMinimum, current);
-    gesture.visitedMaximum = Math.max(gesture.visitedMaximum, current);
-  }
-  gesture.changed = true;
-  locateAddress(currentNeighborhood().C);
-  syncActiveSpanPinSelection();
-  view.invalidateTimelinePins();
-  view.renderGuide();
+  if (!sameAddress(previous, currentNeighborhood().C)) locateAddress(currentNeighborhood().C);
+  else panorama?.tick();
+  const alignmentChanged = reconcileSelections();
+  if (target.kind !== "current" || alignmentChanged) view.renderGuide();
   view.render();
-  setStatus(
-    `${gesture.label} ${direction > 0 ? "forward" : "backward"} by ${
-      steps === 1 ? "one" : steps
-    } ${nudgeUnitLabel()}.`
-  );
+  const amount = frameDuration() && Math.abs(moved - delta) < 1e-9
+    ? (steps === 1 ? "one frame" : `${steps} frames`)
+    : formatQuantum(Math.abs(moved));
+  setStatus(`${gesture.label} ${direction > 0 ? "forward" : "backward"} by ${amount}.`);
   return true;
 }
 
-// Increment controls repeat while held. The action itself already batches into
-// one Undo checkpoint per gesture, so a held press is one transaction however
-// many repetitions it produces.
+// A Nudge owns one timer. While held it repeats, then waits for another
+// tap. Neither a slow first repeat nor a rebuilt row can split its Undo.
 const HOLD_REPEAT_DELAY_MS = 380;
 const HOLD_REPEAT_INTERVAL_MS = 80;
 
-// Bound once to a container. With a selector it delegates, so it survives Guide
-// re-rendering; without one the container is itself the control.
-function bindHoldRepeat(container, selector, act, { onSettle = null } = {}) {
-  if (!container?.addEventListener) return;
-  let delayTimer = null;
-  let repeatTimer = null;
-  let active = null;
-
-  const stop = () => {
-    const wasActive = active;
-    active = null;
-    window.clearTimeout(delayTimer);
-    window.clearInterval(repeatTimer);
-    delayTimer = null;
-    repeatTimer = null;
-    if (wasActive) onSettle?.();
-  };
-  const start = control => {
-    if (active || !control || control.disabled) return;
-    active = control;
-    act(control);
-    delayTimer = window.setTimeout(() => {
-      repeatTimer = window.setInterval(() => {
-        if (!active || active.disabled) stop();
-        else act(active);
-      }, HOLD_REPEAT_INTERVAL_MS);
-    }, HOLD_REPEAT_DELAY_MS);
-  };
-
-  const resolve = target => (
-    selector ? target?.closest?.(selector) : container
-  );
-
-  container.addEventListener("pointerdown", event => {
-    if (Number.isFinite(event.button) && event.button !== 0) return;
-    const control = resolve(event.target);
-    if (!control) return;
-    event.preventDefault();
-    start(control);
-  });
-  container.addEventListener("keydown", event => {
-    const control = resolve(event.target);
-    if (!control || (event.key !== "Enter" && event.key !== " ")) return;
-    event.preventDefault();
-    if (!event.repeat) start(control);
-  });
-  for (const type of ["pointerup", "pointercancel", "pointerleave", "keyup", "focusout"]) {
-    container.addEventListener(type, stop);
+function pressGuideNudge(control, event, held = false) {
+  if (control.disabled || control.isConnected === false) return;
+  const target = guideEditTarget(control.dataset.nudgeTarget, control.dataset.nudgeId);
+  if (!target) return;
+  const direction = Number(control.dataset.nudgeDirection) < 0 ? -1 : 1;
+  const press = event.type === "keydown" ? event.key : event.pointerId;
+  function advance(delay = HOLD_REPEAT_INTERVAL_MS) {
+    // As for a held Step, the interval includes the work of this Nudge.
+    const next = event.type === "click" ? null : window.setTimeout(advance, delay);
+    if (!nudgeTarget(target, direction) || next === null) {
+      window.clearTimeout(next);
+      return;
+    }
+    const gesture = state.nudgeGesture;
+    window.clearTimeout(gesture.timer);
+    gesture.press = press;
+    gesture.timer = next;
   }
-  document.addEventListener("pointerup", stop);
-  document.addEventListener("pointercancel", stop);
+  advance(held ? HOLD_REPEAT_INTERVAL_MS : HOLD_REPEAT_DELAY_MS);
+}
+
+function releaseGuideNudge(event) {
+  const gesture = state.nudgeGesture;
+  if (gesture?.press == null) return;
+  if (event && gesture.press !== (event.type === "keyup" ? event.key : event.pointerId)) return;
+  deferNudgeSettlement(gesture);
 }
 
 // The exact manipulable object under the pointer owns the Nudge. An empty
 // Timeline nudges Current.
-function nudgeTargetFromElement(node) {
+function timelineNudgeTarget(event) {
+  const node = event.target;
+  // Once an object starts moving it can uncover another grip or bare
+  // ground. Turning at the same point continues the same gesture.
+  const { wheelPoint, target } = state.nudgeGesture || {};
+  if (wheelPoint && wheelPoint.x === event.clientX && wheelPoint.y === event.clientY) return target;
   const pin = node?.closest?.("[data-pin-go]") || node?.closest?.("[data-pin-drag]");
   if (pin) {
     return { kind: "pin", id: pin.dataset.pinGo || pin.dataset.pinDrag };
   }
-  const section = node?.closest?.("[data-section-go]");
-  if (section) return { kind: "section", id: section.dataset.sectionGo };
-  return null;
+  const wire = node?.closest?.("[data-section-go]");
+  if (wire) return sectionWireOperand(wire, event);
+  // A cluster does not identify one Pin. Its menu does.
+  if (node?.closest?.("[data-cluster-index]")) return null;
+  return { kind: "current" };
 }
 
 function selectedNudgeTarget() {
@@ -4763,8 +4560,7 @@ function handleNudgeWheel(event) {
   // Only the Timeline is a spatial acquisition surface for wheel Nudge. Guide
   // rows under an off-map pointer do not silently replace the acquired Timeline
   // operand; without one, off-map space adjusts Current.
-  const target = (overTimeline ? nudgeTargetFromElement(event.target) : null)
-    || (overTimeline ? { kind: "current" } : selectedNudgeTarget());
+  const target = overTimeline ? timelineNudgeTarget(event) : selectedNudgeTarget();
   if (!target) return;
   const raw = wheelPixels(event);
   if (raw === 0) return;
@@ -4789,7 +4585,11 @@ function handleNudgeWheel(event) {
   if (!steps) return;
   state.nudgeWheel.accumulator -= steps * NUDGE_WHEEL_THRESHOLD;
   // Wheel-up and wheel-right are forward on either axis.
-  nudgeTarget(target, steps > 0 ? 1 : -1, { steps: Math.abs(steps) });
+  nudgeTarget(target, steps > 0 ? 1 : -1, {
+    steps: Math.abs(steps),
+    wheelPoint: overTimeline && Number.isFinite(event.clientX)
+      ? { x: event.clientX, y: event.clientY } : null
+  });
 }
 
 function syncContextControl() {
@@ -4937,6 +4737,7 @@ const GUIDE_TABS = ["sections", "pins", "chapters"];
 function selectGuideTab(tab, { focus = false } = {}) {
   const names = GUIDE_TABS;
   const resolved = names.includes(tab) ? tab : "sections";
+  if (resolved !== state.guideTab) view.clearPreview();
   state.guideTab = resolved;
   for (const name of names) {
     const active = name === resolved;
@@ -4947,19 +4748,29 @@ function selectGuideTab(tab, { focus = false } = {}) {
     elements[`guide-${name}-panel`].hidden = !active;
   }
   if (focus) elements[`guide-tab-${resolved}`]?.focus?.({ preventScroll: true });
+  view.revealGuideSelection();
 }
 
 function compactGuideLayout() {
   return window.matchMedia?.("(max-width: 900px)")?.matches === true;
 }
 
+function guideIsOpen() {
+  return state.railMode === "guide" || (state.railMode === "auto" && !state.compactGuide);
+}
+
+function compactGuideOpen() {
+  return state.compactGuide && state.railMode === "guide";
+}
+
 function applyGuideState({ focus = false } = {}) {
-  const compact = compactGuideLayout();
-  const open = state.guideOpen;
+  const compact = state.compactGuide;
+  const open = state.railMode !== null;
   const panel = elements["guide-panel"];
   const rail = elements["command-workspace"];
-  const guideVisible = compact ? open : open && state.railMode === "guide";
-  const controlsVisible = compact || (open && state.railMode === "controls");
+  const guideVisible = guideIsOpen();
+  if (!guideVisible) view.clearPreview();
+  const controlsVisible = compact || state.railMode === "controls";
   panel.classList.toggle("is-open", compact && guideVisible);
   panel.hidden = !compact && !guideVisible;
   panel.inert = !guideVisible;
@@ -4967,8 +4778,8 @@ function applyGuideState({ focus = false } = {}) {
   for (const id of ["parameter-panel", "navigation-panel"]) {
     elements[id].hidden = !controlsVisible;
   }
-  rail.classList.toggle("mode-guide", !compact && state.railMode === "guide");
-  rail.classList.toggle("mode-controls", !compact && state.railMode === "controls");
+  rail.classList.toggle("mode-guide", !compact && guideVisible);
+  rail.classList.toggle("mode-controls", !compact && controlsVisible);
   rail.classList.toggle("is-collapsed", !compact && !open);
   rail.inert = !compact && !open;
   elements["reader-column"].classList.toggle("rail-collapsed", !compact && !open);
@@ -4978,7 +4789,7 @@ function applyGuideState({ focus = false } = {}) {
     String(!compact && controlsVisible)
   );
   elements["guide-scrim"].hidden = !(compact && guideVisible);
-  panel.setAttribute("role", compact ? "dialog" : "complementary");
+  panel.setAttribute("role", compact ? "dialog" : "region");
   if (compact && guideVisible) panel.setAttribute("aria-modal", "true");
   else panel.removeAttribute("aria-modal");
   document.body?.classList?.toggle("guide-open", compact && guideVisible);
@@ -4993,76 +4804,68 @@ function applyGuideState({ focus = false } = {}) {
     elements[id].inert = compact && guideVisible;
   }
   elements["load-bar"].inert = compact && guideVisible;
-  if (focus && guideVisible) {
-    (compact ? elements["guide-close"] : elements[`guide-tab-${state.guideTab}`])
-      ?.focus?.({ preventScroll: true });
-  } else if (focus && controlsVisible) {
-    elements["navigation-panel"]
-      ?.querySelector?.("button:not(:disabled)")
-      ?.focus?.({ preventScroll: true });
+  if (state.videoLoaded) view.resizeTimeline();
+  if (guideVisible) view.revealGuideSelection();
+  // Opening a rail locates its controls. It must not give Space to an
+  // unchosen tab or Shift layer. Tab enters the controls from the heading.
+  if (focus) {
+    const start = guideVisible ? (compact ? "guide-close" : "guide-heading") : "navigation-heading";
+    elements[start].focus({ preventScroll: true });
   }
 }
 
-// A breakpoint changes the physical form of the rail. It does not decide what
-// the reader wanted open: rotating a device or resizing a window used to open
-// or close the Guide on their behalf, so a deliberate close could be undone by
-// a width change alone. The first layout still chooses a sensible default,
-// because there is no intent to preserve yet.
+// A default side rail must not become a modal sheet over the reader.
+// Preserve an explicit choice or an edit already in progress.
 function syncGuideLayout() {
   const compact = compactGuideLayout();
-  if (state.compactGuide === null) state.guideOpen = !compact;
+  const entering = compact && !state.compactGuide;
+  const editingGuide = elements["guide-panel"].contains?.(document.activeElement) || guideDialogOpen();
+  if (entering && editingGuide && state.railMode === "auto") state.railMode = "guide";
+  const movingIntoModal = entering && !editingGuide;
+  const losingCloseButton = !compact && state.compactGuide
+    && document.activeElement === elements["guide-close"];
   state.compactGuide = compact;
-  applyGuideState();
+  applyGuideState({
+    focus: state.railMode === "guide" && (movingIntoModal || losingCloseButton)
+  });
 }
 
-function openGuide(tab = state.guideTab) {
-  if (state.compactGuide !== compactGuideLayout()) syncGuideLayout();
-  state.guideReturnFocus = document.activeElement;
-  selectGuideTab(tab);
-  state.railMode = "guide";
-  state.guideOpen = true;
+function openRail(mode) {
+  state.railReturnFocus = document.activeElement;
+  state.railMode = mode;
+  if (mode === "guide") selectGuideTab(state.guideTab);
   applyGuideState({ focus: true });
+  if (mode === "controls") revealOperators();
 }
 
-function closeGuide({ restoreFocus = true } = {}) {
-  const returnFocus = state.guideReturnFocus;
-  state.guideOpen = false;
+function revealOperators() {
+  elements["command-workspace"].scrollTop = 0;
+  if (state.compactGuide) elements["navigation-panel"].scrollIntoView?.({ block: "start" });
+}
+
+function closeRail() {
+  const returnFocus = state.railReturnFocus
+    || (document.activeElement === elements["guide-close"] ? elements["guide-toggle"] : null);
+  state.railReturnFocus = null;
+  state.railMode = null;
   applyGuideState();
-  if (restoreFocus) {
-    (returnFocus || elements["guide-toggle"])?.focus?.({ preventScroll: true });
-  }
-  state.guideReturnFocus = null;
-}
-
-function openControls() {
-  if (state.compactGuide !== compactGuideLayout()) syncGuideLayout();
-  if (compactGuideLayout()) return;
-  state.guideReturnFocus = document.activeElement;
-  state.railMode = "controls";
-  state.guideOpen = true;
-  applyGuideState({ focus: true });
+  returnFocus?.focus?.({ preventScroll: true });
 }
 
 function closeCompactGuideAfterSelection() {
-  if (compactGuideLayout()) closeGuide();
+  if (compactGuideOpen()) closeRail();
 }
 
-function toggleGuide(tab = state.guideTab) {
+function toggleGuide() {
   if (state.compactGuide !== compactGuideLayout()) syncGuideLayout();
-  if (!compactGuideLayout()) {
-    if (state.guideOpen && state.railMode === "guide") closeGuide();
-    else openGuide(tab);
-    return;
-  }
-  if (state.guideOpen && tab === state.guideTab) closeGuide();
-  else openGuide(tab);
+  if (guideIsOpen()) closeRail();
+  else openRail("guide");
 }
 
 function toggleControls() {
   if (state.compactGuide !== compactGuideLayout()) syncGuideLayout();
-  if (compactGuideLayout()) return;
-  if (state.guideOpen && state.railMode === "controls") closeGuide();
-  else openControls();
+  if (!state.compactGuide && state.railMode === "controls") closeRail();
+  else openRail("controls");
 }
 
 function toggleRangeTools() {
@@ -5071,15 +4874,7 @@ function toggleRangeTools() {
 }
 
 function cancelActiveRippleObservation() {
-  const ripple = state.rippleObservation;
-  if (!ripple) return false;
-  if (rippleOwnsContext()) {
-    settleTransport();
-  } else {
-    state.rippleObservation = null;
-    locateAddress(currentNeighborhood().C, { preservePanorama: true });
-    view.render();
-  }
+  settleTransport();
   setStatus(
     `Ripple cancelled. Current remains ${formatTime(currentNeighborhood().C)}.`
   );
@@ -5108,7 +4903,7 @@ function cancelActiveManipulation() {
     cancelGhostGesture({ restore: true });
     return true;
   }
-  if (state.rippleObservation) return cancelActiveRippleObservation();
+  if (rippleOwnsContext()) return cancelActiveRippleObservation();
   return false;
 }
 
@@ -5126,12 +4921,11 @@ function stopOrClose() {
     view.render();
     return true;
   }
-  if (compactGuideLayout() && state.guideOpen) {
-    closeGuide();
+  if (compactGuideOpen()) {
+    closeRail();
     return true;
   }
-  view.setPreviewAction(null);
-  view.setPreviewSection(null);
+  view.clearPreview();
   setStatus("Ready.");
   view.render();
   return false;
@@ -5145,7 +4939,8 @@ function reclaimCenterKeyboardFocus() {
 
 function releasePointerControlFocus(event) {
   for (let control = event.target; control && control !== document.body; control = control.parentElement) {
-    if (!["BUTTON", "SUMMARY"].includes(control.tagName)) continue;
+    if (!["BUTTON", "SUMMARY"].includes(control.tagName)
+      && control.getAttribute?.("role") !== "button") continue;
     if (document.activeElement === control) control.blur?.();
     return;
   }
@@ -5200,8 +4995,9 @@ function initializePlayerApi() {
     events: {
       onReady: () => {
         state.playerReady = true;
-        setStatus("YouTube ready. Paste a link.");
-        chapterPendingVideo();
+        clearTimeout(apiWaitTimer);
+        setStatus("YouTube ready. Paste a link and press Enter. Guides are saved in this browser.");
+        preparePendingVideo();
       },
       onStateChange: handlePlayerStateChange,
       onPlaybackRateChange: handlePlaybackRateChange,
@@ -5211,38 +5007,42 @@ function initializePlayerApi() {
   });
   panorama = createPanoramaController({
     document,
-    getSnapshot: () => ({
-      videoLoaded: state.videoLoaded,
-      videoId: state.videoId,
-      current: currentNeighborhood()?.C || 0,
-      range: activePanoramaRange(),
-      // Step Panorama offsets are physical observation settings. They are
-      // intentionally independent from the semantic Step Distance.
-      stepDistance: currentPanoramaOffsets(),
-      panoramaCycle: currentPanoramaCycle(),
-      // The application resolves the ambient Frame owner and supplies exact
-      // source Addresses. The Panorama controller never imports timeline
-      // projection, operator arithmetic, or Context math.
-      panoramaFrame: panoramaOperatorPreview(),
-      transport: state.transport,
-      // The Panorama decides whether a complete Panorama triplet exists, so it
-      // needs the ladder the adapter actually offers. Without it every Center
-      // rate but 1x reads as uncertain and the Panorama suspends -- which is
-      // exactly what Textured Playback was supposed to stop doing.
-      availableRates: offeredRates(),
-      pendingStep: Boolean(state.pendingStep),
-      dragging: Boolean(
-        state.dragHandle || state.guideDrag?.moved || state.currentDrag?.moved
-      ),
-      center: playerSnapshot(),
-      playerState: state.playerState
-    }),
+    getSnapshot: (sample = playerSnapshot()) => {
+      const center = observationSnapshot(sample);
+      return {
+        videoLoaded: state.videoLoaded,
+        videoId: state.videoId,
+        current: presentationModel(state).neighborhood?.C ?? 0,
+        range: activePanoramaRange(),
+        // Step Panorama offsets are physical observation settings. They are
+        // intentionally independent from the semantic Step Distance.
+        stepDistance: currentPanoramaOffsets(),
+        panoramaCycle: currentPanoramaCycle(),
+        // The application resolves the ambient Frame owner and supplies exact
+        // source Addresses. The Panorama controller never imports timeline
+        // projection, operator arithmetic, or Context math.
+        panoramaFrame: panoramaOperatorPreview(center),
+        transport: state.transport,
+        // The Panorama decides whether a complete Panorama triplet exists, so it
+        // needs the ladder the adapter actually offers. Without it every Center
+        // rate but 1x reads as uncertain and the Panorama suspends -- which is
+        // exactly what Textured Playback was supposed to stop doing.
+        availableRates: offeredRates(),
+        pendingStep: Boolean(state.pendingStep),
+        dragging: Boolean(
+          state.dragHandle || state.guideDrag?.moved || state.currentDrag?.moved
+        ),
+        sample,
+        center,
+        playerState: state.playerState
+      };
+    },
     getPreferences: () => ({
       panoramaEnabled: state.panoramaEnabled,
       tailVisible: state.tailVisible,
       leadVisible: state.leadVisible,
       sideRateStep: currentPanoramaCycle().rate,
-      reducedMotion: prefersReducedMotion()
+      reducedMotion: motionPreference?.matches === true
     }),
     setPreferences: patch => {
       if (Object.hasOwn(patch, "panoramaEnabled")) state.panoramaEnabled = Boolean(patch.panoramaEnabled);
@@ -5256,27 +5056,36 @@ function initializePlayerApi() {
       }
       persistPreferences();
     },
-    onChange: panoramaState => {
+    onChange: (panoramaState, sample) => {
       state.panorama = panoramaState;
-      view.render();
+      view.render(sample);
     },
-    formatTime
+    formatTime,
+    formatClock
   });
   if (pollTimer === null) pollTimer = window.setInterval(pollPlayer, POLL_MS);
 }
 
-window.onYouTubeIframeAPIReady = initializePlayerApi;
-
-if (isYouTubeApiReady()) {
-  initializePlayerApi();
-} else {
-  const apiScript = document.createElement("script");
-  apiScript.src = "https://www.youtube.com/iframe_api";
-  apiScript.addEventListener?.("error", () => {
-    setStatus("The YouTube API could not be loaded. Check the network connection and reload.", true);
+// The first request starts before Load. A failed request must leave the
+// same button able to retry, and a slow one must receive only the last URL.
+function requestPlayerApi() {
+  if (isYouTubeApiReady()) return initializePlayerApi();
+  if (apiScript) return;
+  const script = document.createElement("script");
+  apiScript = script;
+  script.src = "https://www.youtube.com/iframe_api";
+  script.addEventListener("error", () => {
+    if (apiScript !== script || state.playerReady) return;
+    clearTimeout(apiWaitTimer);
+    script.remove?.();
+    apiScript = null;
+    setStatus("YouTube could not connect. Check your connection and choose Load to retry.", true);
   });
-  document.head.appendChild(apiScript);
+  document.head.appendChild(script);
 }
+
+window.onYouTubeIframeAPIReady = initializePlayerApi;
+requestPlayerApi();
 
 // Loading
 elements["load-video"].addEventListener("click", () => {
@@ -5285,30 +5094,84 @@ elements["load-video"].addEventListener("click", () => {
     setStatus("Enter a valid YouTube watch, Shorts, live, embed, youtu.be link, or video ID.", true);
     return;
   }
+  // Submitting with Enter otherwise leaves the URL field consuming every
+  // following operator. An invalid link stays focused for correction.
+  if (document.activeElement === elements["youtube-url"]) elements["youtube-url"].blur();
   pendingLoad = createLoadRequest(parsed);
   if (!state.playerReady) {
     setStatus("Waiting for the YouTube API…");
+    clearTimeout(apiWaitTimer);
+    apiWaitTimer = window.setTimeout(() => {
+      if (!state.playerReady && pendingLoad) {
+        setStatus("YouTube is slow to respond. Check your connection or reload the page.", true);
+      }
+    }, 10000);
+    requestPlayerApi();
     return;
   }
-  chapterPendingVideo();
+  preparePendingVideo();
 });
 elements["youtube-url"].addEventListener("keydown", event => {
-  if (event.key === "Enter") elements["load-video"].click();
+  if (event.key !== "Enter" || event.isComposing || event.repeat) return;
+  event.preventDefault();
+  elements["load-video"].click();
 });
 
-// Timeline and Range
+// Timeline and Range. Escape can precede the physical release by seconds.
+// A new pointer press, not a timer, distinguishes a new intent from the
+// compatibility click following a drag. Keyboard activation has detail zero.
+document.addEventListener("pointerdown", event => {
+  if (pointerDrag()) {
+    event.stopImmediatePropagation?.();
+    return;
+  }
+  state.suppressDragClick = false;
+  timelineRelease = null;
+}, true);
+document.addEventListener("click", event => {
+  if (!event.detail || (!state.suppressDragClick && !pointerDrag())) return;
+  event.preventDefault();
+  event.stopImmediatePropagation?.();
+}, true);
 elements.timeline.addEventListener("click", handleTimelineClick);
-elements.timeline.addEventListener("pointermove", updateRangeDrag);
-elements.timeline.addEventListener("pointermove", updateGuideDrag);
-elements.timeline.addEventListener("pointermove", updateCurrentDrag);
-elements.timeline.addEventListener("pointerup", finishRangeDrag);
-elements.timeline.addEventListener("pointerup", finishGuideDrag);
-elements.timeline.addEventListener("pointerup", finishCurrentDrag);
-elements.timeline.addEventListener("pointercancel", cancelRangeDrag);
-elements.timeline.addEventListener("pointercancel", event => {
-  finishGuideDrag(event, { cancel: true });
-  finishCurrentDrag(event, { cancel: true });
+elements.timeline.addEventListener("pointerup", event => {
+  if (event.isPrimary && event.button === 0 && bareTimeline(event)) {
+    timelineRelease = { id: event.pointerId, x: event.clientX };
+  }
 });
+elements.timeline.addEventListener("pointermove", event => {
+  if (event.pointerType === "touch" || event.buttons || !event.isPrimary) return;
+  view.readRuler(bareTimeline(event) ? event.clientX : null);
+});
+for (const type of ["pointerdown", "pointerleave", "pointercancel"]) {
+  elements.timeline.addEventListener(type, () => view.readRuler(null));
+}
+function moveTimelineGrip(event) {
+  const drag = pointerDrag();
+  if (!drag || !Number.isFinite(event.clientX) || event.pointerId !== drag.pointerId) return;
+  if (event.clientX === (drag.lastX ?? drag.originClientX)) return;
+  if (state.dragHandle) updateRangeDrag(event);
+  else if (state.guideDrag) updateGuideDrag(event);
+  else if (state.currentDrag) updateCurrentDrag(event);
+}
+for (const surface of [elements.timeline, document]) {
+  surface.addEventListener("pointermove", event => {
+    if (surface === document && elements.timeline.contains?.(event.target)) return;
+    moveTimelineGrip(event);
+  });
+  surface.addEventListener("pointerup", event => {
+    // A quick release can overtake the last pointermove.
+    moveTimelineGrip(event);
+    finishRangeDrag(event);
+    finishGuideDrag(event);
+    finishCurrentDrag(event);
+  });
+  surface.addEventListener("pointercancel", event => {
+    cancelRangeDrag(event);
+    finishGuideDrag(event, { cancel: true });
+    finishCurrentDrag(event, { cancel: true });
+  });
+}
 // Current is its own gesture owner. Acquiring it on pointer-down keeps the
 // Timeline from interpreting the same press as a generic Go.
 elements["current-marker"].addEventListener("pointerdown", beginCurrentDrag);
@@ -5350,21 +5213,11 @@ function beginGhostGesture() {
   state.ghostGesture = {
     anchor,
     candidate: anchor,
-    previewActiveSpan: originModel.activeSpan
-      ? copy(originModel.activeSpan)
-      : null,
-    previewNeighborhood: copy(originModel.neighborhood),
     frozenTraceRead: read,
     originModel,
-    previewSession: {
-      model: snapshotModel(originModel),
-      history: state.session.history,
-      future: state.session.future
-    },
+    previewSession: state.session,
     projection,
-    stepDistance,
-    visited: [],
-    directionChanges: 0,
+    sourcePosition: null,
     visitedMinimum: anchor,
     visitedMaximum: anchor,
     lastSourceDirection: null,
@@ -5396,104 +5249,52 @@ function handleGhostWheel(event) {
   // mouse detent reports about 100px against a 24px threshold, so sharing
   // Nudge's arithmetic would recall four moments per detent and make it
   // impossible to stop at the one that clicks.
-  const count = earned > 0 ? 1 : -1;
   state.ghostWheel.accumulator = 0;
-  // Wheel up and right are forward, the same convention Nudge already uses --
-  // but forward here means forward through the reader's own path, which may run
-  // either way through source time.
-  const userDirection = count > 0 ? "forward" : "backward";
-  let moved = false;
-  let blocked = null;
-  for (let index = 0; index < Math.abs(count); index += 1) {
-    const candidate = moveGhostRead(
-      state.traversalTrace,
-      gesture.frozenTraceRead,
-      userDirection
-    );
-    if (!candidate.changed) {
-      blocked = candidate.reason;
-      break;
-    }
-    const previous = gesture.candidate;
-    const result = ghostTraverse(gesture.previewSession, candidate.address, {
-      anchor: gesture.anchor,
-      direction: userDirection,
-      originNeighborhood: gesture.originModel.neighborhood,
-      originNeighborhoodBasis: gesture.originModel.neighborhoodBasis,
-      projection: gesture.projection,
-      amend: true
-    });
-    if (!result.changed) {
-      blocked = result.reason;
-      break;
-    }
-    gesture.previewSession = result.session;
-    gesture.candidate = candidate.address;
-    gesture.previewActiveSpan = result.session.model.activeSpan
-      ? copy(result.session.model.activeSpan)
-      : null;
-    gesture.previewNeighborhood = copy(result.session.model.neighborhood);
-    gesture.frozenTraceRead = candidate.read;
-    gesture.visited.push({
-      address: candidate.address,
-      sourcePosition: candidate.cursor,
-      userDirection
-    });
-    gesture.visitedMinimum = Math.min(gesture.visitedMinimum, candidate.address);
-    gesture.visitedMaximum = Math.max(gesture.visitedMaximum, candidate.address);
-    if (Math.abs(candidate.address - previous) > EPSILON) {
-      gesture.lastSourceDirection = candidate.address > previous ? "forward" : "backward";
-    }
-    if (gesture.lastUserDirection && gesture.lastUserDirection !== userDirection) {
-      gesture.directionChanges += 1;
-    }
-    gesture.lastUserDirection = userDirection;
-    gesture.changed = true;
-    moved = true;
-  }
-  if (moved) {
-    // Center follows the recalled Address, and if Context is enabled it plays
-    // there.
-    //
-    // The stop condition for a recall is recognition, and a still frame is a
-    // poor thing to recognise a moment from -- a second or two of motion and
-    // sound is what actually places it. So each candidate retargets the same
-    // Context window rather than starting a new observation: the reader scrolls
-    // through their own path hearing each moment, and the window follows the
-    // wheel instead of being torn down and rebuilt at every notch.
-    //
-    // With Context off, the recall stays a silent frame-by-frame scan.
-    const landing = gesture.candidate;
-    if (state.contextDuration > 0) {
-      startContext(landing, { retarget: transportIs(TRANSPORT_KIND.CONTEXT) });
+  // Forward in encounter order can run either way through source time.
+  const userDirection = earned > 0 ? "forward" : "backward";
+  const candidate = moveGhostRead(state.traversalTrace, gesture.frozenTraceRead, userDirection);
+  if (!candidate.changed) {
+    if (candidate.reason === "range-blocked") {
+      setStatus("Ghost history continues outside the active Range. Unfocus or widen Range to continue.");
     } else {
-      locateAddress(landing, { preservePanorama: true });
+      setStatus(userDirection === "backward"
+        ? "Ghost is at the beginning of the Traversal Trace."
+        : "Ghost is at the forward end of the Traversal Trace.");
     }
-    // A recall is otherwise almost silent -- Current moves and an Interval
-    // appears, both of which many other operators also do -- so it says how far
-    // back through its own path the reader now is. Without it there is no way to
-    // tell a Ghost from an ordinary Go.
-    // Where the reader is in their own path, not just how many notches they
-    // have turned. Depth alone cannot say how much further there is to go, and
-    // a reader who cannot see that has no way to tell a working recall from one
-    // that has quietly run out -- which is most of what made this feel broken.
-    const place = gesture.frozenTraceRead.index + 1;
-    const total = gesture.frozenTraceRead.positions.length;
-    setStatus(
-      `Ghost ${userDirection === "backward" ? "back" : "forward"} · ${
-        formatTime(gesture.candidate)
-      } · ${place} of ${total} · anchored at ${formatTime(gesture.anchor)}.`
-    );
-    view.render();
-  } else if (blocked === "range-blocked") {
-    setStatus("Ghost history continues outside the active Range. Unfocus or widen Range to continue.");
-  } else if (blocked) {
-    // Running out is the common case at the live end, and it is not a failure:
-    // say which end was reached and how to leave it.
-    setStatus(userDirection === "backward"
-      ? "Ghost is at the beginning of the Traversal Trace."
-      : "Ghost is at the forward end of the Traversal Trace.");
+    return true;
   }
+  const result = ghostTraverse(gesture.previewSession, candidate.address, {
+    anchor: gesture.anchor,
+    direction: userDirection,
+    originNeighborhood: gesture.originModel.neighborhood,
+    originNeighborhoodBasis: gesture.originModel.neighborhoodBasis,
+    projection: gesture.projection,
+    amend: true
+  });
+  if (!result.changed) return true;
+  gesture.lastSourceDirection = candidate.address > gesture.candidate ? "forward" : "backward";
+  gesture.previewSession = result.session;
+  gesture.candidate = candidate.address;
+  gesture.frozenTraceRead = candidate.read;
+  gesture.sourcePosition = candidate.cursor;
+  gesture.visitedMinimum = Math.min(gesture.visitedMinimum, candidate.address);
+  gesture.visitedMaximum = Math.max(gesture.visitedMaximum, candidate.address);
+  gesture.changed = true;
+
+  // Recognition may need a second of motion and sound. Reuse the existing
+  // window across notches. With Context off, scan silently frame by frame.
+  if (state.contextDuration > 0) {
+    startContext(candidate.address, { retarget: transportIs(TRANSPORT_KIND.CONTEXT) });
+  } else {
+    locateAddress(candidate.address, { preservePanorama: true });
+  }
+  const { index, positions } = candidate.read;
+  setStatus(
+    `Ghost ${userDirection === "backward" ? "back" : "forward"} · ${
+      formatTime(candidate.address)
+    } · ${index + 1} of ${positions.length} · anchored at ${formatTime(gesture.anchor)}.`
+  );
+  view.render();
   return true;
 }
 
@@ -5506,8 +5307,7 @@ function settleGhostGesture() {
   state.ghostGesture = null;
   state.ghostWheel = null;
   if (!gesture?.changed) return false;
-  const finalVisit = gesture.visited.at(-1) || null;
-  const prospect = finalVisit?.sourcePosition?.prospect || null;
+  const prospect = gesture.sourcePosition?.prospect;
   if (prospect) {
     const result = goTo(state.session, prospect?.address, {
       operator: "go",
@@ -5571,37 +5371,23 @@ function cancelGhostGesture({ restore = true } = {}) {
 // One wheel, one Ghost stream. Ghost takes precedence whenever G is held; otherwise
 // the wheel belongs to Nudge exactly as before.
 function handleReaderWheel(event) {
+  if (event.ctrlKey || event.metaKey || pointerDrag() || guideDialogOpen() || compactGuideOpen()) return;
   if (state.ghostKeyHeld && handleGhostWheel(event)) return;
   handleNudgeWheel(event);
 }
 
 document.addEventListener("wheel", handleReaderWheel, { passive: false });
-document.addEventListener("pointerup", finishGuideDrag);
-document.addEventListener("pointerup", finishCurrentDrag);
-document.addEventListener("pointercancel", event => {
-  finishGuideDrag(event, { cancel: true });
-  finishCurrentDrag(event, { cancel: true });
-});
-document.addEventListener("pointermove", event => {
-  if (elements.timeline.contains?.(event.target)) return;
-  updateGuideDrag(event);
-  updateCurrentDrag(event);
-});
 elements["range-start-handle"].addEventListener("pointerdown", event => beginRangeDrag("start", event));
 elements["range-end-handle"].addEventListener("pointerdown", event => beginRangeDrag("end", event));
 elements["range-start-handle"].addEventListener("keydown", event => adjustRangeHandle("start", event));
 elements["range-end-handle"].addEventListener("keydown", event => adjustRangeHandle("end", event));
 elements["range-start-handle"].addEventListener("lostpointercapture", event => {
-  if (state.dragHandle === "start" && event.buttons === 0) finishRangeDrag();
+  if (state.dragHandle?.kind === "start" && event.buttons === 0) finishRangeDrag(event);
 });
 elements["range-end-handle"].addEventListener("lostpointercapture", event => {
-  if (state.dragHandle === "end" && event.buttons === 0) finishRangeDrag();
+  if (state.dragHandle?.kind === "end" && event.buttons === 0) finishRangeDrag(event);
 });
 elements["pin-lane"].addEventListener("click", event => {
-  if (state.guideClickSuppressed) {
-    event.stopPropagation();
-    return;
-  }
   const pinButton = event.target.closest("[data-pin-go]");
   if (pinButton) {
     event.stopPropagation();
@@ -5637,10 +5423,6 @@ elements["pin-lane"].addEventListener("pointerdown", event => {
   });
 });
 elements["section-lane"].addEventListener("click", event => {
-  if (state.guideClickSuppressed) {
-    event.stopPropagation();
-    return;
-  }
   const body = event.target.closest("[data-section-go]");
   if (body) {
     event.stopPropagation();
@@ -5650,68 +5432,60 @@ elements["section-lane"].addEventListener("click", event => {
     );
   }
 });
-// The Temporal Topography owns spatial direct manipulation, but the Section wire
-// is already its own control: pressing within a quarter-width of either end
-// acquires that endpoint Pin, and pressing the middle translates the complete
-// Section. The roles come from where the wire was pressed rather than from extra
-// nodes drawn over the map.
-const SECTION_END_GRIP = 0.25;
-
+// The end quarters move the endpoint Pins. Weight can bring the source
+// midpoint dot into either quarter. Leave room to pick up the whole Section
+// there, keeping a grip at each visible end even on a very short wire.
 function sectionWireRole(body, event) {
-  const rect = body.getBoundingClientRect?.();
-  const width = Number(rect?.width);
-  if (!Number.isFinite(width) || width <= 0) return "midpoint";
-  const position = (event.clientX - rect.left) / width;
-  if (position <= SECTION_END_GRIP) return "start";
-  if (position >= 1 - SECTION_END_GRIP) return "end";
+  const { left, width } = body.getBoundingClientRect();
+  if (!(width > 0)) return "midpoint";
+  const x = event.clientX - left;
+  const dot = body.querySelector(".timeline-section-midpoint")?.getBoundingClientRect();
+  const middle = dot && dot.width < width ? dot.left + dot.width / 2 - left : width / 2;
+  const clearance = Math.min(width / 4, dot?.width || 0);
+  const grip = distance => clamp(distance - clearance, clearance, width / 4);
+  if (x <= grip(middle) && !body.classList.contains("continues-before")) return "start";
+  if (width - x <= grip(width - middle) && !body.classList.contains("continues-after")) return "end";
   return "midpoint";
 }
+
+function sectionWireOperand(body, event) {
+  const section = resolveSection(guide(), body.dataset.sectionGo);
+  if (!section) return null;
+  const role = sectionWireRole(body, event);
+  if (role === "midpoint") return { kind: "section", id: section.id };
+  const id = role === "start" ? section.startPinId : section.endPinId;
+  return { kind: "pin", id, sectionId: section.id };
+}
+
+function previewWireGrip(event) {
+  if (pointerDrag() || event.pointerType === "touch") return;
+  const body = event.target.closest("[data-section-go]");
+  if (!body) return;
+  const role = sectionWireRole(body, event);
+  if (body.dataset.grip !== role) body.dataset.grip = role;
+}
+elements["section-lane"].addEventListener("pointerover", previewWireGrip);
+elements["section-lane"].addEventListener("pointermove", previewWireGrip);
 
 elements["section-lane"].addEventListener("pointerdown", event => {
   const body = event.target.closest("[data-section-go]");
   if (!body) return;
-  const section = resolveSection(guide(), body.dataset.sectionGo);
-  if (!section) return;
+  const target = sectionWireOperand(body, event);
+  if (!target) return;
   event.stopPropagation();
-  const role = sectionWireRole(body, event);
-  if (role === "midpoint") {
-    beginGuideDrag("section", section.id, event, {
-      origin: "timeline",
-      threshold: 6
-    });
-    return;
-  }
-  beginGuideDrag(
-    "pin",
-    role === "start" ? section.startPin.id : section.endPin.id,
-    event,
-    { origin: "timeline", sectionId: section.id, threshold: 6 }
-  );
+  beginGuideDrag(target.kind, target.id, event, { sectionId: target.sectionId });
 });
 function activatePinClusterChoice(button, event) {
-  if (state.guideClickSuppressed) {
-    event.stopPropagation();
-    return false;
-  }
   if (!button) return false;
   event.stopPropagation();
   const pinId = button.dataset.pinGo;
-  const clusterIndex = Number(button.dataset.clusterIndex);
   view.closePinClusterMenu();
   goToPin(
     getPin(guide(), pinId),
     "pin",
     { carryRetained: event.altKey === true }
   );
-  if (Number.isInteger(clusterIndex)) {
-    const cluster = view.clusterAt(clusterIndex);
-    const trigger = elements["pin-lane"].querySelector?.(
-      `[data-cluster-index="${clusterIndex}"]`
-    );
-    if (cluster && trigger) view.openPinClusterMenu(cluster, trigger, {
-      focusPinId: pinId
-    });
-  }
+  view.focusTimelinePin(pinId);
   return true;
 }
 
@@ -5721,8 +5495,6 @@ elements["pin-cluster-menu"].addEventListener("pointerdown", event => {
   event.preventDefault();
   event.stopPropagation();
   beginGuideDrag("pin", button.dataset.pinDrag, event, {
-    surface: "relative",
-    surfaceWidth: elements.timeline.getBoundingClientRect().width,
     origin: "cluster-menu",
     threshold: 8
   });
@@ -5768,23 +5540,11 @@ document.addEventListener("pointerdown", event => {
 
 elements["range-start-here"].addEventListener("click", () => {
   if (rejectFocusedRangeBoundaryEdit()) return;
-  setRange(
-    currentNeighborhood().C,
-    activeRange().end,
-    currentNeighborhood().C,
-    "Set Range Start",
-    `Set Range Start to ${formatTime(currentNeighborhood().C)}.`
-  );
+  setRange(null, activeRange().end, "Set Range Start");
 });
 elements["range-end-here"].addEventListener("click", () => {
   if (rejectFocusedRangeBoundaryEdit()) return;
-  setRange(
-    activeRange().start,
-    currentNeighborhood().C,
-    currentNeighborhood().C,
-    "Set Range End",
-    `Set Range End to ${formatTime(currentNeighborhood().C)}.`
-  );
+  setRange(activeRange().start, null, "Set Range End");
 });
 elements["go-range-start"].addEventListener("click", event => {
   moveToAddress(activeRange().start, {
@@ -5816,7 +5576,7 @@ elements["go-range-end"].addEventListener("click", event => {
 });
 elements["full-video-range"].addEventListener("click", () => {
   if (rejectFocusedRangeBoundaryEdit()) return;
-  setRange(0, model().duration, currentNeighborhood().C, "Full Video Range", "Restored Full Video Range.");
+  setRange(0, model().duration, "Full Video Range", "Restored Full Video Range.");
 });
 
 // Navigation and observation
@@ -5872,29 +5632,18 @@ elements["center-transport-surface"].addEventListener("click", event => {
   toggleNativePlayback({ fast: event.shiftKey === true });
 });
 
-const tapStep = selection => {
-  if (!selection) return false;
-  if (selection.pinTraversal) {
-    return traverseToAdjacentPin(
-      selection.direction,
-      selection.carryRetained === true,
-      selection.consumeShiftOwner || null
-    );
-  }
-  return performStep(selection.direction, selection.distance, {
-    carryRetained: selection.carryRetained === true
-  });
-};
-const directionalStep = direction => event => {
+const directionalStep = (direction, carry = false) => event => {
   const physicalShift = event?.shiftKey === true;
-  const latchedMatrix = !physicalShift && state.shiftLayers.matrix;
+  // A latch modifies a press on its own surface. A letter or arrow uses
+  // physical modifiers, just like the Refine and Retain hotkeys.
+  const latchedMatrix = Boolean(event) && !physicalShift && state.shiftLayers.matrix;
   const pinTraversal = physicalShift || latchedMatrix;
   return {
     direction,
     pinTraversal,
     consumeShiftOwner: latchedMatrix ? "matrix" : null,
     distance: reachFor(direction),
-    carryRetained: event?.altKey === true || state.carryModifier
+    carryRetained: carry || event?.altKey === true || state.carryModifier
   };
 };
 const sideStep = role => event => {
@@ -5902,17 +5651,8 @@ const sideStep = role => event => {
   if (!selection || !Number.isFinite(selection.address) || !currentNeighborhood()) {
     return null;
   }
-  // The Panorama presents an exact source Address; Step consumes Timeline Space.
-  // Convert at the application boundary so activating a visible phase lands on
-  // that phase under neutral, compressed, expanded, and overlapping terrain.
-  const distance = timelineProjection().timelineDistance(
-    currentNeighborhood().C,
-    selection.address
-  );
-  if (!(distance > EPSILON)) return null;
   return {
     ...selection,
-    distance,
     carryRetained: event?.altKey === true || state.carryModifier
   };
 };
@@ -5928,7 +5668,7 @@ for (const binding of [
     id,
     controller: stepGesture,
     resolveStep,
-    tap: tapStep,
+    tap: activateStep,
     keyboardActivation
   });
 }
@@ -5947,10 +5687,10 @@ elements["context-duration"].addEventListener("change", event => {
       settleTransport();
       setStatus("Automatic Context turned off.");
     } else {
-      startContext(currentNeighborhood().C, { retarget: true });
+      startContext(state.transport.anchor, { retarget: true, ripple: rippleOwnsContext() });
       setStatus(`Automatic Context updated to ${state.contextDuration}s.`);
     }
-  }
+  } else if (transportIs(TRANSPORT_KIND.IDLE)) panorama?.tick();
   view.render();
 });
 
@@ -6005,12 +5745,46 @@ elements["playback-rate"].addEventListener("change", event => {
   view.render();
 });
 
+// Pointer and keyboard identify one preview at a time. Leaving a temporary
+// hover restores the keyboard target, even on a different surface.
+function previewTarget(node) {
+  return node?.closest?.("[data-preview-action]")
+    || node?.closest?.("[data-pin-preview-id]")
+    || node?.closest?.("[data-section-preview-id]")
+    || node?.closest?.("[data-section-go]")
+    || node?.closest?.("[data-pin-go]")
+    || node?.closest?.("[data-pin-drag]");
+}
+
+function showPreview(event) {
+  const target = previewTarget(event.target);
+  if (target && !target.contains?.(event.relatedTarget)) view.preview(target);
+}
+
+function leavePreview(event) {
+  const target = previewTarget(event.target);
+  if (!target || target.contains?.(event.relatedTarget)) return;
+  const focused = document.activeElement;
+  const restore = event.type.startsWith("pointer") && focused?.matches?.(":focus-visible");
+  view.preview(restore ? previewTarget(focused) : null, target);
+}
+
+// A pointer releases its control. Tab focus stays for the next press.
+// Native buttons activate on click. Step owns Space and Enter through keyup.
+function previewNextAction(event) {
+  if (event.currentTarget !== document.activeElement) return;
+  if (event.type === "click" ? event.detail === 0 : event.key === " " || event.key === "Enter") {
+    view.preview(event.currentTarget);
+  }
+}
+
 for (const control of document.querySelectorAll("[data-preview-action]")) {
-  const action = control.dataset.previewAction;
-  control.addEventListener("pointerenter", () => { view.setPreviewAction(action); view.render(); });
-  control.addEventListener("pointerleave", () => { view.setPreviewAction(null); view.render(); });
-  control.addEventListener("focus", () => { view.setPreviewAction(action); view.render(); });
-  control.addEventListener("blur", () => { view.setPreviewAction(null); view.render(); });
+  control.addEventListener("pointerenter", showPreview);
+  control.addEventListener("pointerleave", leavePreview);
+  control.addEventListener("focus", showPreview);
+  control.addEventListener("blur", leavePreview);
+  control.addEventListener("click", previewNextAction);
+  control.addEventListener("keyup", previewNextAction);
 }
 
 // Step Panorama geometry
@@ -6051,7 +5825,10 @@ for (const control of document.querySelectorAll("[data-step-fraction]")) {
 elements["section-retain-form"].addEventListener("submit", retainSectionFromSource);
 elements["section-label"].addEventListener("input", view.render);
 elements["section-source"].addEventListener("change", view.render);
-elements["focus-active-span"].addEventListener("click", focusActiveSpan);
+elements["focus-active-span"].addEventListener("click", () => {
+  settleBeforeAction();
+  applyActiveSpanFocus();
+});
 elements["pin-retain-form"].addEventListener("submit", retainCurrentAsPin);
 elements["pin-label"].addEventListener("input", view.render);
 elements["range-state"].addEventListener("click", toggleRangeTools);
@@ -6063,8 +5840,8 @@ elements["unfocus"].addEventListener("click", unfocus);
 // Guide
 elements["guide-toggle"].addEventListener("click", () => toggleGuide());
 elements["operator-toggle"].addEventListener("click", toggleControls);
-elements["guide-close"].addEventListener("click", closeGuide);
-elements["guide-scrim"].addEventListener("click", closeGuide);
+elements["guide-close"].addEventListener("click", closeRail);
+elements["guide-scrim"].addEventListener("click", closeRail);
 elements["guide-tab-sections"].addEventListener("click", () => selectGuideTab("sections"));
 elements["guide-tab-pins"].addEventListener("click", () => selectGuideTab("pins"));
 elements["guide-tab-chapters"].addEventListener("click", () => selectGuideTab("chapters"));
@@ -6078,7 +5855,7 @@ elements["sections-list"].addEventListener("change", event => {
       move.value
     );
     if (!moved.changed) {
-      view.renderGuide();
+      move.value = resolveSection(guide(), move.dataset.sectionGroup)?.groupId || "";
       if (moved.reason === "duplicate-section") {
         setStatus("That Group already contains the same Section.");
       }
@@ -6182,12 +5959,14 @@ function handleGuideTabKeydown(event) {
 }
 
 function trapCompactGuideFocus(event) {
-  if (event.key !== "Tab" || !compactGuideLayout() || !state.guideOpen || guideDialogOpen()) return false;
+  if (event.key !== "Tab" || !compactGuideOpen() || guideDialogOpen()) return false;
   const focusables = elements["guide-panel"].querySelectorAll?.(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    "button, [href], input, select, textarea, summary, [tabindex]"
   );
   if (!focusables?.length) return false;
-  const list = [...focusables].filter(element => element.offsetParent !== null || element === document.activeElement);
+  const list = [...focusables].filter(element =>
+    element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length
+  );
   if (!list.length) return false;
   const first = list[0];
   const last = list.at(-1);
@@ -6204,28 +5983,10 @@ function trapCompactGuideFocus(event) {
   return false;
 }
 
-// Guide is the exact editor. Address inputs accept canonical timecode or plain
-// seconds, clamp against Range and structural partners, and commit as one
-// transaction. There is no second drag geometry here.
-// Guide is the exact editor, so a typed Address is honoured exactly or refused.
-// Clamping belongs to dragging, where the boundary is physically encountered and
-// felt; silently turning 2:00 into 1:30 makes the one surface that promises
-// exactness the one that quietly disagrees with what was typed. Timecode parts
-// are bounded too -- 1:75 is not a way of writing 2:15, it is a typing error.
-function parseAddress(value) {
-  const text = String(value ?? "").trim();
-  if (!text) return null;
-  if (/^\d+(\.\d+)?$/.test(text)) return Number(text);
-  const parts = text.split(":").map(part => part.trim());
-  if (parts.length < 2 || parts.length > 3) return null;
-  if (parts.some(part => !/^\d+(\.\d+)?$/.test(part))) return null;
-  if (parts.slice(1).some(part => Number(part) >= 60)) return null;
-  return parts.reduce((total, part) => total * 60 + Number(part), 0);
-}
-
-function guideAddressTarget(input) {
-  const kind = input?.dataset?.addressInput;
-  const id = input?.dataset?.addressId;
+// The exact field and its two Nudge buttons edit the same Pin, including
+// when that Pin appears as a Start or End on a Section row.
+function guideEditTarget(kind, id) {
+  if (!id) return null;
   if (kind === "pin") return { kind: "pin", id };
   if (kind === "section-start" || kind === "section-end") {
     const section = resolveSection(guide(), id);
@@ -6236,120 +5997,79 @@ function guideAddressTarget(input) {
       sectionId: section.id
     };
   }
-  if (kind === "section") return { kind: "section", id };
+  if (kind === "section" && resolveSection(guide(), id)) return { kind: "section", id };
   return null;
 }
 
+function editGuideAddress(target, address, { preview = false } = {}) {
+  const options = {
+    amend: preview,
+    exact: true,
+    label: target.kind === "pin" ? "Edit Pin Address" : "Edit Section Address"
+  };
+  if (target.kind === "pin") return moveGuidePin(state.session, target.id, address, options);
+  const section = resolveSection(guide(), target.id);
+  return moveGuideSection(state.session, target.id, address - section.start, options);
+}
+
 function applyGuideAddressInput(input) {
-  if (!input) return false;
+  if (!input || input.value === input.defaultValue) return false;
   clearGuideAddressPreview();
-  const target = guideAddressTarget(input);
+  const target = guideEditTarget(input.dataset.addressInput, input.dataset.addressId);
   if (!target) return false;
   const parsed = parseAddress(input.value);
   if (parsed === null || !Number.isFinite(parsed)) {
     setStatus("Enter an Address as seconds or timecode.", true);
-    view.renderGuide();
+    input.value = input.defaultValue;
     return false;
   }
   // Outside the active Range is refused, not folded to the boundary: the value
   // that comes back is the one still committed, so the field never disagrees
   // with the object it edits.
   const range = activeRange();
-  if (parsed < range.start - EPSILON || parsed > range.end + EPSILON) {
+  if (!contains(range, parsed)) {
     setStatus(
       `${formatTime(parsed)} is outside the active Range ${formatRange(range)}.`,
       true
     );
-    view.renderGuide();
+    input.value = input.defaultValue;
     return false;
   }
   const address = parsed;
-  const origin = snapshotModel(model(), { cloneGuide: true });
-  const result = target.kind === "pin"
-    ? moveGuidePin(state.session, target.id, address, { amend: true })
-    : moveGuideSection(
-      state.session,
-      target.id,
-      address - (resolveSection(guide(), target.id)?.start ?? address),
-      { amend: true }
-    );
+  settleBeforeAction();
+  const result = editGuideAddress(target, address);
   if (!result.changed) {
-    setStatus(
-      result.reason === "invalid-guide-geometry"
+    const error = result.reason === "outside-range"
+      ? "Both ends of the Section must be inside the active Range."
+      : result.reason === "invalid-guide-geometry"
         ? "That Address would collapse or reverse a Section."
-        : "That Address leaves the object unchanged.",
-      result.reason === "invalid-guide-geometry"
-    );
-    view.renderGuide();
+        : null;
+    setStatus(error || "That Address leaves the object unchanged.", Boolean(error));
+    input.value = input.defaultValue;
     return false;
   }
-  const committed = checkpoint(
-    result.session,
-    target.kind === "pin" ? "Edit Pin Address" : "Edit Section Address",
-    origin
-  );
-  state.session = committed.session;
-  syncActiveSpanPinSelection();
-  persistGuide();
-  locateAddress(currentNeighborhood().C);
-  view.invalidateTimelinePins();
-  view.renderGuide();
-  view.render();
-  setStatus(`Set Address to ${formatTime(address)}.`);
-  return true;
+  return accept(result, { observe: false, status: `Set Address to ${formatTime(address, 3)}.` });
 }
 
 // An Address input previews the candidate Panorama Frame before commit. Typing is
 // presentation only: it seeks the players but writes no Session state.
 function previewGuideAddressInput(input) {
-  const target = guideAddressTarget(input);
+  const target = guideEditTarget(input.dataset.addressInput, input.dataset.addressId);
   const parsed = parseAddress(input?.value);
   if (!target || parsed === null || !Number.isFinite(parsed) || !state.videoLoaded) {
     return false;
   }
-  const previewRange = activeRange();
-  if (parsed < previewRange.start - EPSILON || parsed > previewRange.end + EPSILON) {
-    return false;
-  }
-  const address = parsed;
-  const section = target.sectionId
-    ? resolveSection(guide(), target.sectionId)
-    : input.dataset.addressInput === "section"
-      ? resolveSection(guide(), target.id)
-      : null;
-  let frame;
-  if (section) {
-    // Preview through the same Session mutation and effective projection the
-    // eventual edit will use. This keeps typed endpoint edits, pointer drags,
-    // and the settled Section Frame identical even under overlapping Weight.
-    const previewSession = {
-      model: snapshotModel(model(), { cloneGuide: true }),
-      history: [],
-      future: []
-    };
-    const candidate = target.kind === "pin"
-      ? moveGuidePin(previewSession, target.id, address, { amend: true })
-      : moveGuideSection(
-        previewSession,
-        target.id,
-        address - section.start,
-        { amend: true }
-      );
-    if (!candidate.changed) return false;
-    const candidateSection = resolveSection(
-      candidate.session.model.guide,
-      section.id
-    );
-    if (!candidateSection) return false;
-    frame = sectionFrame(
-      candidateSection.start,
-      candidateSection.end,
-      effectiveProjectionForModel(candidate.session.model)
-    );
-  } else {
-    const step = panoramaStepPreview(address, "pin");
-    frame = { kind: "pin", start: step.start, center: address, end: step.end };
-  }
+  if (!contains(activeRange(), parsed) || input.value === input.defaultValue) return false;
+  // Both the Pin and Section routes ask the same Guide transaction. An
+  // impossible draft must not seek the player to a place we cannot commit.
+  const candidate = editGuideAddress(target, parsed, { preview: true });
+  if (!candidate.changed) return false;
+  const sectionId = target.sectionId || (target.kind === "section" ? target.id : null);
+  const frame = guideEditFrame(candidate.session.model.guide, sectionId, target.id);
+  if (!frame) return false;
+  // A valid draft takes over at the last watched Cursor. Its own preview
+  // must never be recorded as watched material.
+  if (!state.directFrame) settleBeforeAction({ replacingContext: true });
   // Center shows what the drag path shows for the same edit: the Section's
   // effective midpoint or the Pin's own Address. Tail and Lead carry the edges.
   state.directFrame = frame;
@@ -6360,37 +6080,37 @@ function previewGuideAddressInput(input) {
 
 function clearGuideAddressPreview() {
   if (!state.directFrame) return false;
-  state.directFrame = null;
-  panorama?.clearPreview?.({ restore: false });
-  if (state.videoLoaded && currentNeighborhood()) {
-    locateAddress(currentNeighborhood().C);
-    panorama?.translateToCurrent?.(currentNeighborhood().C, { preserve: true });
-  }
+  clearDirectFrame();
+  if (state.videoLoaded && currentNeighborhood()) restoreCurrent();
   view.render();
   return true;
 }
 
-function guideNudgeTarget(control) {
-  const kind = control?.dataset?.nudgeTarget;
-  const id = control?.dataset?.nudgeId;
-  if (!kind || !id) return null;
-  if (kind === "pin") return { kind: "pin", id };
-  const section = resolveSection(guide(), id);
-  if (!section) return null;
-  if (kind === "section-start") return { kind: "pin", id: section.startPin.id };
-  if (kind === "section-end") return { kind: "pin", id: section.endPin.id };
-  return { kind: "section", id };
+function bindGuideNudgeControls(container) {
+  const resolve = event => event.target.closest?.("[data-nudge-target]");
+  container.addEventListener("pointerdown", event => {
+    if (Number.isFinite(event.button) && event.button !== 0) return;
+    const control = resolve(event);
+    if (control) beginPress(event, held => pressGuideNudge(control, event, held));
+  });
+  container.addEventListener("keydown", event => {
+    if (event.isComposing || (event.key !== "Enter" && event.key !== " ")) return;
+    const control = resolve(event);
+    if (!control) return;
+    event.preventDefault();
+    if (!event.repeat) pressGuideNudge(control, event);
+  });
+  for (const type of ["pointerup", "pointercancel", "keyup"]) {
+    container.addEventListener(type, releaseGuideNudge);
+  }
 }
 
-function bindGuideNudgeControls(container) {
-  bindHoldRepeat(container, "[data-nudge-target]", control => {
-    const target = guideNudgeTarget(control);
-    if (!target) return;
-    nudgeTarget(target, Number(control.dataset.nudgeDirection) < 0 ? -1 : 1);
-  });
+for (const type of ["pointerup", "pointercancel", "keyup"]) {
+  document.addEventListener(type, releaseGuideNudge);
 }
 
 function handleGuideAddressKeydown(event) {
+  if (event.isComposing) return;
   const input = event.target.closest?.("[data-address-input]");
   if (!input) return;
   if (event.key === "Enter") {
@@ -6400,17 +6120,17 @@ function handleGuideAddressKeydown(event) {
   }
   if (event.key === "Escape") {
     event.preventDefault();
+    event.stopPropagation?.();
+    // Replacing a dirty text field can synchronously dispatch change.
+    // Cancel the draft before blur, so Escape never commits it.
+    input.value = input.defaultValue;
+    input.blur?.();
     clearGuideAddressPreview();
     view.renderGuide();
   }
 }
 
 function handleGuideClick(event) {
-  if (state.guideClickSuppressed) {
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    return;
-  }
   const composing = composingGuideClick(event);
   const consumeShiftOwner = guideShiftLayerSupplied(event) ? "guide" : null;
   const pinGo = event.target.closest("[data-pin-go]");
@@ -6449,9 +6169,11 @@ function handleGuideClick(event) {
       { carryRetained: event.altKey === true, surface: "guide" }
     );
   }
-  // Increment controls run through the shared hold-repeat binding, so a click
-  // here would double-fire the first repetition.
-  if (event.target.closest("[data-nudge-target]")) return;
+  const nudge = event.target.closest("[data-nudge-target]");
+  if (nudge) {
+    if (event.detail === 0) pressGuideNudge(nudge, event);
+    return;
+  }
   const addressGo = event.target.closest("[data-address-go]");
   if (addressGo) {
     return goToPin(
@@ -6463,7 +6185,10 @@ function handleGuideClick(event) {
   const reveal = event.target.closest("[data-reveal-pin]");
   if (reveal) return revealPin(reveal.dataset.revealPin);
   const focus = event.target.closest("[data-focus-section]");
-  if (focus) return focusSection(focus.dataset.focusSection);
+  if (focus) {
+    settleBeforeAction();
+    return applySectionFocus(focus.dataset.focusSection);
+  }
   const leave = event.target.closest("[data-unfocus]");
   if (leave) return unfocus();
   const renamePinButton = event.target.closest("[data-rename-pin]");
@@ -6483,68 +6208,46 @@ function handleGuideClick(event) {
   if (deleteSectionButton) return deleteSectionById(deleteSectionButton.dataset.deleteSection);
 }
 
-elements["sections-list"].addEventListener("click", handleGuideClick);
-elements["sections-list"].addEventListener("change", event => {
-  const control = event.target.closest("[data-section-weighting]");
-  if (control) {
-    changeSectionWeighting(control.dataset.sectionWeighting, control.value);
-    return;
-  }
-  applyGuideAddressInput(event.target.closest("[data-address-input]"));
-});
-elements["sections-list"].addEventListener("keydown", handleGuideAddressKeydown);
-bindGuideNudgeControls(elements["sections-list"]);
-elements["sections-list"].addEventListener("input", event => {
-  previewGuideAddressInput(event.target.closest("[data-address-input]"));
-});
-elements["sections-list"].addEventListener("focusout", event => {
-  if (event.target.closest?.("[data-address-input]")) clearGuideAddressPreview();
-});
-elements["pins-list"].addEventListener("click", handleGuideClick);
-elements["pins-list"].addEventListener("change", event => {
-  applyGuideAddressInput(event.target.closest("[data-address-input]"));
-});
-elements["pins-list"].addEventListener("keydown", handleGuideAddressKeydown);
-bindGuideNudgeControls(elements["pins-list"]);
-elements["pins-list"].addEventListener("input", event => {
-  previewGuideAddressInput(event.target.closest("[data-address-input]"));
-});
-elements["pins-list"].addEventListener("focusout", event => {
-  if (event.target.closest?.("[data-address-input]")) clearGuideAddressPreview();
-});
-for (const [type, on] of [["pointerover", true], ["pointerout", false], ["focusin", true], ["focusout", false]]) {
-  elements["pins-list"].addEventListener(type, event => {
-    const item = event.target.closest?.("[data-pin-preview-id]");
-    if (!item || item.contains?.(event.relatedTarget)) return;
-    view.setPreviewPin(on ? item.dataset.pinPreviewId : null);
-    view.render();
+for (const id of ["pins-list", "sections-list", "pin-lane", "section-lane", "pin-cluster-menu"]) {
+  const surface = elements[id];
+  surface.addEventListener("pointerover", showPreview);
+  surface.addEventListener("pointerout", leavePreview);
+  surface.addEventListener("focusin", showPreview);
+  surface.addEventListener("focusout", leavePreview);
+}
+
+for (const kind of ["pin", "section"]) {
+  const list = elements[`${kind}s-list`];
+  list.addEventListener("click", handleGuideClick);
+  list.addEventListener("keydown", handleGuideAddressKeydown);
+  bindGuideNudgeControls(list);
+  list.addEventListener("change", event => {
+    const weight = event.target.closest("[data-section-weighting]");
+    if (weight) changeSectionWeighting(weight.dataset.sectionWeighting, weight.value);
+    else applyGuideAddressInput(event.target.closest("[data-address-input]"));
+  });
+  list.addEventListener("input", event => {
+    const input = event.target.closest("[data-address-input]");
+    if (input && !previewGuideAddressInput(input)) clearGuideAddressPreview();
+  });
+  list.addEventListener("focusout", event => {
+    if (event.target.closest?.("[data-address-input]")) clearGuideAddressPreview();
   });
 }
 
-elements["sections-list"].addEventListener("pointerover", event => {
-  const item = event.target.closest("[data-section-preview-id]");
-  if (!item || item.contains(event.relatedTarget)) return;
-  view.setPreviewSection(item.dataset.sectionPreviewId);
-  view.render();
-});
-elements["sections-list"].addEventListener("pointerout", event => {
-  const item = event.target.closest("[data-section-preview-id]");
-  if (!item || item.contains(event.relatedTarget)) return;
-  view.setPreviewSection(null);
-  view.render();
-});
-elements["sections-list"].addEventListener("focusin", event => {
-  const item = event.target.closest?.("[data-section-preview-id]");
-  if (!item) return;
-  view.setPreviewSection(item.dataset.sectionPreviewId);
-  view.render();
-});
-elements["sections-list"].addEventListener("focusout", event => {
-  const item = event.target.closest?.("[data-section-preview-id]");
-  if (!item || item.contains?.(event.relatedTarget)) return;
-  view.setPreviewSection(null);
-  view.render();
-});
+// Resolve a letter once. On a non-QWERTY layout a physical A can
+// produce "q". Checking both in separate branches made both keys Refine.
+function readerKey(event) {
+  return /^Key[A-Z]$/.test(event.code)
+    ? event.code.slice(3).toLowerCase()
+    : String(event.key || "").toLowerCase();
+}
+
+// Step release belongs to the same physical key even when Shift or Alt
+// changes the character reported between keydown and keyup.
+function stepKeyId(event) {
+  return `keyboard:${event.code || event.key.toLowerCase()}`;
+}
 
 // Space is the reader's universal observation command, and it belongs to the
 // reader only while nothing else owns it. A focused interactive element owns
@@ -6563,6 +6266,18 @@ document.addEventListener("keydown", event => {
   }
   const activeElement = document.activeElement;
   const editing = ownsKeyboard(activeElement);
+  if (
+    pointerDrag() && !event.ctrlKey && !event.metaKey && !event.isComposing
+    && !["Shift", "Alt", "Tab"].includes(event.key)
+  ) {
+    // A draft belongs to the held pointer until release or cancellation.
+    // No operator may build a second transaction on top of its preview.
+    event.preventDefault();
+    event.stopImmediatePropagation?.();
+    if (event.key === "Escape") cancelActiveManipulation();
+    if (readerKey(event) === "x" && !event.repeat) toggleWeightRelaxation();
+    return;
+  }
   // Anything that natively activates on Space, or that has been given keyboard
   // activation of its own, keeps it. A checkbox or radio is here rather than in
   // `editing` because Space is the one key it answers to and letters are not.
@@ -6583,21 +6298,22 @@ document.addEventListener("keydown", event => {
     && !event.altKey;
   if (
     !playSpace
-    || event.repeat
+    || event.isComposing
     || editing
     || focusedControl
     || guideDialogOpen()
-    || (compactGuideLayout() && state.guideOpen)
+    || compactGuideOpen()
     || !state.videoLoaded
   ) return;
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation?.();
-  toggleNativePlayback({ fast: event.shiftKey === true });
+  if (!event.repeat) toggleNativePlayback({ fast: event.shiftKey === true });
 }, true);
 
-// Keyboard: spatial cluster W/A/S/D, directional arrows, and observation keys.
+// The operator matrix, directional arrows, and observation keys.
 document.addEventListener("keydown", event => {
+  if (event.isComposing || event.defaultPrevented || trapCompactGuideFocus(event)) return;
   const activeElement = document.activeElement;
   const editing = ownsKeyboard(activeElement);
   if (editing) {
@@ -6620,18 +6336,12 @@ document.addEventListener("keydown", event => {
     return;
   }
 
-  if (trapCompactGuideFocus(event)) return;
-
-  const key = event.key.toLowerCase();
-  const code = event.code || "";
-  const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-  const carryChord = event.altKey
-    && !event.ctrlKey
-    && !event.metaKey
-    && !event.shiftKey;
-  const spatialKey = expected => plain && (code === `Key${expected.toUpperCase()}` || key === expected);
-  const carrySpatialKey = expected => carryChord
-    && (code === `Key${expected.toUpperCase()}` || key === expected);
+  const key = readerKey(event);
+  const unmodified = !event.ctrlKey && !event.metaKey && !event.altKey;
+  const plain = unmodified && !event.shiftKey;
+  const carryChord = event.altKey === true && !event.ctrlKey && !event.metaKey;
+  const spatialKey = expected => plain && key === expected;
+  const carrySpatialKey = expected => carryChord && !event.shiftKey && key === expected;
   const commandUndo = plain && key === "z";
   const commandRedo = plain && key === "c";
 
@@ -6640,12 +6350,12 @@ document.addEventListener("keydown", event => {
   // that captures it stops being navigable by keyboard at all.
   if (spatialKey("i")) {
     event.preventDefault();
-    toggleGuide();
+    if (!event.repeat) toggleGuide();
     return;
   }
   // G is the held Ghost modifier. Arming costs nothing: no Anchor, no history,
   // no interrupted playback. Only a wheel quantum proves the reader meant it.
-  if (plain && key === "g") {
+  if (plain && key === "g" && !compactGuideOpen()) {
     event.preventDefault();
     if (!event.repeat) state.ghostKeyHeld = true;
     return;
@@ -6655,7 +6365,7 @@ document.addEventListener("keydown", event => {
   // layout that does not produce "i" or "o" there still reaches them.
   if (spatialKey("o")) {
     event.preventDefault();
-    toggleControls();
+    if (!event.repeat) toggleControls();
     return;
   }
   if (event.key === "Escape") {
@@ -6665,13 +6375,19 @@ document.addEventListener("keydown", event => {
   }
   // On compact screens the Guide is modal. Its controls, not the hidden reader,
   // own all remaining keys until the sheet is closed.
-  if (compactGuideLayout() && state.guideOpen) return;
-  if (key === "?" || (event.shiftKey && event.key === "/")) {
+  if (compactGuideOpen()) return;
+  if (unmodified && (event.key === "?" || (event.shiftKey && event.key === "/"))) {
     event.preventDefault();
-    elements["shortcut-help"].open = !elements["shortcut-help"].open;
+    if (event.repeat) return;
+    const hidden = elements["parameter-panel"].hidden;
+    if (hidden) openRail("controls");
+    elements["shortcut-help"].open = hidden || !elements["shortcut-help"].open;
     if (elements["shortcut-help"].open) {
       elements["shortcut-help-summary"]?.focus?.({ preventScroll: true });
       elements["shortcut-help"]?.scrollIntoView?.({ block: "nearest" });
+    } else {
+      elements["shortcut-help-summary"]?.blur?.();
+      revealOperators();
     }
     return;
   }
@@ -6685,29 +6401,27 @@ document.addEventListener("keydown", event => {
     return;
   }
 
-  const repeatableStep = (plain || carryChord)
-    && (
-      event.key === "ArrowLeft"
-      || event.key === "ArrowRight"
-      || code === "KeyA"
-      || code === "KeyD"
-      || event.key === ","
-      || event.key === "."
-    );
-  if (event.repeat && !repeatableStep) return;
+  // Step has its own cadence. An operating-system repeat after another
+  // operator has settled a hold must not start a second gesture.
+  if (event.repeat) {
+    if ((plain || carryChord) && (key === "arrowleft" || key === "arrowright")) {
+      event.preventDefault();
+    }
+    return;
+  }
 
   const shiftedSpatialKey = expected =>
     event.shiftKey
     && !event.ctrlKey
     && !event.metaKey
-    && (code === `Key${expected.toUpperCase()}` || key === expected);
+    && key === expected;
 
-  if (spatialKey("w") || carrySpatialKey("w")) { event.preventDefault(); reopenFully(); }
+  if (spatialKey("w") || carrySpatialKey("w") || shiftedSpatialKey("w")) { event.preventDefault(); reopenFully(); }
   else if (spatialKey("q") || carrySpatialKey("q")) {
     event.preventDefault();
     refine("backward", { carryRetained: carryChord });
   }
-  else if (spatialKey("s") || carrySpatialKey("s")) {
+  else if (spatialKey("s") || carrySpatialKey("s") || shiftedSpatialKey("s")) {
     event.preventDefault();
     switchActiveEnd({ carryRetained: carryChord });
   }
@@ -6719,17 +6433,17 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     refine("backward", {
       local: true,
-      carryRetained: event.altKey === true
+      carryRetained: carryChord
     });
   }
   else if (shiftedSpatialKey("e")) {
     event.preventDefault();
     refine("forward", {
       local: true,
-      carryRetained: event.altKey === true
+      carryRetained: carryChord
     });
   }
-  else if (plain && key === "r") {
+  else if (unmodified && key === "r") {
     event.preventDefault();
     releaseActiveSpan();
   }
@@ -6753,7 +6467,7 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     toggleWeightRelaxation();
   }
-  else if (plain && key === "f") {
+  else if (unmodified && key === "f") {
     event.preventDefault();
     focusOrUnfocus();
   }
@@ -6764,7 +6478,7 @@ document.addEventListener("keydown", event => {
     && event.key === "ArrowLeft"
   )) {
     event.preventDefault();
-    traverseToAdjacentPin("backward", event.altKey === true);
+    traverseToAdjacentPin("backward", carryChord);
   }
   else if (shiftedSpatialKey("d") || (
     event.shiftKey
@@ -6773,21 +6487,21 @@ document.addEventListener("keydown", event => {
     && event.key === "ArrowRight"
   )) {
     event.preventDefault();
-    traverseToAdjacentPin("forward", event.altKey === true);
+    traverseToAdjacentPin("forward", carryChord);
   }
   else if (
     (plain || carryChord)
-    && (event.key === "ArrowLeft" || code === "KeyA")
+    && (event.key === "ArrowLeft" || key === "a")
   ) {
     event.preventDefault();
-    stepGesture.begin(`keyboard:${event.key}`, directionalStep("backward"));
+    stepGesture.begin(stepKeyId(event), directionalStep("backward", carryChord));
   }
   else if (
     (plain || carryChord)
-    && (event.key === "ArrowRight" || code === "KeyD")
+    && (event.key === "ArrowRight" || key === "d")
   ) {
     event.preventDefault();
-    stepGesture.begin(`keyboard:${event.key}`, directionalStep("forward"));
+    stepGesture.begin(stepKeyId(event), directionalStep("forward", carryChord));
   }
   else if (plain && event.key === "[") { event.preventDefault(); adjustStepPreset(-1); }
   else if (plain && event.key === "]") { event.preventDefault(); adjustStepPreset(1); }
@@ -6796,7 +6510,7 @@ document.addEventListener("keydown", event => {
 });
 
 document.addEventListener("keyup", event => {
-  if (String(event.key).toLowerCase() === "g") {
+  if (readerKey(event) === "g") {
     state.ghostKeyHeld = false;
     settleGhostGesture();
     return;
@@ -6810,13 +6524,7 @@ document.addEventListener("keyup", event => {
     view.render();
     return;
   }
-  if (
-    event.key !== "ArrowLeft"
-    && event.key !== "ArrowRight"
-    && event.code !== "KeyA"
-    && event.code !== "KeyD"
-  ) return;
-  const gestureId = `keyboard:${event.key}`;
+  const gestureId = stepKeyId(event);
   if (!stepGesture.isActive(gestureId)) return;
   event.preventDefault();
   // Deferred like every other Step release. Without this a keyboard tap settled
@@ -6827,6 +6535,7 @@ document.addEventListener("keyup", event => {
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
+  settleNudgeGesture();
   stepGesture.cancel({ observe: false });
   if (isTransportActive(state.transport)) {
     settleTransport();
@@ -6835,7 +6544,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("blur", () => {
+  view.readRuler(null);
+  settleNudgeGesture();
   state.carryModifier = false;
+  if (state.shiftKeyHeld) {
+    state.shiftKeyHeld = false;
+    view.render();
+  }
   // A keyup may never arrive once the window loses focus. A gesture that moved
   // settles at the last candidate the reader actually saw rather than being
   // silently abandoned mid-recall; one that was only armed disarms.
@@ -6844,12 +6559,16 @@ window.addEventListener("blur", () => {
   stepGesture.cancel({ observe: false });
   if (state.dragHandle) cancelRangeDrag();
   if (state.guideDrag) finishGuideDrag(null, { cancel: true });
+  if (state.currentDrag) {
+    finishCurrentDrag({ pointerId: state.currentDrag.pointerId }, { cancel: true });
+  }
 });
 
-window.addEventListener("resize", () => {
-  syncGuideLayout();
-  view.invalidateTimelinePins();
-  view.renderTimelinePins();
+window.addEventListener("resize", syncGuideLayout);
+// A rail transition also resizes the map, without a window resize. Repack
+// once at the final width. With reduced motion the layout was already final.
+elements["reader-column"].addEventListener("transitionend", event => {
+  if (event.propertyName === "grid-template-columns") view.resizeTimeline();
 });
 
 syncGuideLayout();

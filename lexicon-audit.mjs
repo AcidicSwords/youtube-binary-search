@@ -43,7 +43,7 @@ export const RETIRED_TERMS = [
   term("Working[- ]Interval|No Interval|working-section", "Active Span", { caseInsensitive: true, category: "active-span" }),
   term("workingSection|positiveWorkingInterval|releaseWorkingInterval", "Active Span identifiers", { category: "active-span" }),
   term("syncIntervalPinSelection", "syncActiveSpanPinSelection", { category: "active-span" }),
-  term("FOCUS_KIND\.WORKING", "FOCUS_KIND.ACTIVE_SPAN", { category: "active-span" }),
+  term("FOCUS_KIND\\.WORKING", "FOCUS_KIND.ACTIVE_SPAN", { category: "active-span" }),
   term("activeSide", "activeEnd", { category: "active-span" }),
 
   // Operator and selection grammar.
@@ -80,7 +80,7 @@ export const RETIRED_TERMS = [
   term("Ghost Continuation|ghostContinuation|continuationPosition|ghostResumeCursor", "fresh newest-occurrence Ghost read", { caseInsensitive: true, category: "trace" }),
   term("latestTracePositionAtAddress|tracePositionIsValid", "beginGhostRead newest-occurrence selection", { category: "trace" }),
   term("User Time|Encounter Order|Trace Cursor|Observed Span", "Traversal Trace vocabulary", { category: "trace" }),
-  term("createUserTime|userTime|UNIT_KIND\.SPAN|appendContinuousTraversal|latestCursorAtAddress|cursorIsValid", "Traversal Trace identifiers", { category: "trace" }),
+  term("createUserTime|userTime|UNIT_KIND\\.SPAN|appendContinuousTraversal|latestCursorAtAddress|cursorIsValid", "Traversal Trace identifiers", { category: "trace" }),
   term("GHOST_(?:INJECTION|RETURN)|ghost-(?:injection|return)|appendGhost(?:Injection|Return)|Ghost (?:Injection|Return|Current)", "ordinary Ghost settlement", { caseInsensitive: true, category: "trace" }),
 
   // Chapters, surfaces, and settings.

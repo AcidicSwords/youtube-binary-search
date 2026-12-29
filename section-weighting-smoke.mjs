@@ -150,8 +150,25 @@ assert.equal(sectionBypassAtmosphere.classList.contains("has-compression"), fals
 assert.equal(sectionBypassAtmosphere.classList.contains("has-expansion"), false);
 assert.equal(byId.get("return-meta").textContent, sectionBypassHistory,
   "A transient bypass creates no history transaction.");
+assert.equal(byId.get("timeline-scope").title, "Relaxed Weights for Section A");
+assert.equal(byId.get("guide-timeline-selection").textContent, "Section “Section A”");
+assert.match(byId.get("guide-context").title, /Restore Weights · Section A/);
+byId.get("release").click();
+await flush();
+assert.equal(byId.get("guide-timeline-selection").textContent, "None");
+assert.match(byId.get("guide-context").title, /Relax Weights · Complete map/);
+assert.equal(byId.get("weight-relaxation-toggle-label").textContent, "Relax Weights");
+assert.equal(byId.get("timeline-scope").textContent, "Relaxed Weights");
+assert.equal(byId.get("timeline-scope").title, "Relaxed Weights for Section A",
+  "Release changes the next X operand without restoring the current map.");
+byId.get("section-lane").dispatch("click", {
+  target: descendants(byId.get("section-lane")).find(node => node.dataset.sectionGo === sectionId)
+});
+await flush();
 dispatchDocument("keydown", { key: "x", code: "KeyX" });
 await flush();
+assert.equal(byId.get("timeline-scope").textContent, "Range");
+assert.equal(byId.get("timeline-scope").title, "");
 assert.match(byId.get("duration-time").textContent, /^1:40 .*0\.9.* Timeline allocation$/);
 
 // One spatial second reaches the Section boundary; the next consumes two
@@ -452,8 +469,8 @@ assert.deepEqual(
   byId.get("step-distance").dispatch("change");
   await flush();
   const readout = id => byId.get(id).textContent;
-  const spanOf = text => text.split("·")[0].trim();
-  const destinationOf = text => text.split("to ")[1]?.trim();
+  const spanOf = text => text.split("\n")[1];
+  const destinationOf = text => text.split("\n")[0].replace(/^to /, "");
   const seconds = stamp => {
     const parts = String(stamp).split(":").map(Number);
     return parts.reduce((total, part) => total * 60 + part, 0);
@@ -547,6 +564,40 @@ assert.deepEqual(
   assert.ok(Math.abs(tail().currentTime - outerSection.start) < 1e-6);
   assert.ok(Math.abs(lead().currentTime - outerSection.end) < 1e-6,
     "The Panorama uses Start / effective midpoint / End for that same Section.");
+
+  // At 2× · 4× a quarter unit crosses only 31.25 ms. Report the actual
+  // obstacle and make the same Step usable again by changing its distance.
+  byId.get("timeline").dispatch("click", {
+    target: byId.get("timeline"),
+    clientX: 1000 * effective.coordinateToFraction(effective.sourceToTimeline(35))
+  });
+  await flush();
+  const setDistance = value => {
+    byId.get("step-distance").value = value;
+    byId.get("step-distance").dispatch("change");
+  };
+  setDistance("0.25");
+  await flush();
+  assert.equal(byId.get("step-forward").disabled, true);
+  assert.equal(byId.get("step-forward-meta").textContent, "≤ 0.04s");
+  const current = currentText();
+  dispatchDocument("keydown", { key: "d", code: "KeyD" });
+  dispatchDocument("keyup", { key: "d", code: "KeyD" });
+  await flush();
+  assert.match(byId.get("status").textContent, /Increase Step distance/);
+  assert.equal(currentText(), current);
+  setDistance("0.26");
+  await flush();
+  assert.equal(byId.get("step-distance").value, "0.26",
+    "Timeline units are not subject to a source movement threshold.");
+  byId.get("return-action").dispatch("click");
+  assert.equal(byId.get("step-distance").value, "0.25");
+  setDistance("0.5");
+  await flush();
+  assert.equal(byId.get("step-forward").disabled, false);
+  assert.match(byId.get("step-forward-meta").textContent, /to 0:35\.06/);
+  setDistance("10");
+  await flush();
 }
 
 // Scope follows what is acquired, and bare Timeline selection makes the
@@ -564,5 +615,26 @@ dispatchDocument("keydown", { key: "x", code: "KeyX" });
 await flush();
 assert.equal(byId.get("duration-time").textContent, weightedSpan,
   "and pressing it again restores every Weight exactly as it was.");
+
+// Colour carries identity across structural edits, including removal of an
+// earlier neighbour. Returning to the same Guide restores that exact colour.
+{
+  const bodies = () => descendants(byId.get("section-lane")).filter(node => node.dataset.sectionGo);
+  const colors = () => new Map(bodies().map(node => [
+    node.dataset.sectionGo, node.style["--section-color"]
+  ]));
+  const before = colors();
+  assert.ok(before.size >= 2 && new Set(before.values()).size === before.size);
+  const remove = descendants(byId.get("sections-list")).find(node => node.dataset.deleteSection === sectionId);
+  byId.get("sections-list").dispatch("click", { target: remove });
+  byId.get("guide-dialog-form").dispatch("submit");
+  await flush(3);
+  const after = colors();
+  assert.equal(after.size, before.size - 1);
+  for (const [id, color] of after) assert.equal(color, before.get(id));
+  byId.get("return-action").click();
+  await flush(3);
+  assert.deepEqual(colors(), before);
+}
 
 console.log("Section Weighting smoke passed: shared familiar scale, Guide-only tuning, positive compression, expansion, gradients, ordinary Pins, weighted Step, and identity recovery.");

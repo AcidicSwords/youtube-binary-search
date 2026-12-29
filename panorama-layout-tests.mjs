@@ -92,7 +92,7 @@ assert.match(
   app,
   /const sideStep = role => event => \{[\s\S]*panorama\?\.getStepSelection[\s\S]*carryRetained: event\?\.altKey === true \|\| state\.carryModifier/
 );
-assert.match(app, /bindStepPress\(control[\s\S]*tap:\s*tapStep/);
+assert.match(app, /bindStepPress\(control[\s\S]*tap:\s*activateStep/);
 assert.match(
   app,
   /function rangeLoops\(\)[\s\S]*isProperRange\(activeRange\(\), model\(\)\.duration\)/,
@@ -111,17 +111,17 @@ assert.doesNotMatch(app, /createSkimTransport|completeSkim|reachSkimDestination/
 assert.match(panoramaSource, /PANORAMA_SIDE_MODE/);
 assert.match(
   panoramaSource,
-  /function stretch\(role = "both"\)[\s\S]*suspendedNow = suspensionRequired\(snapshot\)[\s\S]*stretchCycle\(runtime\.cycle[\s\S]*beginStretch\(sides\[name\], center, snapshot, \{ play: centerRunning && !suspendedNow \}\)/,
-  "Stretch must use live suspension state and resume the cycling cycle from its attained relation."
+  /function stretch\(role = "both"\)[\s\S]*suspendedNow = suspensionRequired\(snapshot\)[\s\S]*stretchCycle\(runtime\.cycle[\s\S]*if \(centerRunning\) return tick\(\)[\s\S]*beginStretch\(sides\[name\], center, snapshot\)/,
+  "Stretch resumes the live rate at the attained relation without re-cueing moving sides."
 );
 // A fresh leg is for discontinuities only: a scrub, a Range wrap, or Panorama
 // returning after Center played alone. It restarts the phase, which is what
 // makes an ordinary Weight-bucket change -- which never arrives here -- keep its
 // direction, its offset and its deadline.
-assert.match(panoramaSource, /function startCycleCycle\(center, snapshot[\s\S]*restartPanoramaCycle\(runtime\.cycle, configured, now\(\)\)[\s\S]*Math\.min\(bounds\.inner, bounds\.outer\)/,
+assert.match(panoramaSource, /function startCycle\(center, snapshot[\s\S]*restartPanoramaCycle\(runtime\.cycle, configured, now\(\)\)[\s\S]*Math\.min\(bounds\.inner, bounds\.outer\)/,
   "A discontinuity must begin a fresh cycle leg at the inner boundary and expand outward.");
-assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestRate\(side, 1, true\)[\s\S]*(?:adapter\?\.place|adapter\?\.chapter)[\s\S]*side\.adapter\?\.play/,
-  "Every running cycle must prime its side at 1× before directional-rate discovery.");
+assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestSideRateStep\(side, snapshotCenterRate\(snapshot\), true\)[\s\S]*adapter\?\.place[\s\S]*requestPlay\(side\)/,
+  "Every running cycle must prime at the confirmed Center rate before directional-rate discovery.");
 assert.doesNotMatch(panoramaSource, /onHoldOffsets/,
   "Freeze and Stretch must never persist a measured runtime offset.");
 assert.doesNotMatch(app, /onHoldOffsets:/,
@@ -130,11 +130,11 @@ assert.match(app, /function changePanoramaBoundary[\s\S]*state\.panoramaCycle = 
   "Only explicit Inner/Outer Offset input may update the configured Panorama relation.");
 assert.doesNotMatch(app, /state\.panoramaOffsets\s*=/,
   "Two independent side Offsets are replaced by one bounded cycling relation.");
-assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestRate\(side, 1, true\)[\s\S]*side\.adapter\?\.play/,
-  "Side playback must prime at 1× inside the same Stretch transition.");
-assert.match(panoramaSource, /function drivePanorama\(center, centerDelta, snapshot, centerRunning\)[\s\S]*advanceCycle\(runtime\.cycle/,
+assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestSideRateStep\(side, snapshotCenterRate\(snapshot\), true\)[\s\S]*requestPlay\(side\)/,
+  "Side playback must prime at the confirmed Center rate inside the same Stretch transition.");
+assert.match(panoramaSource, /function drivePanorama\(center, snapshot, centerRunning\)[\s\S]*advanceCycle\(runtime\.cycle/,
   "The whole Panorama cycles as one relation, so the state machine advances once per tick.");
-assert.match(panoramaSource, /function driveSide\(role, center, snapshot, centerRunning, cycleSide, participation\)[\s\S]*ensureSidePlaying\(side\);\s*requestSideRateStep\(side, cycleSide\.rate\)/,
+assert.match(panoramaSource, /function followSide\([\s\S]*?requestPlay\(side\);[\s\S]*?refreshSideSnapshot\(side\)[\s\S]*?requestSideRateStep\(side, requested \?\? rate\)/,
   "Cycling rate must be requested only after a side is running and its capabilities are observable.");
 assert.match(css, /data-phase="unfolding"/);
 assert.match(css, /data-phase="frozen"/);

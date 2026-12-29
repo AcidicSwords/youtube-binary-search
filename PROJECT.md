@@ -76,8 +76,9 @@ unreachable.
 
 One **Effective Projection** serves every spatial consumer: Timeline geometry,
 Weight Gradient, Source-Time Grid, hit testing, drag conversion, Step, Refine,
-adaptive Reach, spatial readouts, and Textured Playback. Focus changes only the
-viewport. Fixed playback ignores Weight.
+adaptive Reach, spatial readouts, and Textured Playback. Focus installs the
+chosen extent as Range and fills the viewport with it. The same projection
+still measures every distance inside it. Fixed playback ignores Weight.
 
 The violet/teal Weight Gradient communicates compression or expansion
 perceptually. The projected Source-Time Grid communicates its exact spatial

@@ -7,6 +7,7 @@
 // parent Section. Nesting is what falls out of that, rather
 // than a feature of its own.
 import assert from "node:assert/strict";
+import { createGuide, createSectionFromTimes, ensurePin, getPin, resolveSection } from "./guide.js";
 import { createSmokeEnvironment, descendants } from "./smoke-harness.mjs";
 
 const env = createSmokeEnvironment();
@@ -175,11 +176,104 @@ assert.ok(spans.some(text => text.includes("0:10–0:20")),
 assert.ok(spans.some(text => text.includes("1:00–1:20")),
   "Both children survive inside the parent.");
 
+// The saved parent is still acquired for X, but a fresh child extent
+// shown in the Guide has become the passage F must work on.
+const acquiredName = () => byId.get("guide-timeline-selection").textContent;
+assert.equal(byId.get("focus-toggle-meta").textContent, "Selected Section");
+assert.equal(acquiredName(), "Section 0:10–1:20");
+await clickSection("0:10–0:20");
+assert.equal(byId.get("weight-relaxation-toggle").dataset.scope, "section");
+assert.equal(acquiredName(), byId.get("weight-relaxation-toggle-meta").textContent,
+  "The Guide keeps showing the Timeline Selection when a child becomes the Active Span.");
+assert.equal(byId.get("focus-toggle-meta").textContent, "Active Span");
+byId.get("focus-toggle").click();
+assert.equal(byId.get("range-label").textContent, "0:10–0:20");
+assert.equal(byId.get("focused-section-title").textContent, "Active Span");
+byId.get("return-action").click();
+byId.get("return-action").click();
+await flush();
+assert.equal(byId.get("focus-toggle-meta").textContent, "Selected Section");
+
 // One Undo removes the parent and leaves its children, because composing and
 // retaining are ordinary transactions rather than a special nesting mode.
 byId.get("return-action").click();
 await flush();
 assert.equal(sectionRows().length, before,
   "Undo removes the retained parent without disturbing its children.");
+
+assert.equal(byId.get("weight-relaxation-toggle").dataset.scope, "all",
+  "Undo cannot leave a deleted Section in command scope.");
+assert.doesNotMatch(acquiredName(), /0:10–1:20/);
+assert.equal(byId.get("focus-toggle-meta").textContent, "Active Span");
+
+// From an empty span, extending to a retained Section during playback must
+// include what was just watched. A plain Guide Go would lose that passage.
+byId.get("go-range-start").click();
+byId.get("release").click();
+await flush();
+byId.get("center-transport-surface").click();
+await flush();
+await poll();
+env.center().currentTime = 32;
+await poll();
+await clickSection("1:00–1:20", { shiftKey: true });
+assert.match(workingWindow(), /0:00–1:20/);
+byId.get("return-action").click();
+assert.match(workingWindow(), /0:00–0:32/);
+
+// Carry composes a navigation and an edit as a single transaction. Its
+// displacement is measured on the map that opened the gesture.
+{
+  const saved = createGuide("carrytest01");
+  const pin = ensurePin(saved, 20, { label: "Here" }).pin;
+  const section = createSectionFromTimes(saved, 40, 60, { weighting: 2 }).section;
+  const storage = `binary-youtube-reader:v9:${saved.videoId}`;
+  const read = () => JSON.parse(env.localStorage.getItem(storage));
+  env.localStorage.setItem(storage, JSON.stringify(saved));
+  byId.get("youtube-url").value = saved.videoId;
+  byId.get("load-video").click();
+  await flush(5);
+  await poll();
+  const tap = (key, altKey = false) => {
+    const event = { key, code: "Key" + key.toUpperCase(), altKey };
+    env.dispatchDocument("keydown", event);
+    env.dispatchDocument("keyup", event);
+  };
+  const acquire = (lane, attr, id) => {
+    const target = descendants(byId.get(lane)).find(n => n.dataset[attr] === id);
+    byId.get(lane).dispatch("click", { target });
+  };
+  acquire("pin-lane", "pinGo", pin.id);
+  assert.equal(acquiredName(), "Pin “Here”");
+  assert.match(byId.get("guide-context").title, /Relax Weights · Complete map/);
+  byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 250, altKey: true });
+  assert.equal(getPin(read(), pin.id).t, 30);
+  assert.match(workingWindow(), /0:20–0:30/, "Moving the departure Pin cannot erase the passage.");
+  tap("z");
+  assert.equal(getPin(read(), pin.id).t, 20);
+  assert.equal(env.currentText(), "Current 0:20");
+  tap("d", true);
+  tap("d");
+  assert.equal(env.currentText(), "Current 0:40");
+  assert.equal(getPin(read(), pin.id).t, 30, "The unmodified tap no longer carries the Pin.");
+  tap("z");
+  assert.equal(env.currentText(), "Current 0:30");
+  assert.equal(getPin(read(), pin.id).t, 30);
+  tap("z");
+  assert.equal(env.currentText(), "Current 0:20");
+  assert.equal(getPin(read(), pin.id).t, 20);
+  acquire("section-lane", "sectionGo", section.id);
+  tap("d", true);
+  tap("d", true);
+  await env.delay(320);
+  const moved = resolveSection(read(), section.id);
+  assert.equal(env.currentText(), "Current 1:00");
+  assert.deepEqual([moved.start, moved.end], [50, 70]);
+  assert.equal(acquiredName(), "Section 0:50–1:10");
+  tap("z");
+  assert.equal(acquiredName(), "Section 0:40–1:00");
+  assert.equal(env.currentText(), "Current 0:50");
+  assert.equal(resolveSection(read(), section.id).start, 40);
+}
 
 console.log("Guide composition smoke passed: a plain click replaces, Shift extends across Pins and Sections alike, extension is monotonic, the one-shot Shift layer composes and is consumed, and Retain retains a composed span as a parent Section containing its children.");

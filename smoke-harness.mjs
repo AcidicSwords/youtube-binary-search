@@ -191,7 +191,41 @@ function addOption(select, value, text = value) {
   return option;
 }
 
-export function createSmokeEnvironment({ duration = 100, compact = false, deferredPlacement = false } = {}) {
+// Advance to each timeout in deadline order, including repeats scheduled
+// by a timeout. Keep player callbacks in their ordinary microtask order.
+export function fakeScheduler() {
+  const pending = new Set();
+  let clock = 0;
+  function runNext(until = Infinity) {
+    const task = [...pending].sort((a, b) => a.at - b.at)[0];
+    if (!task || task.at > until) return false;
+    pending.delete(task);
+    clock = task.at;
+    task.callback();
+    return task.delay;
+  }
+  return {
+    schedule(callback, delay = 0) {
+      const task = { callback, delay, at: clock + delay };
+      pending.add(task);
+      return task;
+    },
+    cancel: task => pending.delete(task),
+    count: () => pending.size,
+    runNext,
+    async advance(ms = 0) {
+      const end = clock + ms;
+      do {
+        await new Promise(setImmediate);
+      } while (runNext(end) !== false);
+      clock = end;
+    }
+  };
+}
+
+export function createSmokeEnvironment({
+  duration = 100, compact = false, deferredPlacement = false, scheduler = null
+} = {}) {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const elements = [];
   for (const match of html.matchAll(/<([a-z0-9-]+)([^>]*)\sid="([^"]+)"([^>]*)>/gi)) {
@@ -211,6 +245,8 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
   }
   const byId = new Map(elements.map(element => [element.id, element]));
 
+  byId.get("load-bar").rect = { bottom: 60 };
+  byId.get("center-player-wrap").rect = { top: 80, bottom: 360, height: 280, left: 0, right: 480, width: 480 };
   byId.get("context-duration").value = "5";
   byId.get("section-source").value = "active-span";
   addOption(byId.get("section-source"), "active-span", "Active Span");
@@ -260,13 +296,15 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
 
   globalThis.document = documentStub;
   globalThis.window = globalThis;
+  globalThis.innerWidth = compact ? 600 : 1440;
+  globalThis.innerHeight = 900;
   globalThis.window.addEventListener = (type, listener) => {
     if (!windowListeners.has(type)) windowListeners.set(type, []);
     windowListeners.get(type).push(listener);
   };
   globalThis.window.matchMedia = () => ({ matches: compact });
-  globalThis.window.setTimeout = setTimeout;
-  globalThis.window.clearTimeout = clearTimeout;
+  globalThis.window.setTimeout = scheduler?.schedule ?? setTimeout;
+  globalThis.window.clearTimeout = scheduler?.cancel ?? clearTimeout;
   globalThis.window.setInterval = callback => { intervalCallbacks.push(callback); return intervalCallbacks.length; };
   globalThis.window.clearInterval = () => {};
   globalThis.localStorage = localStorage;
@@ -298,7 +336,7 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
     emitState(data) { queueMicrotask(() => this.events.onStateChange?.({ data })); }
     emitRate(rate) { queueMicrotask(() => this.events.onPlaybackRateChange?.({ data: rate })); }
     cueVideoById({ videoId = null, startSeconds = 0 }) {
-      this.commands.push(["chapter", startSeconds]);
+      this.commands.push(["prepareVideo", startSeconds]);
       this.videoId = videoId;
       this.currentTime = startSeconds;
       this.state = 5;
@@ -318,6 +356,10 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
     }
     seekTo(time) {
       this.commands.push(["place", time]);
+      if ([-1, 0, 5].includes(this.state)) {
+        this.state = 1;
+        this.emitState(1);
+      }
       if (this.deferNextPlacement) {
         this.deferNextPlacement = false;
         this.pendingPlacement = time;
@@ -351,13 +393,14 @@ export function createSmokeEnvironment({ duration = 100, compact = false, deferr
       this.state = 2;
       this.emitState(2);
     }
-    mute() { this.commands.push(["mute"]); }
-    unMute() { this.commands.push(["unmute"]); }
+    isMuted() { return Boolean(this.muted); }
+    mute() { this.muted = true; this.commands.push(["mute"]); }
+    unMute() { this.muted = false; this.commands.push(["unmute"]); }
     blockAutoplay() { queueMicrotask(() => this.events.onAutoplayBlocked?.({ target: this })); }
   }
   globalThis.YT = { Player: FakePlayer };
 
-  const delay = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+  const delay = scheduler?.advance ?? ((ms = 0) => new Promise(resolve => setTimeout(resolve, ms)));
   const flush = async (turns = 3) => {
     for (let index = 0; index < turns; index += 1) await delay(0);
   };

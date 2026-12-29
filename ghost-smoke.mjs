@@ -39,9 +39,25 @@ const pathTotal = status => Number(/ of (\d+) /.exec(status)?.[1] || 0);
 async function playWindowOut() {
   const from = await page.evaluate(() => Object.values(window.__players)[0].currentTime);
   for (const offset of [1, 2, 3, 4, 5]) {
+    if (!await mediaIsPlaying(page)) break; // Advancing a paused player is a Native Go.
     await mediaClockTo(page, from + offset);
     await settle(160);
   }
+  assert.equal(await mediaIsPlaying(page), false, "Context stopped at the edge of its window.");
+}
+
+async function checkCandidateFrame(offset) {
+  const { center, tail, lead, candidate } = await page.evaluate(() => ({
+    center: Object.values(window.__players)[0].currentTime,
+    tail: window.__players["player-tail"].currentTime,
+    lead: window.__players["player-lead"].currentTime,
+    candidate: Number(document.getElementById("current-marker").dataset.ghostCandidate)
+  }));
+  assert.ok(Math.abs(center - candidate) < 1e-6);
+  assert.ok(Math.abs(tail - Math.max(0, candidate - offset)) < 1e-6,
+    "Tail follows the Candidate while accepted Current stays at the Anchor.");
+  assert.ok(Math.abs(lead - Math.min(100, candidate + offset)) < 1e-6,
+    "Lead follows the same Candidate before the gesture settles.");
 }
 
 // One Ghost wheel notch. Any single turn past the threshold recalls exactly one
@@ -179,6 +195,7 @@ try {
   );
   const release = await ghostWheel("backward", 1);
   const recalled = await currentAddress();
+  await checkCandidateFrame(10);
   assert.notEqual(recalled, arrived, "A notch reaches an earlier moment,");
   assert.equal(
     await page.getAttribute("#current-marker", "data-accepted-address"),
@@ -467,6 +484,7 @@ try {
     "A twitch below the threshold captures no Anchor,");
   await page.keyboard.up("g");
   await settle(300);
+  assert.equal(await currentAddress(), currentBefore, "moves no Address,");
   assert.equal(await undoTop(), undoBeforeTwitch, "writes no history,");
   assert.equal(await text("#panorama-transport-state"), playingBefore,
     "and does not settle what was already running.");
@@ -533,6 +551,7 @@ try {
   await settle(280);
   const pathBefore = pathTotal(await text("#status"));
   await playWindowOut();
+  await checkCandidateFrame(2);
   await page.mouse.wheel(0, 100);
   await settle(280);
   await page.keyboard.press("Escape");

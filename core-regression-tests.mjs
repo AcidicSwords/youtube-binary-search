@@ -20,12 +20,13 @@ import {
   snapshotModel,
   goTo,
   refine,
+  localRefine,
+  refineActiveSpanRelation,
   reopen,
   step,
   setRange,
   previewRange,
   focusSection,
-  unfocus,
   deleteGuideSection,
   renameGuidePin,
   undo,
@@ -376,16 +377,33 @@ const appSource = readFileSync(new URL("./app.js", import.meta.url), "utf8");
 const sessionSource = readFileSync(new URL("./session.js", import.meta.url), "utf8");
 const viewSource = readFileSync(new URL("./view.js", import.meta.url), "utf8");
 const cssSource = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-assert.match(appSource, /originNeighborhood: state\.pendingStep\.originModel\.neighborhood/, "Rapid Step must derive spatial state from its origin.");
-assert.match(appSource, /activeSpanDeparture: state\.pendingStep\.activeSpanDeparture/, "Pending Step must freeze the Active Span anchor across repeat.");
+assert.match(sessionSource, /originNeighborhood: sequence\.originModel\.neighborhood/, "Rapid Step must derive spatial state from its origin.");
+assert.match(sessionSource, /activeSpanDeparture: sequence\.activeSpanDeparture/, "Pending Step must freeze the Active Span anchor across repeat.");
 assert.match(
   appSource,
   /createStepGestureController\([\s\S]*finish:[\s\S]*completePendingStep/,
   "Every held Step gesture must settle its repeated movement as one transaction."
 );
 assert.match(sessionSource, /stepActiveSpanAnchor[\s\S]*activeSpanDeparture/, "Session must separate Step movement departure from the Active Span anchor.");
-assert.match(sessionSource, /export function localRefine[\s\S]*activeSpanDeparture:\s*current[\s\S]*refineRelation:\s*"draw"/,
-  "Local Refine must draw the Current-to-midpoint traversal instead of retaining the previous anchor.");
+// One midpoint, two different results. Assert the actual readout and
+// transitions, so sharing the endpoint rule cannot conceal either case.
+{
+  const initial = createSession({ duration: 100 });
+  const atHalf = refine(initial, "forward").session;
+  const target = getTargets(atHalf.model.neighborhood).forward;
+  assert.equal(target, 75);
+  for (const [operation, local, departure, relation] of [
+    [refine, false, 0, "retain"], [localRefine, true, 50, "draw"]
+  ]) {
+    const predicted = refineActiveSpanRelation(atHalf.model, target, local);
+    const moved = operation(atHalf, "forward");
+    assert.deepEqual(predicted, { departure, relation });
+    assert.equal(moved.refineRelation, predicted.relation);
+    assert.equal(moved.session.model.activeSpan.departure, predicted.departure);
+    assert.equal(moved.session.model.activeSpan.arrival, target);
+    assert.deepEqual(undo(moved.session).session.model, atHalf.model);
+  }
+}
 assert.match(sessionSource, /export function focusActiveSpan[\s\S]*FOCUS_KIND\.ACTIVE_SPAN/,
   "The Active Span must be focusable without a Guide record.");
 assert.match(appSource, /Left the focused Section and opened Full Video/, "Composite direct Go must disclose its Range escape.");
@@ -393,7 +411,6 @@ assert.match(appSource, /createPlaybackTransport/, "Native playback must own con
 assert.doesNotMatch(appSource, /startSkim|createSkimTransport|desiredSkimRate/, "Skim must be removed from the runtime.");
 assert.match(viewSource, /neighborhoodBasis === NEIGHBORHOOD_BASIS\.MOVEMENT/, "Current Neighborhood presentation must distinguish movement scale.");
 assert.doesNotMatch(viewSource, /skim/i, "The projection layer must not expose retired Skim controls.");
-assert.match(viewSource, /focused-section-title"\]\.textContent = "—"/, "View must clear stale focused Section text.");
 assert.match(cssSource, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/, "Hidden state must override component display rules.");
 
 console.log("Core regression tests passed: direct scale, Refine, endpoint frames, composable Step intervals, native playback, Range, Focus, Guide, Active Span boundaries, and Undo.");

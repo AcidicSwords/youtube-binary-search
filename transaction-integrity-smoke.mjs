@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { createSmokeEnvironment, descendants } from "./smoke-harness.mjs";
 
 const env = createSmokeEnvironment();
-const { byId, flush, poll, currentText, dispatchDocument, delay, intervalCallbacks } = env;
+const { byId, flush, poll, currentText, dispatchDocument, delay } = env;
 
 await import("./app.js");
 window.onYouTubeIframeAPIReady();
@@ -167,6 +167,27 @@ assert.equal(weightValue(), "1", "The Section starts at neutral Weight.");
     "and one Undo returns it, because one selection is one decision.");
 }
 
+// Assigning Weight is geometry-only, but it must still follow the pending
+// decision. An immediate Undo must undo the selector and leave the Nudge.
+{
+  const origin = currentText();
+  await press(".");
+  const nudged = currentText();
+  assert.notEqual(nudged, origin);
+  assert.match(undoTop(), /Nudge/);
+  assert.equal(byId.get("redo-action").disabled, true);
+  const selector = inSections("sectionWeighting")[0];
+  selector.value = "2";
+  byId.get("sections-list").dispatch("change", { target: selector });
+  assert.match(undoTop(), /2×/);
+  byId.get("return-action").click();
+  assert.equal(weightValue(), "1");
+  assert.equal(currentText(), nudged);
+  assert.match(undoTop(), /Nudge/);
+  byId.get("return-action").click();
+  assert.equal(currentText(), origin);
+}
+
 // ==============================================================================
 // 4. The relationship band is bounded, and observation survives a rename
 // ==============================================================================
@@ -225,7 +246,7 @@ assert.match(byId.get("status").textContent, /already called/,
 // silently attached to whichever identity happened to be created earliest --
 // an attachment no inspection could tell apart from the one the user meant.
 {
-  const { createGuide, createSectionFromTimes, unlinkSectionEndpoint, pinsAt } =
+  const { createGuide, createSectionFromTimes, unlinkSectionEndpoint, pinsAt, selectedPinExtent } =
     await import("./guide.js");
   const guide = createGuide("identity");
   const first = createSectionFromTimes(guide, 30, 60, {}).section;
@@ -237,6 +258,11 @@ assert.match(byId.get("status").textContent, /already called/,
   const coincident = pinsAt(guide, 30);
   assert.equal(coincident.length, 2,
     "Unlink leaves two independent identities at the same Address.");
+  assert.equal(selectedPinExtent(guide, coincident.map(pin => pin.id)), null,
+    "That pair cannot enclose a Section.");
+  const pair = selectedPinExtent(guide, [second.endPinId, second.startPinId]);
+  assert.equal(pair.startPinId, second.startPinId);
+  assert.equal(pair.endPinId, second.endPinId);
 
   const third = createSectionFromTimes(guide, 30, 90, {}).section;
   assert.equal(

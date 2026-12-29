@@ -173,19 +173,21 @@ assert.equal(resolvePanoramaPhase({
   assert.match(panoramaSource, /const retained = side\.offset > REACH_TOLERANCE[\s\S]*side\.offset[\s\S]*side\.configuredOffset/,
     "Semantic traversal must translate a live frozen relation, falling back only to its distinct configured Offset.");
   assert.match(panoramaSource, /Context and semantic gestures are Center-only/);
-  assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestRate\(side, 1, true\)[\s\S]*side\.adapter\?\.play\?\.\(\)/,
-    "Every play must refold and prime a side at 1× before directional-rate discovery.");
+  assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*requestSideRateStep\(side, snapshotCenterRate\(snapshot\), true\)[\s\S]*requestPlay\(side\)/,
+    "Every play must refold and prime at the confirmed Center rate before directional-rate discovery.");
   assert.match(panoramaSource, /mode:\s*"step"/);
   assert.doesNotMatch(panoramaSource, /mode:\s*"go"/);
   assert.match(panoramaSource, /accessible:\s*false/);
   assert.doesNotMatch(panoramaSource, /\.raw\?\.\(|\.raw\(\)/,
     "Panorama code must request an inaccessible side player without reaching through its adapter.");
   assert.match(panoramaSource, /function parkSide\(side, address, \{ force = false \} = \{\}\)/);
-  assert.match(panoramaSource, /if \(!side\.sourceReady\)[\s\S]*side\.adapter\?\.chapter\?\.\(side\.videoId, target\)[\s\S]*return true;[\s\S]*side\.adapter\?\.place\?\.\(target\)[\s\S]*side\.adapter\?\.pause\?\.\(\)/,
-    "A source may be cued only while preparing; source-ready paused sides must seek and pause on their represented frame.");
-  assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*if \(play && side\.sourceReady\)[\s\S]*side\.adapter\?\.play\?\.\(\)/,
+  assert.equal(panoramaSource.match(/side\.adapter\??\.prepareVideo\b/g)?.length, 1,
+    "Only source synchronization may cue a side player.");
+  assert.match(panoramaSource, /function parkSide\([\s\S]*?side\.desiredAddress = target;[\s\S]*?if \(!side\.sourceReady\) return true;[\s\S]*?side\.adapter\?\.place\?\.\(target\)[\s\S]*?side\.adapter\?\.pause\?\.\(\)/,
+    "Parking keeps the latest desired Address and waits for CUED to place a paused frame.");
+  assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*?if \(!side\.sourceReady\) return false;[\s\S]*?if \(play\) requestPlay\(side\)/,
     "Trusted side playback must start only after that side source has reached CUED readiness.");
-  assert.match(panoramaSource, /render\(snapshot\);[\s\S]*ensurePlayers\(prefs\);/,
+  assert.match(panoramaSource, /function ensurePlayers\(snapshot, prefs\)[\s\S]*!sides\.tail\.adapter[\s\S]*render\(snapshot\);[\s\S]*createSide\("tail"\)[\s\S]*createSide\("lead"\)/,
     "Side panes must be rendered and measurable before player creation.");
   assert.match(youtubeSource, /DEFAULT_IFRAME_ALLOW[\s\S]*"autoplay"/);
   assert.match(youtubeSource, /setAttribute\?\.\("allow", options\.iframeAllow \|\| DEFAULT_IFRAME_ALLOW\)/);
@@ -217,12 +219,13 @@ assert.equal(resolvePanoramaPhase({
     "Side video surfaces must route clicks to semantic Step instead of independently toggling muted iframes.");
   assert.match(html, /id="center-transport-surface"/,
     "Paused Center must expose a parent-owned playback surface for shared iframe activation.");
-  assert.match(layoutCss, /\.center-transport-surface[\s\S]*position:\s*absolute/);
-  assert.match(css, /grid-template-areas:\s*"tail center lead"[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 1\.1fr\) minmax\(0, 1fr\)/,
+  assert.match(html, /class="center-transport-overlay">\s*<button id="center-transport-surface"/,
+    "Play belongs to the center of the Panorama.");
+  assert.match(css, /grid-template-areas:\s*"tail center lead"[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(clamp\([^)]+cqw[^)]+\), 1\.26fr\) minmax\(0, 1fr\)/,
     "Wide panes must occupy explicit Tail | Center | Lead areas without fixed minima that clip the containing panel.");
   assert.match(css, /\.panorama-pane\s*\{[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\)/,
     "Every pane must force its implicit content track to shrink instead of clipping the Lead controls.");
-  assert.match(layoutCss, /\.player-panel\s*\{[\s\S]*container-type:\s*inline-size/,
+  assert.match(layoutCss, /\.player-panel\s*\{[^}]*container:\s*viewer \/ inline-size/,
     "Step Panorama responsive geometry must measure its containing panel.");
   assert.match(css, /\.panorama\.panorama-off[\s\S]*grid-template-areas:\s*"center"[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\)/,
     "Panorama-off projection must remain Center-only even when collapsed preferences persist.");
@@ -230,12 +233,12 @@ assert.equal(resolvePanoramaPhase({
     "A collapsed Tail must release medium-layout width to Lead.");
   assert.match(css, /\.panorama\.lead-collapsed:not\(\.tail-collapsed\):not\(\.panorama-off\)[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\) 48px/,
     "A collapsed Lead must release medium-layout width to Tail.");
-  assert.match(css, /@container \(max-width: 1440px\)[\s\S]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
-    "Three-pane controls must fold before their four-column minimum can clip a side pane.");
+  assert.match(css, /@container viewer \(max-width: 540px\)\s*\{\s*\.panorama:not\(\.panorama-off\)\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    "Narrow panels share the second row equally between the two directions.");
   assert.match(
     css,
-    /@container \(max-width: 680px\)[\s\S]*\.panorama\.tail-collapsed\.lead-collapsed:not\(\.panorama-off\)[\s\S]*grid-template-areas:\s*"center"\s*"tail"\s*"lead"/,
-    "Phone stacking must override the more-specific collapsed medium layout."
+    /@container viewer \(max-width: 540px\)[\s\S]*\.panorama\.tail-collapsed\.lead-collapsed:not\(\.panorama-off\)[\s\S]*grid-template-areas:\s*"center center center"\s*"tail \. lead"/,
+    "Two collapsed panes leave a restore button on each side."
   );
   assert.match(panoramaSource, /const availableRoles = controllableRoles\(snapshot, prefs\)[\s\S]*const frozen = runtime\.cycle\.frozen/,
     "Combined Panorama state must derive from one cycling relation over currently operational projections.");
@@ -249,12 +252,11 @@ assert.equal(resolvePanoramaPhase({
   assert.match(panoramaSource, /resetSources/);
   assert.match(app, /panorama\?\.resetSources\?\.\(\)/,
     "Reloading a video must release stale side-source errors, including same-video reloads.");
-  assert.match(css, /\.panorama-pane \.player-wrap[\s\S]*min-height:\s*200px/);
+  assert.match(css, /\.panorama-pane \.player-wrap[\s\S]*aspect-ratio:\s*16 \/ 9/);
   assert.match(css, /@container \(max-width: 680px\)/);
-  assert.match(css, /@media \(min-width: 1240px\)/);
-  assert.match(layoutCss, /@media \(min-width: 1240px\)/);
+  assert.match(layoutCss, /@media \(width > 900px\)/);
   assert.match(packageJson.scripts.check, /panorama\.js/);
   assert.match(packageJson.scripts.test, /panorama-tests\.mjs/);
 }
 
-console.log("All Step Panorama tests passed: geometry, suspension, Freeze/Stretch, side Step, visible bootstrap, shared user activation, autoplay delegation, chapter-based parking, rate priming, and panoramic layout.");
+console.log("All Step Panorama tests passed: geometry, suspension, Freeze/Stretch, side Step, visible bootstrap, shared user activation, autoplay delegation, pre-activation parking, rate priming, and panoramic layout.");

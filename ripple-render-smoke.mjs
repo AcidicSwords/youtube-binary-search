@@ -1,6 +1,7 @@
 // Browser proof that Ripple uses ordinary Cursor without adding a dedicated
 // Timeline object, plus one Ghost presentation and stable layout.
 import assert from "node:assert/strict";
+import { parseAddress, formatTime } from "./format.js";
 import {
   openApp,
   loadVideo,
@@ -49,10 +50,14 @@ try {
   const timeline = await boxOf(page, "#timeline");
   const beforeRipple = await timelineReport();
   await page.keyboard.down("Shift");
-  await page.mouse.click(
-    timeline.x + timeline.width * 0.75,
-    timeline.y + timeline.height * 0.55
-  );
+  await page.mouse.move(timeline.x + timeline.width * 0.75, timeline.y + timeline.height * 0.55);
+  const ruler = page.locator(".ruler-address time");
+  assert.ok(await ruler.isVisible());
+  const addressed = parseAddress(await ruler.textContent());
+  await page.mouse.down();
+  await page.mouse.up();
+  assert.ok(await ruler.isHidden());
+  assert.ok((await page.textContent("#status")).includes(`observing ${formatTime(addressed)}.`));
   await page.keyboard.up("Shift");
   await settle(180);
 

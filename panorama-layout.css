@@ -10,13 +10,7 @@
   z-index: 0;
   inset: 22% 14% 20%;
   border-radius: 999px;
-  background: linear-gradient(90deg,
-    rgba(121, 168, 255, 0.03),
-    rgba(121, 168, 255, 0.15) 36%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(121, 168, 255, 0.15) 64%,
-    rgba(121, 168, 255, 0.03));
-  filter: blur(16px);
+  background: radial-gradient(ellipse closest-side, rgb(121 168 255 / .32), transparent);
   opacity: 0;
   transform: scaleX(0.48);
   transition: opacity 220ms ease, transform 520ms cubic-bezier(.2,.72,.2,1);
@@ -35,17 +29,37 @@
 }
 
 .panorama-pane { z-index: 1; }
-.panorama-pane-side {
-  transition: transform 360ms cubic-bezier(.2,.72,.2,1), opacity 220ms ease, filter 220ms ease;
-  will-change: transform;
+.panorama-pane-side { transition: opacity 220ms ease; }
+.panorama[data-phase="coincident"] .panorama-pane-side { opacity: 0.82; }
+
+/* The line grows from Center toward the corresponding side as the temporal
+   separation opens. Only the line moves. Freeze holds the attained length. */
+.panorama-pane-side .pane-panorama-controls::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: -1px 0 auto;
+  height: 3px;
+  transform: scaleX(var(--panorama-spread, 0));
+  transform-origin: left;
+  background: rgb(var(--panorama-rgb) / .9);
+  box-shadow: 0 0 6px rgb(var(--panorama-rgb) / .26);
+}
+.tail-pane .pane-panorama-controls::before { transform-origin: right; }
+@media (pointer: coarse) {
+  @container viewer (max-width: 540px) {
+    .panorama-pane-side .pane-panorama-controls::before {
+      top: auto;
+      bottom: 0;
+    }
+  }
 }
 
-.panorama[data-phase="coincident"] .panorama-pane-side { opacity: 0.82; }
-.panorama[data-phase="unfolding"] .tail-pane { transform: translateX(-3px) scale(.994); }
-.panorama[data-phase="unfolding"] .lead-pane { transform: translateX(3px) scale(.994); }
-.panorama[data-phase="frozen"] .panorama-pane-side {
-  opacity: 0.98;
-  transform: translateX(0) scale(1);
+@media (prefers-reduced-motion: reduce) {
+  .panorama::before,
+  .panorama-pane-side {
+    transition: none;
+  }
 }
 
 .panorama-window-fill {
@@ -53,16 +67,42 @@
   z-index: 4;
   top: 3px;
   bottom: 3px;
-  border: 1px solid rgba(159, 217, 184, 0.78);
-  border-radius: 5px;
+  color: rgb(var(--panorama-rgb));
+  border-radius: 4px;
   background:
     repeating-linear-gradient(
       90deg,
-      rgba(159, 217, 184, 0.18) 0 4px,
-      rgba(159, 217, 184, 0.04) 4px 8px
+      rgb(var(--panorama-rgb) / .19) 0 4px,
+      rgb(var(--panorama-rgb) / .035) 4px 8px
     );
-  box-shadow: 0 0 12px rgba(159, 217, 184, 0.12);
+  box-shadow: inset 0 0 0 1px currentColor, 0 0 12px rgb(var(--panorama-rgb) / .12);
   pointer-events: none;
+}
+
+/* Open brackets follow the pictures while they stretch. Freeze closes the
+   outline on those same projected ends and makes the interval retainable. */
+.panorama-window-fill[data-frozen="false"] {
+  background: rgb(var(--panorama-rgb) / .065);
+  box-shadow: none;
+  overflow: hidden;
+}
+.panorama-window-fill:where([data-frozen="false"])::before,
+.panorama-window-fill:where([data-frozen="false"])::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: min(7px, 38%);
+  border: 2px solid;
+}
+.panorama-window-fill::before {
+  left: 0;
+  border-right: none;
+  border-radius: 4px 0 0 4px;
+}
+.panorama-window-fill::after {
+  right: 0;
+  border-left: none;
+  border-radius: 0 4px 4px 0;
 }
 
 .setting-note {

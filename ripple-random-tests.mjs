@@ -83,7 +83,7 @@ for (let operation = 0; operation < 20_000; operation += 1) {
       end: address()
     });
     prospects = appended.state;
-    const frozenReadableIds = read.positions
+    const frozenReadableIds = [...read.positions]
       .filter(position => position.streamKind === "future")
       .map(position => position.prospect.id);
     const walked = [];

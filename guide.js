@@ -1,4 +1,4 @@
-import { EPSILON, clamp, midpoint } from "./range-geometry.js";
+import { EPSILON, clamp, contains, midpoint, sameAddress, sourceRoundoff } from "./range-geometry.js";
 
 export const PIN_KIND = Object.freeze({
   EXPLICIT: "explicit",
@@ -25,19 +25,11 @@ export const SECTION_WEIGHTING_VALUES = Object.freeze([
 export const DEFAULT_SECTION_WEIGHTING = 1;
 
 export function isSectionWeighting(value) {
-  const numeric = Number(value);
-  return Number.isFinite(numeric)
-    && SECTION_WEIGHTING_VALUES.some(weight => Math.abs(weight - numeric) <= EPSILON);
+  return SECTION_WEIGHTING_VALUES.includes(Number(value));
 }
 
 export function normalizeSectionWeighting(value, fallback = DEFAULT_SECTION_WEIGHTING) {
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) {
-    const exact = SECTION_WEIGHTING_VALUES.find(
-      weight => Math.abs(weight - numeric) <= EPSILON
-    );
-    if (exact !== undefined) return exact;
-  }
+  if (isSectionWeighting(value)) return Number(value);
   return isSectionWeighting(fallback)
     ? Number(fallback)
     : DEFAULT_SECTION_WEIGHTING;
@@ -372,7 +364,7 @@ export function ensurePin(guide, address, options = {}) {
   // `preferPinId`; otherwise an independent coincident Pin is created, because
   // inventing an attachment to one of several equals is the one outcome that
   // cannot be undone by inspection.
-  const matches = pinsAt(guide, address, options.epsilon ?? EPSILON);
+  const matches = pinsAt(guide, address, options.epsilon);
   const preferred = options.preferPinId
     ? matches.find(pin => pin.id === options.preferPinId)
     : null;
@@ -521,7 +513,7 @@ export function canLinkPins(guide, sourcePinId, targetPinId) {
 export function linkPins(guide, sourcePinId, targetPinId) {
   const link = canLinkPins(guide, sourcePinId, targetPinId);
   if (!link.allowed) return { changed: false, reason: link.reason };
-  if (Math.abs(link.source.t - link.target.t) > EPSILON) {
+  if (!sameAddress(link.source.t, link.target.t)) {
     return { changed: false, reason: "pins-not-coincident" };
   }
 
@@ -559,23 +551,33 @@ export function linkPins(guide, sourcePinId, targetPinId) {
 // Section is standalone and is never hidden -- which is exactly what lets a
 // lone Pin stay reachable inside terrain a hidden Group has compressed.
 export function orderedPins(guide) {
-  return sortPins(guide.pins.filter(pin => pinIsVisible(guide, pin)));
+  return partitionGuidePins(guide).visible;
 }
 
-export function pinIsVisible(guide, pin) {
-  const owners = sectionsForPin(guide, pin.id);
+export function pinIsVisible(guide, pin, owners = sectionsForPin(guide, pin.id)) {
   if (!owners.length) return true;
   return owners.some(section => sectionIsVisible(guide, section));
+}
+
+// Shared by Pin partitioning and the Guide and Timeline renderers. One pass
+// over the relations replaces a full Section scan at every Pin.
+export function sectionsByPin(guide, sections = guide.sections) {
+  const owners = new Map(guide.pins.map(pin => [pin.id, []]));
+  for (const section of sections || []) {
+    owners.get(section.startPinId)?.push(section);
+    owners.get(section.endPinId)?.push(section);
+  }
+  return owners;
 }
 
 // Every Pin remains in the Guide. Visible Pins are ordered before hidden Pins
 // so the Guide preserves the same above/below distinction as the Timeline while
 // retaining exact access to both sets.
-export function partitionGuidePins(guide) {
+export function partitionGuidePins(guide, owners = sectionsByPin(guide)) {
   const visible = [];
   const hidden = [];
   for (const pin of sortPins(guide.pins)) {
-    (pinIsVisible(guide, pin) ? visible : hidden).push(pin);
+    (pinIsVisible(guide, pin, owners.get(pin.id)) ? visible : hidden).push(pin);
   }
   return { visible, hidden };
 }
@@ -590,14 +592,45 @@ export function deletePin(guide, pinId) {
   return { deleted: true, references: 0 };
 }
 
+// A selected Section supplies identity only for its own extent. A Step,
+// a Ghost recall, or extending to a second Section can leave a different
+// Active Span while the original selection remains available to Carry or X.
+export function selectedSectionForSpan(guide, selection, span) {
+  if (selection?.kind !== "section") return null;
+  const section = resolveSection(guide, selection.id);
+  if (!section || !span) return section;
+  return sameAddress(section.start, span.start) && sameAddress(section.end, span.end)
+    ? section : null;
+}
+
+// Alignment may yield several independent Pins at a single Address.
+// Offer the pair only when it could supply both ends of a Section.
+export function selectedPinExtent(guide, ids) {
+  if (ids?.length !== 2) return null;
+  const first = getPin(guide, ids[0]);
+  const second = getPin(guide, ids[1]);
+  if (!first || !second) return null;
+  const [start, end] = first.t < second.t ? [first, second] : [second, first];
+  return resolveEndpoints({ startPinId: start.id, endPinId: end.id }, start, end);
+}
+
 export function resolveSection(guide, sectionOrId) {
   const section = typeof sectionOrId === "string"
     ? guide.sections.find(item => item.id === sectionOrId)
     : sectionOrId;
   if (!section) return null;
 
-  const startPin = getPin(guide, section.startPinId);
-  const endPin = getPin(guide, section.endPinId);
+  return resolveEndpoints(section, getPin(guide, section.startPinId), getPin(guide, section.endPinId));
+}
+
+// Resolve a batch against one snapshot. A drag or a validation can visit
+// every Section, including many that share the same endpoint.
+function sectionResolver(guide) {
+  const pins = new Map(guide.pins.map(pin => [pin.id, pin]));
+  return section => resolveEndpoints(section, pins.get(section.startPinId), pins.get(section.endPinId));
+}
+
+function resolveEndpoints(section, startPin, endPin) {
   if (!startPin || !endPin || !(endPin.t > startPin.t + EPSILON)) return null;
 
   return {
@@ -701,12 +734,17 @@ export function createSectionFromTimes(guide, start, end, options = {}) {
     throw new RangeError("A Section requires a canonical timeline weight.");
   }
 
+  // Preserve both bounds, even with a third Pin between two close ends.
+  // Reusing roundoff-equivalent Pins must still leave a valid Section.
+  const allowance = (B - (A + EPSILON)) / 4;
   const startPin = ensurePin(guide, A, {
+    epsilon: Math.min(sourceRoundoff(A), allowance),
     kind: PIN_KIND.ENDPOINT,
     createdAt: options.createdAt,
     provenance: options.provenance ? `${options.provenance}:start` : null
   }).pin;
   const endPin = ensurePin(guide, B, {
+    epsilon: Math.min(sourceRoundoff(B), allowance),
     kind: PIN_KIND.ENDPOINT,
     createdAt: options.createdAt,
     provenance: options.provenance ? `${options.provenance}:end` : null
@@ -742,7 +780,7 @@ export function setSectionWeighting(guide, sectionId, weight) {
     return { changed: false, reason: "invalid-section-weighting" };
   }
   const next = normalizeSectionWeighting(weight);
-  if (Math.abs(section.weighting - next) <= EPSILON) {
+  if (section.weighting === next) {
     return {
       changed: false,
       reason: "unchanged-section-weighting",
@@ -758,31 +796,53 @@ export function setSectionWeighting(guide, sectionId, weight) {
   };
 }
 
-function pinMovementBounds(guide, pinId, duration = Number.POSITIVE_INFINITY) {
-  let minimum = 0;
-  let maximum = Math.max(0, Number(duration) || 0);
+// Section validity is strict. A clamped movement must stop just inside
+// the open bound, including after subtracting and reapplying a delta.
+function endpointClearance(section) {
+  return Math.min(section.end - section.start, EPSILON + sourceRoundoff(section.end));
+}
+
+// An edit may bring a partly visible object farther into Range. It may
+// never push an endpoint farther out or snap an existing overhang inside.
+function editBounds(start, end, duration, range) {
+  return {
+    minimum: range ? Math.min(range.start, start) : 0,
+    maximum: range ? Math.max(range.end, end) : Math.max(0, Number(duration) || 0)
+  };
+}
+
+function pinMovementBounds(guide, pinId, limits) {
+  let { minimum, maximum } = limits;
+  const resolve = sectionResolver(guide);
   for (const source of sectionsForPin(guide, pinId)) {
-    const section = resolveSection(guide, source);
+    const section = resolve(source);
     if (!section) continue;
     if (section.startPinId === pinId) {
-      maximum = Math.min(maximum, section.end - EPSILON);
+      maximum = Math.min(maximum, section.end - endpointClearance(section));
     }
     if (section.endPinId === pinId) {
-      minimum = Math.max(minimum, section.start + EPSILON);
+      minimum = Math.max(minimum, section.start + endpointClearance(section));
     }
   }
   return { minimum, maximum };
 }
 
-export function movePin(guide, pinId, address, duration = Number.POSITIVE_INFINITY) {
+export function movePin(guide, pinId, address, duration = Number.POSITIVE_INFINITY, { exact = false, range } = {}) {
   const pin = getPin(guide, pinId);
   if (!pin || !Number.isFinite(address)) {
     return { changed: false, reason: pin ? "invalid-address" : "missing-pin" };
   }
-  const { minimum, maximum } = pinMovementBounds(guide, pinId, duration);
+  if (exact && range && !contains(range, address)) {
+    return { changed: false, reason: "outside-range" };
+  }
+  const bounds = editBounds(pin.t, pin.t, duration, range);
+  const { minimum, maximum } = pinMovementBounds(guide, pinId, bounds);
   if (maximum < minimum) return { changed: false, reason: "immovable-pin" };
   const destination = clamp(address, minimum, maximum);
-  if (Math.abs(destination - pin.t) <= EPSILON) {
+  // A drag can meet a stop. A typed Address must be exact, even when
+  // the requested correction is smaller than a traversal gesture.
+  if (exact && destination !== address) return { changed: false, reason: "invalid-guide-geometry" };
+  if (exact ? destination === pin.t : sameAddress(destination, pin.t)) {
     return { changed: false, reason: "unchanged-pin", pin };
   }
   pin.t = destination;
@@ -792,28 +852,25 @@ export function movePin(guide, pinId, address, duration = Number.POSITIVE_INFINI
   return { changed: true, pin, destination };
 }
 
-function translatedPinIds(guide, section) {
-  return new Set([section.startPinId, section.endPinId]);
-}
-
-function sectionTranslationBounds(guide, section, pinIds, duration) {
-  let minimumDelta = -section.start;
-  let maximumDelta = duration - section.end;
+function sectionTranslationBounds(guide, section, pinIds, limits) {
+  let minimumDelta = limits.minimum - section.start;
+  let maximumDelta = limits.maximum - section.end;
+  const resolve = sectionResolver(guide);
   for (const source of guide.sections) {
-    const resolved = resolveSection(guide, source);
-    if (!resolved) continue;
-    const startMoves = pinIds.has(resolved.startPinId);
-    const endMoves = pinIds.has(resolved.endPinId);
+    const startMoves = pinIds.has(source.startPinId);
+    const endMoves = pinIds.has(source.endPinId);
     if (startMoves === endMoves) continue;
+    const resolved = resolve(source);
+    if (!resolved) continue;
     if (startMoves) {
       maximumDelta = Math.min(
         maximumDelta,
-        resolved.end - EPSILON - resolved.start
+        resolved.end - endpointClearance(resolved) - resolved.start
       );
     } else {
       minimumDelta = Math.max(
         minimumDelta,
-        resolved.start + EPSILON - resolved.end
+        resolved.start + endpointClearance(resolved) - resolved.end
       );
     }
   }
@@ -825,15 +882,19 @@ function sectionTranslationBounds(guide, section, pinIds, duration) {
  * containment is a query, not ownership: unrelated interior Pins never move.
  * Every Section incident to either shared endpoint deforms truthfully.
  */
-export function translateSection(guide, sectionId, requestedDelta, duration) {
+export function translateSection(guide, sectionId, requestedDelta, duration, { exact = false, range } = {}) {
   const section = resolveSection(guide, sectionId);
   if (!section) return { changed: false, reason: "missing-section" };
   if (!Number.isFinite(requestedDelta)) {
     return { changed: false, reason: "invalid-delta" };
   }
-  const end = Math.max(0, Number(duration) || 0);
-  const pinIds = translatedPinIds(guide, section);
-  const bounds = sectionTranslationBounds(guide, section, pinIds, end);
+  const limits = editBounds(section.start, section.end, duration, range);
+  if (exact && range && (
+    requestedDelta < range.start - section.start
+    || requestedDelta > range.end - section.end
+  )) return { changed: false, reason: "outside-range" };
+  const pinIds = new Set([section.startPinId, section.endPinId]);
+  const bounds = sectionTranslationBounds(guide, section, pinIds, limits);
   if (bounds.maximumDelta < bounds.minimumDelta) {
     return { changed: false, reason: "immovable-section" };
   }
@@ -842,13 +903,20 @@ export function translateSection(guide, sectionId, requestedDelta, duration) {
     bounds.minimumDelta,
     bounds.maximumDelta
   );
-  if (Math.abs(delta) <= EPSILON) {
+  if (exact && delta !== requestedDelta) return { changed: false, reason: "invalid-guide-geometry" };
+  if (exact ? delta === 0 : sameAddress(section.start, section.start + delta)) {
     return { changed: false, reason: "unchanged-section", section };
+  }
+  // A barely valid duration can round to the minimum after translation
+  // to a much larger Address. Validate the actual pair before writing it.
+  const translate = address => clamp(address + delta, limits.minimum, limits.maximum);
+  if (translate(section.end) <= translate(section.start) + EPSILON) {
+    return { changed: false, reason: "invalid-guide-geometry" };
   }
   const changedAt = now();
   for (const pin of guide.pins) {
     if (!pinIds.has(pin.id)) continue;
-    pin.t = clamp(pin.t + delta, 0, end);
+    pin.t = translate(pin.t);
     pin.updatedAt = changedAt;
   }
   guide.pins = sortPins(guide.pins);
@@ -895,7 +963,7 @@ function timelineStops(guide, range, projection = null) {
   const retained = projection?.orderedPinStops
     ? projection.orderedPinStops(range, guide)
     : orderedPins(guide)
-      .filter(pin => pin.t >= range.start - EPSILON && pin.t <= range.end + EPSILON)
+      .filter(pin => contains(range, pin.t))
       .map(pin => ({
         ...pin,
         stopKind: "pin",
@@ -924,7 +992,7 @@ function timelineStops(guide, range, projection = null) {
       createdAt: Number.POSITIVE_INFINITY
     }
   ].filter(boundary =>
-    !retained.some(stop => Math.abs(stop.t - boundary.t) <= EPSILON)
+    !retained.some(stop => sameAddress(stop.t, boundary.t))
   );
   return [...retained, ...boundaries].sort((first, second) =>
     first.timeline - second.timeline
@@ -935,22 +1003,18 @@ function timelineStops(guide, range, projection = null) {
 }
 
 export function previousPin(guide, current, range, projection = null) {
-  const coordinate = timelineCoordinate(projection, current);
   const stops = timelineStops(guide, range, projection);
-  return stops
-    .filter(item => item.timeline < coordinate - EPSILON)
-    .at(-1) || null;
+  return stops.findLast(item => current - item.t > EPSILON) || null;
 }
 
 export function nextPin(guide, current, range, projection = null) {
-  const coordinate = timelineCoordinate(projection, current);
   const stops = timelineStops(guide, range, projection);
-  return stops.find(item => item.timeline > coordinate + EPSILON) || null;
+  return stops.find(item => item.t - current > EPSILON) || null;
 }
 
 export function sortedSections(guide) {
   return guide.sections
-    .map(section => resolveSection(guide, section))
+    .map(sectionResolver(guide))
     .filter(Boolean)
     .sort((a, b) =>
       a.start - b.start
@@ -966,21 +1030,23 @@ export function clusterPinsByPixels(pins, duration, width, minimumGap = 16) {
   }
 
   const clusters = [];
+  let firstX;
   for (const pin of sortPins(pins)) {
     const x = clamp(pin.t / duration, 0, 1) * width;
     const last = clusters.at(-1);
-    if (last && x - last.lastX < minimumGap) {
+    // Test against the control, not the preceding Pin. A chain of nearby
+    // Pins must not swallow the map. Center each cluster on its two extremes:
+    // the control can only move away from its left neighbor and every member
+    // stays within one hit diameter, even when many Addresses coincide.
+    if (last && x - last.x < minimumGap) {
       last.pins.push(pin);
-      last.lastX = x;
-      last.x = last.pins.reduce(
-        (sum, item) => sum + clamp(item.t / duration, 0, 1) * width,
-        0
-      ) / last.pins.length;
+      last.x = (firstX + x) / 2;
     } else {
-      clusters.push({ pins: [pin], x, lastX: x });
+      firstX = x;
+      clusters.push({ pins: [pin], x });
     }
   }
-  return clusters.map(({ pins: cluster, x }) => ({ pins: cluster, x }));
+  return clusters;
 }
 
 function kindFromLegacy(pin) {
@@ -1193,6 +1259,7 @@ export function validateGuide(guide, duration) {
     ids.add(pin.id);
   }
 
+  const resolve = sectionResolver(guide);
   for (const section of guide.sections) {
     if (
       !section?.id
@@ -1204,7 +1271,7 @@ export function validateGuide(guide, duration) {
       || !isSectionWeighting(section.weighting)
       || !Number.isFinite(section.createdAt)
       || !Number.isFinite(section.updatedAt)
-      || !resolveSection(guide, section)
+      || !resolve(section)
     ) return false;
     ids.add(section.id);
   }
@@ -1330,7 +1397,8 @@ export function sanitizeGuide(input, videoId, duration) {
 
     const firstPin = getPin(guide, firstPinId);
     const secondPin = getPin(guide, secondPinId);
-    if (!firstPin || !secondPin || Math.abs(firstPin.t - secondPin.t) <= EPSILON) continue;
+    if (!firstPin || !secondPin
+      || Math.max(firstPin.t, secondPin.t) <= Math.min(firstPin.t, secondPin.t) + EPSILON) continue;
     const [startPinId, endPinId] = firstPin.t < secondPin.t
       ? [firstPinId, secondPinId]
       : [secondPinId, firstPinId];

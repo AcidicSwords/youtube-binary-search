@@ -33,7 +33,19 @@ audits. `npm run test:browser` runs the rendered page in Chromium with a
 deterministic media adapter, measuring actual geometry, pointer ownership,
 focus, and responsive behavior. `verify` runs both.
 
-Both Verify jobs and the Pages predeployment job use `npm ci`. Browser
+To install the same browser locally on a machine with Chromium's libraries, run
+
+```bash
+npx --yes playwright@"$(node -p 'require("playwright-core/package.json").version')" install chromium
+```
+
+To check the same layouts and interactions with another installed Playwright
+engine, run `VIDEO_CARTOGRAPHY_BROWSER=firefox npm run test:browser` or
+`VIDEO_CARTOGRAPHY_BROWSER=webkit npm run test:browser`. Chromium also
+tests the distinction between a tap and a native continuous swipe over a Step
+button through its DevTools protocol. Keep Chromium as the release gate.
+
+Verify and the Pages predeployment job use `npm ci`. Browser
 installation is derived from the lockfile-resolved `playwright-core` version so
 dependency code and the installed browser cannot drift independently. Pages
 runs the same complete `npm run verify` gate before publishing.
@@ -121,7 +133,10 @@ owner. Do not reach through the media adapter from application or Panorama code.
 - Only the adapter's playback-rate event updates actual rate.
 - Retry and proper-Range wrap preserve the transport and reapply its policy.
 - A fixed Shift wish of `1×` remains Center-only.
-- The parent Play control may not cover native YouTube controls.
+- Start all participating players from the same gesture. Keep the shared
+  Play target centered and the native control bar accessible. The browser
+  fixtures exercise the contract with simulated players. Check the real
+  decoder separately.
 - Panorama suspension derives from observation policy and confirmed compatibility,
   not a numeric shortcut.
 - Panorama Cycle defaults to `0.25–2.5 s` and `0.75× / 1× / 1.25×`, while saved
@@ -132,7 +147,7 @@ owner. Do not reach through the media adapter from application or Panorama code.
 
 - A load request is immutable and generation-owned.
 - Initialization requires the current generation and matching adapter `videoId`.
-- Every source replacement runs the one transition boundary before chaptering.
+- Run the source transition boundary before asking the adapter to prepare a new video.
 - No old-source drag, timer, selection, Panorama owner, transport, or checkpoint may
   reach the fresh Session.
 - Active Ripple is cancelled at the boundary. Incomplete observation has
@@ -179,8 +194,8 @@ Every executable suite is listed here by the current behavior it protects.
 - `panorama-coherence-tests.mjs` — semantic Step Distance and physical Panorama offsets remain independent.
 - `panorama-frame-tests.mjs` — Frame ownership priority, stable identity, direction, Context edges, and direct-frame validation.
 - `panorama-layout-tests.mjs` — Panorama UI ownership and the separation of Context, Freeze/Stretch, Range loop, side Step, and Guide retention.
-- `panorama-runtime-tests.mjs` — real controller placement, proportional cycling, dormant panes, stale events, rate fallback, direct previews, and boundary recovery.
-- `panorama-transition-tests.mjs` — directional opacity transitions, rapid coalescing, reversal, stale callback rejection, and reduced motion.
+- `panorama-runtime-tests.mjs` — controller placement, wall-clock motion, delayed or blocked players, source ownership, rate fallback, direct previews, and boundary recovery.
+- `panorama-transition-tests.mjs` — directional arrival cues, rapid coalescing, reversal, stale callback rejection, and reduced motion.
 
 ### Guide, Groups, Chapters, modifiers, and routes
 
@@ -200,11 +215,11 @@ Every executable suite is listed here by the current behavior it protects.
 - `guide-composition-smoke.mjs` — plain Guide selection replaces, Shift/Extend Span composes monotonically, and the result can be retained as one parent Section.
 - `chapter-smoke.mjs` — offering and drawing Chapters is inert; navigation, composition, and Retain use canonical routes.
 - `section-weighting-smoke.mjs` — Guide-only Weighting editing, effective geometry and Weight Gradient, scoped/complete-map relaxation, weighted Step, and exact restoration.
-- `context-smoke.mjs` — post-traversal Context, Step deferral, replacement, Panorama suspension, reversal naming, Off, and Undo isolation.
+- `context-smoke.mjs` — post-traversal Context, Step deferral, replacement, Panorama suspension, reversal naming, scrolling, Off, and Undo isolation.
 - `ripple-smoke.mjs` — bare Shift-click acquisition, shared clipped Context observation, live retargeting, semantic and Timeline non-effects, Panorama Frame reuse, newest-first endpoint publication, one bidirectional Ghost presentation, repeated reversal, canonical Go settlement, ordinary Trace recording, exact consumption, Undo isolation, and Escape restoration.
 - `step-gesture-smoke.mjs` — captured/fallback release, keyboard hold, and rapid taps settle as one action.
 - `transport-coherence-smoke.mjs` — actual-rate observation, Effective Projection-driven Textured Playback, settlement, proper-Range wrap, retry, Panorama rebasing, and history isolation.
-- `metadata-smoke.mjs` — delayed valid metadata is retried without creating a zero-duration Session.
+- `metadata-smoke.mjs` — delayed identity and duration, silent loading, and native Play before duration is available.
 - `source-boundary-smoke.mjs` — stale load generations plus Nudge, Step, Context, Playback, Ripple/prospects, every drag owner, Guide identity, and Weight-relaxation cleanup at source replacement.
 - `guide-recovery-smoke.mjs` — older fallback preservation, read/quarantine failures, truthful status, and unsafe current records remaining read-only.
 - `transaction-integrity-smoke.mjs` — one checkpoint per gesture, persistence honesty, source recovery evidence, Group identity, dense lanes, and coincident Pin identity.

@@ -11,6 +11,7 @@ import {
   step,
   refine,
   setStepDistance,
+  projectPlayback,
   effectiveStepDistance,
   setGuideSectionWeighting,
   saveExtentAsSection,
@@ -242,6 +243,22 @@ function addresses(model) {
         Math.abs(result.session.model.neighborhood.C - (current + configured)) < 1e-6,
         `and must land exactly one quantum later at composed Weight ${composed}.`
       );
+    }
+  }
+
+  // The same five watched seconds translate the same parent frame by
+  // five seconds. The two projections give that observation different
+  // lengths on the map. Reweight only after acquiring the frame.
+  const reweighted = setGuideSectionWeighting(neutral.session, neutral.sectionId, 2).session;
+  for (const [session, length] of [[neutral.session, 5], [reweighted, 10]]) {
+    const projection = projectionForModel(session.model);
+    const { model } = projectPlayback(session.model, { current: 55, projection });
+    assert.equal(projection.timelineDistance(50, 55), length);
+    assert.equal(model.neighborhood.R, session.model.neighborhood.R + 5);
+    assert.deepEqual([model.activeSpan.start, model.activeSpan.end], [50, 60]);
+    assert.notEqual(model.neighborhood, session.model.neighborhood);
+    for (const key of ["startFrame", "endFrame", "departureNeighborhood", "arrivalNeighborhood"]) {
+      assert.notEqual(model.activeSpan[key].neighborhood, session.model.activeSpan[key].neighborhood);
     }
   }
 

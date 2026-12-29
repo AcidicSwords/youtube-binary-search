@@ -8,7 +8,20 @@ export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-export function contains(range, address, epsilon = EPSILON) {
+// Identity must survive a weighted round trip without joining distinct
+// Pins. This allowance is only for arithmetic roundoff, never a gesture.
+export function sourceRoundoff(address) {
+  return 8 * Number.EPSILON * Math.max(1, Math.abs(address));
+}
+
+export function sameAddress(first, second) {
+  return Number.isFinite(first) && Number.isFinite(second)
+    && Math.abs(first - second) <= sourceRoundoff(Math.max(Math.abs(first), Math.abs(second)));
+}
+
+// Membership is exact. Only a continuous pointer hitting an edge can
+// explicitly request tolerance. EPSILON limits movement in source seconds.
+export function contains(range, address, epsilon = 0) {
   return Boolean(
     range
     && Number.isFinite(address)
@@ -21,14 +34,18 @@ export function midpoint(start, end) {
   return start + (end - start) / 2;
 }
 
-function metricCoordinate(metric, address) {
-  return metric?.toCoordinate ? metric.toCoordinate(address) : address;
+function displacement(metric, from, to) {
+  if (metric?.displacement) return metric.displacement(from, to);
+  return metric?.toCoordinate ? metric.toCoordinate(to) - metric.toCoordinate(from) : to - from;
 }
 
-function metricAddress(metric, coordinate) {
-  return metric?.fromCoordinate
-    ? metric.fromCoordinate(coordinate)
-    : coordinate;
+function advance(metric, source, delta, range) {
+  const target = metric?.sourceAtOffset
+    ? metric.sourceAtOffset(source, delta)
+    : metric?.fromCoordinate
+      ? metric.fromCoordinate(metric.toCoordinate(source) + delta)
+      : source + delta;
+  return clamp(target, range.start, range.end);
 }
 
 export function createRoot(start, current, end, level = 0) {
@@ -101,18 +118,19 @@ export function containExtent(neighborhood, extent, range) {
 
 export function getTargets(neighborhood, metric = null) {
   assertNeighborhood(neighborhood);
-  const L = metricCoordinate(metric, neighborhood.L);
-  const C = metricCoordinate(metric, neighborhood.C);
-  const R = metricCoordinate(metric, neighborhood.R);
-  const backwardCoordinate = midpoint(L, C);
-  const forwardCoordinate = midpoint(C, R);
-  const backward = metricAddress(metric, backwardCoordinate);
-  const forward = metricAddress(metric, forwardCoordinate);
+  const { L, C, R } = neighborhood;
+  const middle = (a, b) => metric?.midpoint
+    ? metric.midpoint(a, b)
+    : advance(metric, a, displacement(metric, a, b) / 2, { start: a, end: b });
+  const backward = clamp(middle(L, C), L, C);
+  const forward = clamp(middle(C, R), C, R);
   return {
-    backward: backwardCoordinate < C - EPSILON
+    // Midpoints are chosen in Timeline Space. All consumers judge whether
+    // the result is a new Address in source seconds, including descend().
+    backward: neighborhood.C - backward > EPSILON
       ? backward
       : null,
-    forward: forwardCoordinate > C + EPSILON
+    forward: forward - neighborhood.C > EPSILON
       ? forward
       : null
   };
@@ -172,7 +190,7 @@ export function descend(neighborhood, direction, target, range = null) {
   const level = (neighborhood.level ?? 0) + 1;
   if (direction === "backward") {
     const minimum = range?.start ?? neighborhood.L;
-    if (!(target >= minimum - EPSILON && target < neighborhood.C - EPSILON)) {
+    if (!(target >= minimum - EPSILON && neighborhood.C - target > EPSILON)) {
       throw new RangeError("Backward destination must precede Current and remain inside Range.");
     }
     return assertNeighborhood({
@@ -185,7 +203,7 @@ export function descend(neighborhood, direction, target, range = null) {
 
   if (direction === "forward") {
     const maximum = range?.end ?? neighborhood.R;
-    if (!(target > neighborhood.C + EPSILON && target <= maximum + EPSILON)) {
+    if (!(target - neighborhood.C > EPSILON && target <= maximum + EPSILON)) {
       throw new RangeError("Forward destination must follow Current and remain inside Range.");
     }
     return assertNeighborhood({
@@ -233,30 +251,15 @@ export function seedNeighborhoodFromMovement(departure, arrival, range, metric =
 
   const A = clamp(departure, range.start, range.end);
   const C = clamp(arrival, range.start, range.end);
-  const rangeStart = metricCoordinate(metric, range.start);
-  const rangeEnd = metricCoordinate(metric, range.end);
-  const departureCoordinate = metricCoordinate(metric, A);
-  const currentCoordinate = metricCoordinate(metric, C);
-  const intervalStart = Math.min(departureCoordinate, currentCoordinate);
-  const intervalEnd = Math.max(departureCoordinate, currentCoordinate);
-  const scale = intervalEnd - intervalStart;
-  if (scale <= EPSILON) return createRoot(range.start, C, range.end);
+  if (Math.abs(C - A) <= EPSILON) return createRoot(range.start, C, range.end);
 
-  const margin = scale * 2;
-  const leftCoordinate = Math.max(rangeStart, intervalStart - margin);
-  const rightCoordinate = Math.min(rangeEnd, intervalEnd + margin);
+  const margin = Math.abs(displacement(metric, A, C)) * 2;
+  const start = Math.min(A, C);
+  const end = Math.max(A, C);
   return assertNeighborhood({
-    L: clamp(
-      metricAddress(metric, leftCoordinate),
-      range.start,
-      range.end
-    ),
+    L: Math.min(start, advance(metric, start, -margin, range)),
     C,
-    R: clamp(
-      metricAddress(metric, rightCoordinate),
-      range.start,
-      range.end
-    ),
+    R: Math.max(end, advance(metric, end, margin, range)),
     level: 0
   });
 }
@@ -307,45 +310,29 @@ export function stepTarget(current, seconds, direction, range, metric = null) {
   if (!range || !Number.isFinite(range.start) || !Number.isFinite(range.end)) {
     throw new TypeError("Step requires a valid Range.");
   }
-  const minimum = metricCoordinate(metric, range.start);
-  const maximum = metricCoordinate(metric, range.end);
-  const origin = metricCoordinate(metric, current);
-  if (direction === "backward") {
-    return clamp(
-      metricAddress(
-        metric,
-        clamp(origin - seconds, minimum, maximum)
-      ),
-      range.start,
-      range.end
-    );
-  }
-  if (direction === "forward") {
-    return clamp(
-      metricAddress(
-        metric,
-        clamp(origin + seconds, minimum, maximum)
-      ),
-      range.start,
-      range.end
-    );
-  }
+  if (direction === "backward") return advance(metric, current, -seconds, range);
+  if (direction === "forward") return advance(metric, current, seconds, range);
   throw new TypeError(`Unknown direction: ${direction}`);
+}
+
+// Reach is in Timeline units. Whether a Step reaches a distinct Address
+// and why it can stop are both questions in source seconds.
+export function stepBlockReason(current, target, direction, range) {
+  if (Math.abs(target - current) > EPSILON) return null;
+  const edge = direction === "backward" ? range.start : range.end;
+  return Math.abs(edge - current) <= EPSILON ? "range-edge" : "step-limit";
 }
 
 export function stepNeighborhood(
   neighborhood,
   destination,
   range,
-  stepSeconds = Math.abs(destination - neighborhood.C),
+  stepSeconds = null,
   metric = null
 ) {
   assertNeighborhood(neighborhood);
   if (!Number.isFinite(destination)) throw new TypeError("Step destination must be finite.");
   const C = clamp(destination, range.start, range.end);
-  const reach = Number.isFinite(stepSeconds) && stepSeconds > EPSILON
-    ? stepSeconds
-    : Math.abs(C - neighborhood.C);
   const next = {
     L: neighborhood.L,
     C,
@@ -360,67 +347,15 @@ export function stepNeighborhood(
   // to keep the next directional midpoint one Step ahead (unless Range clips
   // it). Evaluating the prospective frame makes coalesced/reversed Step
   // gestures depend only on their net destination rather than tap cadence.
-  const currentCoordinate = metricCoordinate(metric, neighborhood.C);
-  const destinationCoordinate = metricCoordinate(metric, C);
-  const leftCoordinate = metricCoordinate(metric, neighborhood.L);
-  const rightCoordinate = metricCoordinate(metric, neighborhood.R);
-  const rangeStart = metricCoordinate(metric, range.start);
-  const rangeEnd = metricCoordinate(metric, range.end);
-  const delta = destinationCoordinate - currentCoordinate;
-  const sourceDelta = C - neighborhood.C;
-  const movingForward = delta > EPSILON
-    || (Math.abs(delta) <= EPSILON && sourceDelta > EPSILON);
-  const movingBackward = delta < -EPSILON
-    || (Math.abs(delta) <= EPSILON && sourceDelta < -EPSILON);
-
-  if (movingForward) {
-    const prospectiveHalfSpan = Math.max(
-      0,
-      rightCoordinate - destinationCoordinate
-    ) / 2;
-    const crossedSourceBound = C > neighborhood.R + EPSILON;
-    const guardReached = prospectiveHalfSpan <= reach + EPSILON
-      || destinationCoordinate >= rightCoordinate - EPSILON
-      || crossedSourceBound;
-    if (!guardReached) return assertNeighborhood(next);
-    const guardedCoordinate = Math.max(
-      rightCoordinate,
-      destinationCoordinate + reach * 2
-    );
-    next.R = clamp(
-      metricAddress(
-        metric,
-        Math.min(rangeEnd, guardedCoordinate)
-      ),
-      range.start,
-      range.end
-    );
-    if (next.R < C) next.R = C;
-    if (next.R > neighborhood.R + EPSILON) next.level = 0;
-  } else if (movingBackward) {
-    const prospectiveHalfSpan = Math.max(
-      0,
-      destinationCoordinate - leftCoordinate
-    ) / 2;
-    const crossedSourceBound = C < neighborhood.L - EPSILON;
-    const guardReached = prospectiveHalfSpan <= reach + EPSILON
-      || destinationCoordinate <= leftCoordinate + EPSILON
-      || crossedSourceBound;
-    if (!guardReached) return assertNeighborhood(next);
-    const guardedCoordinate = Math.min(
-      leftCoordinate,
-      destinationCoordinate - reach * 2
-    );
-    next.L = clamp(
-      metricAddress(
-        metric,
-        Math.max(rangeStart, guardedCoordinate)
-      ),
-      range.start,
-      range.end
-    );
-    if (next.L > C) next.L = C;
-    if (next.L < neighborhood.L - EPSILON) next.level = 0;
+  const reach = Number.isFinite(stepSeconds) && stepSeconds > 0
+    ? stepSeconds
+    : Math.abs(displacement(metric, neighborhood.C, C));
+  if (C > neighborhood.C) {
+    next.R = Math.max(next.R, C, advance(metric, C, 2 * reach, range));
+    if (next.R - neighborhood.R > EPSILON) next.level = 0;
+  } else if (C < neighborhood.C) {
+    next.L = Math.min(next.L, C, advance(metric, C, -2 * reach, range));
+    if (neighborhood.L - next.L > EPSILON) next.level = 0;
   }
 
   return assertNeighborhood(next);
@@ -451,36 +386,14 @@ export function translateNeighborhood(neighborhood, destination, range, metric =
   }
 
   const C = clamp(destination, range.start, range.end);
-  const currentCoordinate = metricCoordinate(metric, neighborhood.C);
-  const destinationCoordinate = metricCoordinate(metric, C);
-  const leftCoordinate = metricCoordinate(metric, neighborhood.L);
-  const rightCoordinate = metricCoordinate(metric, neighborhood.R);
-  const rangeStart = metricCoordinate(metric, range.start);
-  const rangeEnd = metricCoordinate(metric, range.end);
-  const delta = destinationCoordinate - currentCoordinate;
-  const next = {
-    L: neighborhood.L,
-    C,
-    R: neighborhood.R,
-    level: neighborhood.level ?? 0
-  };
-
-  if (delta > EPSILON) {
-    const translated = Math.min(rangeEnd, rightCoordinate + delta);
-    next.R = clamp(
-      metricAddress(metric, translated),
-      range.start,
-      range.end
-    );
-    if (translated > rightCoordinate + EPSILON) next.level = 0;
-  } else if (delta < -EPSILON) {
-    const translated = Math.max(rangeStart, leftCoordinate + delta);
-    next.L = clamp(
-      metricAddress(metric, translated),
-      range.start,
-      range.end
-    );
-    if (translated < leftCoordinate - EPSILON) next.level = 0;
+  const delta = displacement(metric, neighborhood.C, C);
+  const next = { ...neighborhood, C, level: neighborhood.level ?? 0 };
+  if (C > neighborhood.C) {
+    next.R = Math.max(C, advance(metric, neighborhood.R, delta, range));
+    if (next.R - neighborhood.R > EPSILON) next.level = 0;
+  } else if (C < neighborhood.C) {
+    next.L = Math.min(C, advance(metric, neighborhood.L, delta, range));
+    if (neighborhood.L - next.L > EPSILON) next.level = 0;
   }
 
   return assertNeighborhood(next);
@@ -506,12 +419,14 @@ export function getActionRanges(
   const reach = normalizeDirectionalReach(stepDistance);
   const stepBackward = stepTarget(neighborhood.C, reach.backward, "backward", range, metric);
   const stepForward = stepTarget(neighborhood.C, reach.forward, "forward", range, metric);
-  const currentCoordinate = metricCoordinate(metric, neighborhood.C);
-  const backwardCoordinate = metricCoordinate(metric, stepBackward);
-  const forwardCoordinate = metricCoordinate(metric, stepForward);
+  const stepBlocked = {
+    backward: stepBlockReason(neighborhood.C, stepBackward, "backward", range),
+    forward: stepBlockReason(neighborhood.C, stepForward, "forward", range)
+  };
 
   return {
     targets,
+    stepBlocked,
     backward: backwardNeighborhood
       ? { start: backwardNeighborhood.L, end: backwardNeighborhood.R }
       : null,
@@ -521,10 +436,10 @@ export function getActionRanges(
     reopen: reopened
       ? { start: reopened.L, end: reopened.R, current: reopened.C }
       : null,
-    stepBackward: backwardCoordinate < currentCoordinate - EPSILON
+    stepBackward: !stepBlocked.backward
       ? { start: stepBackward, end: neighborhood.C, destination: stepBackward }
       : null,
-    stepForward: forwardCoordinate > currentCoordinate + EPSILON
+    stepForward: !stepBlocked.forward
       ? { start: neighborhood.C, end: stepForward, destination: stepForward }
       : null,
     activeSpan: interval?.end > interval?.start

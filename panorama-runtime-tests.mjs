@@ -63,6 +63,7 @@ function makeHarness({
   const changes = [];
   function createPlayer(id, config) {
     let time = 0;
+    let videoId = null;
     let rate = 1;
     let state = YOUTUBE_STATE.PAUSED;
     let availableRates = [...rates];
@@ -70,8 +71,9 @@ function makeHarness({
     const adapter = {
       commands,
       mute() { commands.push(["mute"]); },
-      chapter(_videoId, address) {
-        commands.push(["chapter", address]);
+      prepareVideo(requested, address) {
+        videoId = requested;
+        commands.push(["prepareVideo", address]);
         time = address;
         if (!deferredChapter) {
           state = YOUTUBE_STATE.CUED;
@@ -95,7 +97,8 @@ function makeHarness({
           config.events.onPlaybackRateChange?.(value);
         }
       },
-      read() { return { time, rate, state, availableRates: [...availableRates] }; },
+      read() { return { videoId, time, rate, state, availableRates: [...availableRates] }; },
+      setVideoId(id) { videoId = id; },
       raw() { return { getIframe: () => ({ setAttribute() {} }) }; },
       setTime(value) { time = value; },
       setState(value) { state = value; config.events.onStateChange?.(value); },
@@ -155,10 +158,10 @@ function makeHarness({
     h.controller.tick();
     assert.equal(h.tail().time, 40, "Initial Tail must show the frame represented by backward Step.");
     assert.equal(h.lead().time, 60, "Initial Lead must show the frame represented by forward Step.");
-    assert.ok(h.tail().commands.some(command => command[0] === "chapter"));
-    assert.ok(h.tail().commands.some(command => command[0] === "place"), "Pre-activation parking must decode the represented frame after chaptering.");
+    assert.ok(h.tail().commands.some(command => command[0] === "prepareVideo"));
+    assert.ok(h.tail().commands.some(command => command[0] === "place"), "Pre-activation parking must decode the represented frame after preparing the video.");
 
-    const leadChaptersBeforeRecovery = h.lead().commands.filter(command => command[0] === "chapter").length;
+    const leadLoadsBeforeRecovery = h.lead().commands.filter(command => command[0] === "prepareVideo").length;
     h.lead().fail();
     assert.equal(h.controller.snapshot().leadRuntime.error, true);
     assert.equal(h.controller.snapshot().leadRuntime.ready, true, "A media error must not discard the reusable IFrame adapter.");
@@ -167,8 +170,8 @@ function makeHarness({
     h.controller.tick();
     assert.equal(h.controller.snapshot().leadRuntime.error, false, "Restoring a failed pane must retry its source.");
     assert.ok(
-      h.lead().commands.filter(command => command[0] === "chapter").length > leadChaptersBeforeRecovery,
-      "Lead recovery must re-chapter the current video instead of remaining permanently unavailable."
+      h.lead().commands.filter(command => command[0] === "prepareVideo").length > leadLoadsBeforeRecovery,
+      "Lead recovery must reload the current video instead of remaining permanently unavailable."
     );
 
     const semanticActiveSpan = Object.freeze({ departure: 30, arrival: 50 });
@@ -179,10 +182,10 @@ function makeHarness({
     const started = h.controller.playFromGesture({ center: 50 });
     assert.deepEqual(started, { tail: true, lead: true }, "A Context settled in the same gesture stack must not leave stale suspension behind.");
     assert.deepEqual(h.snapshot.activeSpan, semanticActiveSpan, "Physical Panorama activation must not mutate semantic Active Span.");
-    assert.ok(["chapter", "place"].includes(h.tail().commands.at(-2)?.[0]));
+    assert.ok(["prepareVideo", "place"].includes(h.tail().commands.at(-2)?.[0]));
     assert.equal(h.tail().commands.at(-2)?.[1], 48, "A fresh cycle begins at the inner offset behind Center.");
     assert.deepEqual(h.tail().commands.at(-1), ["play"]);
-    assert.ok(["chapter", "place"].includes(h.lead().commands.at(-2)?.[0]));
+    assert.ok(["prepareVideo", "place"].includes(h.lead().commands.at(-2)?.[0]));
     assert.equal(h.lead().commands.at(-2)?.[1], 52, "A fresh cycle begins at the inner offset ahead of Center.");
     assert.deepEqual(h.lead().commands.at(-1), ["play"]);
     assert.equal(h.controller.cycle().phase, "expanding");
@@ -236,8 +239,601 @@ function makeHarness({
   }
 }
 
-// The Panorama relation scales around the actual Center rate. The same
-// fractional spread must remain symmetric rather than being re-centered on 1×.
+// When a Frame already supplies the opening pair, the same Play gesture
+// starts both pictures in place. A reported time alone cannot prove this
+// if a different request is outstanding or the picture is still CUED.
+for (const start of ["held", "near", "pending", "cued", "unidentified"]) {
+  const h = makeHarness();
+  try {
+    const frame = { kind: "context", tail: 48, center: 50, lead: start === "pending" ? 53 : 52 };
+    h.snapshot = { ...h.snapshot, panoramaFrame: frame };
+    h.controller.tick();
+    const [tail, lead] = [h.tail(), h.lead()];
+    assert.deepEqual([tail.time, lead.time], [48, frame.lead]);
+    if (start === "near") lead.setTime(51.98);
+    if (start === "pending") lead.setTime(52);
+    if (start === "cued") lead.setState(YOUTUBE_STATE.CUED);
+    if (start === "unidentified") lead.setVideoId(null);
+    h.snapshot = { ...h.snapshot, panoramaFrame: null };
+    tail.commands.length = lead.commands.length = 0;
+    h.controller.playFromGesture({ center: 50 });
+    const placements = p => p.commands.filter(([op]) => op === "place");
+    assert.deepEqual(placements(tail), [], "Play the exact paused Tail in place.");
+    assert.deepEqual(placements(lead), start === "held" ? [] : [["place", 52]], start);
+    for (const p of [tail, lead]) assert.deepEqual(p.commands.at(-1), ["play"]);
+  } finally {
+    h.restore();
+  }
+}
+
+// A trusted Play can reach the sides before Center. A reading of
+// the previous paused clock is not a new Pause. If one side gets ahead
+// while Center waits, hold only that side and keep both placements.
+{
+  const h = makeHarness();
+  try {
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.controller.tick();
+    h.snapshot.transport = {
+      kind: "playback", phase: "starting", observationPolicy: "panorama", actualRate: 1
+    };
+    h.controller.playFromGesture({ center: 50 });
+    const players = [h.tail(), h.lead()];
+    const previous = players.map(player => player.commands.length);
+    const commands = i => players[i].commands.slice(previous[i]).map(([op]) => op);
+    h.clock = 80;
+    h.tail().setTime(49.83);
+    h.controller.tick();
+    assert.deepEqual(commands(0), []);
+    assert.deepEqual(commands(1), []);
+    assert.equal(h.controller.snapshot().span.available, false);
+    assert.equal(h.controller.getStepSelection("lead"), null);
+
+    h.clock = 150;
+    h.tail().setTime(49.90);
+    h.controller.tick();
+    assert.deepEqual(commands(0), ["pause"]);
+    assert.deepEqual(commands(1), []);
+    h.clock = 4200;
+    h.snapshot.transport.phase = "playing";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    for (const side of Object.values(h.controller.cycle().sides)) {
+      assert.equal(side.offset, 0.25, "Unconfirmed time cannot open the Cycle.");
+    }
+    assert.ok(players.every(p => p.state === YOUTUBE_STATE.PLAYING));
+    assert.equal(h.lead().rate, 1.25);
+    assert.ok(!commands(0).includes("place") && !commands(1).includes("place"));
+  } finally {
+    h.restore();
+  }
+}
+
+// Drive the physical clocks independently. A correct mathematical cycle
+// alone says nothing about whether a decoder actually sits ahead of Center.
+for (const delay of [0, 800]) {
+  const h = makeHarness();
+  try {
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    const placements = side => side.commands.filter(([key]) => key === "place").length;
+    const initial = [placements(h.tail()), placements(h.lead())];
+    for (h.clock = 100; h.clock <= 18_000; h.clock += 100) {
+      h.snapshot.center.time += 0.1;
+      h.tail().setTime(h.tail().time + 0.1 * h.tail().rate);
+      if (h.clock > delay) h.lead().setTime(h.lead().time + 0.1 * h.lead().rate);
+      h.controller.tick();
+      assert.ok(h.tail().time < h.snapshot.center.time && h.snapshot.center.time < h.lead().time,
+        `The physical sides crossed at ${h.clock} ms with ${delay} ms of decoder lag.`);
+      if (!delay) {
+        const offset = 2.5 - Math.abs(h.clock - 9000) / 4000;
+        assert.ok(Math.abs(h.snapshot.center.time - h.tail().time - offset) < 1e-9,
+          `Tail lost the cycle at ${h.clock} ms.`);
+        assert.ok(Math.abs(h.lead().time - h.snapshot.center.time - offset) < 1e-9);
+      }
+      const selection = h.controller.getStepSelection("lead");
+      const target = h.controller.cycle().sides.lead.offset;
+      if (h.lead().time - h.snapshot.center.time < target / 2) {
+        assert.equal(delay, 800, "A clean decoder keeps the entire opening leg.");
+        assert.equal(selection, null, "A frame closer to Center than its target is still catching up.");
+        assert.equal(h.elements.get("lead-meta").textContent, "Preparing frame");
+        assert.equal(h.controller.snapshot().span.available, false);
+      } else {
+        assert.equal(selection?.address, h.lead().time, "Live Step takes the displayed frame.");
+        assert.equal(h.elements.get("lead-meta").textContent, String(selection.address));
+      }
+    }
+    assert.equal(placements(h.tail()), initial[0]);
+    assert.ok(placements(h.lead()) <= initial[1] + (delay ? 4 : 0),
+      "No corrective seeks on clean playback, bounded intervention on a late start.");
+
+    h.lead().setTime(h.snapshot.center.time - 0.1);
+    assert.equal(h.controller.getStepSelection("lead"), null, "A stale frame cannot offer a wrong-way Step.");
+    h.snapshot.center.state = YOUTUBE_STATE.BUFFERING;
+    const held = [h.tail(), h.lead()].map(side => [side, side.commands.length]);
+    const offset = h.controller.cycle().sides.tail.offset;
+    for (let i = 0; i < 12; i++) {
+      h.clock += 100;
+      h.controller.tick();
+    }
+    assert.equal(h.controller.cycle().sides.tail.offset, offset, "Buffering holds the attained relation.");
+    for (const [side, before] of held) {
+      assert.deepEqual(side.commands.slice(before), [["pause"]],
+        "A Center stall holds each decoder once, at its existing rate.");
+    }
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    assert.equal(h.controller.cycle().sides.tail.offset, offset, "Resume never replays a stall.");
+    assert.equal(h.controller.cycle().frozen, false);
+    h.lead().block();
+    const commands = h.lead().commands.length;
+    h.clock += 1000;
+    h.controller.tick();
+    assert.equal(h.controller.getStepSelection("lead"), null);
+    assert.equal(h.lead().commands.length, commands, "A blocked side waits for another gesture.");
+    h.controller.freeze();
+    assert.equal(h.controller.snapshot().span.available, false,
+      "A blocked pane cannot supply a retainable Panorama Window.");
+    h.controller.playFromGesture({ center: h.snapshot.center.time });
+    h.controller.tick();
+    assert.equal(h.lead().state, YOUTUBE_STATE.PLAYING);
+    assert.ok(h.controller.getStepSelection("lead"));
+  } finally {
+    h.restore();
+  }
+}
+
+// Buffering can interrupt a rate correction. Leave the stationary
+// decoder alone until it has a moving picture to correct. The other
+// side and the Cycle can still turn, freeze or resume in the meantime.
+for (const action of ["continue", "freeze", "resume", "turn"]) {
+  const h = makeHarness();
+  try {
+    const c = h.controller;
+    c.tick();
+    c.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    const tail = h.tail(), lead = h.lead();
+    lead.setState(YOUTUBE_STATE.BUFFERING);
+    c.tick();
+    assert.equal(lead.rate, 1.5, "The opening request includes the leg speed.");
+    lead.finishPlay();
+    c.tick();
+    const step = ms => {
+      h.clock += ms;
+      h.snapshot.center.time += ms / 1000;
+      for (const side of [tail, lead]) {
+        if (side.state === YOUTUBE_STATE.PLAYING) side.setTime(side.time + ms * side.rate / 1000);
+      }
+      c.tick();
+    };
+    const turn = action === "turn";
+    // With a 2–10 s offset and 0.5× differential, the turn falls at 16 s.
+    for (let i = 0; i < (turn ? 156 : 12); i++) step(100);
+    lead.setState(YOUTUBE_STATE.BUFFERING);
+    step(150);
+    lead.finishPlay();
+    c.tick();
+    assert.equal(lead.rate, 2);
+    const from = lead.commands.length;
+    lead.setState(YOUTUBE_STATE.BUFFERING);
+    step(100);
+    if (action === "freeze" || action === "resume") c.freeze();
+    if (action === "resume") c.stretch();
+    step(turn ? 200 : 100);
+    assert.equal(c.snapshot().span.available, false);
+    assert.equal(c.getStepSelection("lead"), null);
+    assert.deepEqual(lead.commands.slice(from), []);
+    assert.equal(tail.rate, action === "freeze" ? 1 : turn ? 1.5 : 0.5);
+    lead.finishPlay();
+    c.tick();
+    for (let i = 0; i < 20; i++) step(100);
+    assert.equal(c.cycle().frozen, action === "freeze");
+    assert.equal(lead.rate, action === "freeze" ? 1 : turn ? 0.5 : 1.5);
+    assert.equal(c.getStepSelection("lead")?.address, lead.time);
+    assert.equal(c.snapshot().span.available, true);
+    assert.ok(lead.commands.slice(from).every(([name]) => name === "rate"));
+  } finally {
+    h.restore();
+  }
+}
+
+// A shared stall can begin in either order. Keep a buffering side's
+// request in flight. If it finishes first, hold it until Center resumes.
+for (const frozen of [false, true]) {
+  const h = makeHarness();
+  try {
+    const { PLAYING, BUFFERING, PAUSED } = YOUTUBE_STATE;
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = PLAYING;
+    h.controller.tick();
+    if (frozen) h.controller.freeze();
+    const tail = h.tail(), lead = h.lead();
+    const t = tail.commands.length, l = lead.commands.length;
+    tail.setState(BUFFERING);
+    h.snapshot.center.state = BUFFERING;
+    lead.setState(BUFFERING);
+    h.controller.tick();
+    h.clock += 750;
+    h.controller.tick();
+    assert.equal(h.controller.snapshot().span.available, false);
+    assert.deepEqual(tail.commands.slice(t), []);
+    assert.deepEqual(lead.commands.slice(l), []);
+    lead.finishPlay();
+    assert.equal(lead.state, PAUSED);
+    h.controller.tick();
+    assert.deepEqual(lead.commands.slice(l), [["pause"]]);
+    h.snapshot.center.state = PLAYING;
+    h.controller.tick();
+    assert.equal(lead.state, PLAYING);
+    assert.equal(tail.state, BUFFERING);
+    tail.finishPlay();
+    h.controller.tick();
+    assert.deepEqual(tail.commands.slice(t), []);
+    assert.equal(h.controller.snapshot().span.available, true);
+    assert.equal(h.controller.cycle().frozen, frozen);
+  } finally {
+    h.restore();
+  }
+}
+
+// A stall can cover an entire turn with no intervening poll. The last
+// fraction of motion up to its onset counts. Time between samples of a
+// stopped Center never counts, even at a different Center rate.
+for (const rate of [0.5, 1, 1.5]) {
+  const h = makeHarness();
+  try {
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.snapshot.center.rate = rate;
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    const sample = (ms, elapsed, offset, state, leadDelay = 0) => {
+      h.clock = ms;
+      const center = 50 + rate * elapsed / 1000;
+      h.snapshot.center.time = center;
+      h.snapshot.center.state = state;
+      h.tail().setTime(center - offset);
+      h.lead().setTime(center + offset - leadDelay);
+      h.controller.tick();
+      for (const side of Object.values(h.controller.cycle().sides)) {
+        assert.ok(Math.abs(side.offset - offset) < 1e-9,
+          `After ${elapsed} running ms at ${rate}×, expected ${offset}, got ${side.offset}.`);
+      }
+    };
+    const { PLAYING, BUFFERING } = YOUTUBE_STATE;
+    sample(0, 0, 0.25, PLAYING);
+    for (let ms = 1000; ms <= 8000; ms += 1000) {
+      sample(ms, ms, 0.25 + ms / 4000, PLAYING);
+    }
+    sample(8900, 8900, 2.475, PLAYING);
+    sample(8980, 8980, 2.495, BUFFERING);
+    sample(28317, 8980, 2.495, PLAYING);
+    sample(28337, 9000, 2.5, PLAYING);
+    assert.equal(h.tail().rate, rate + 0.25);
+    sample(28397, 9060, 2.485, BUFFERING);
+    sample(28497, 9060, 2.485, BUFFERING);
+    const before = h.lead().commands.length;
+    sample(28549, 9060, 2.485, PLAYING, 0.1);
+    assert.equal(h.lead().rate, rate, "Let a late Lead recover the missing tenth while closing.");
+    sample(28949, 9460, 2.385, PLAYING);
+    assert.equal(h.lead().rate, rate - 0.25);
+    assert.ok(!h.lead().commands.slice(before).some(([key]) => key === "place"));
+  } finally {
+    h.restore();
+  }
+}
+
+// A delayed rate acknowledgement can leave a side late without a BUFFERING
+// event. Recover by changing the rate, then return to the same outward leg.
+{
+  const h = makeHarness();
+  try {
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    const before = h.lead().commands.length;
+    h.clock = 1000;
+    h.snapshot.center.time = 51;
+    h.tail().setTime(48.5);
+    h.lead().setTime(53.1);
+    h.controller.tick();
+    assert.equal(h.lead().rate, 2);
+    assert.equal(h.controller.getStepSelection("lead"), null);
+    h.clock = 1800;
+    h.snapshot.center.time = 51.8;
+    h.tail().setTime(48.9);
+    h.lead().setTime(54.7);
+    h.controller.tick();
+    assert.equal(h.lead().rate, 1.5);
+    assert.equal(h.controller.getStepSelection("lead").address, 54.7);
+    assert.deepEqual(h.lead().commands.slice(before), [["rate", 2], ["rate", 1.5]]);
+  } finally {
+    h.restore();
+  }
+}
+
+// Freeze and Stretch can both arrive before the player acknowledges
+// the first rate request. The second command must supersede the first
+// even though the current reading already matches the final wish.
+{
+  const h = makeHarness();
+  try {
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    const side = h.lead();
+    const rate = side.rate;
+    const apply = side.setRate;
+    const pending = [];
+    side.setRate = value => pending.push(value);
+    h.controller.freeze();
+    h.controller.stretch();
+    h.controller.tick();
+    assert.deepEqual(pending, [1, rate]);
+    for (const value of pending) apply(value);
+    h.controller.tick();
+    assert.equal(side.rate, rate);
+    assert.deepEqual(pending, [1, rate], "Identical polls do not repeat either command.");
+  } finally {
+    h.restore();
+  }
+}
+
+// A real seek can incur the same buffering cost as the one it corrects.
+// Each decoder owns its own clock. Only PLAYING advances it.
+// Keep the fast case strict. A repeatedly late decoder gets time to
+// converge, but has to rejoin the same leg without chasing it forever.
+for (const [rate, delay, settled] of [
+  [0.5, 400, 2000], [1, 400, 2000], [1.5, 400, 2000],
+  [1.5, 1800, 9000], [1.5, 3000, 16_000]
+]) {
+  const h = makeHarness();
+  try {
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.snapshot.center.rate = rate;
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    let corrections = 0;
+    const players = [h.tail(), h.lead()];
+    for (const player of players) {
+      const place = player.place;
+      player.setState(YOUTUBE_STATE.BUFFERING);
+      player.readyAt = delay;
+      player.place = address => {
+        corrections += 1;
+        place(address);
+        player.setState(YOUTUBE_STATE.BUFFERING);
+        player.readyAt = h.clock + delay;
+      };
+    }
+    for (h.clock = 100; h.clock <= 18_000; h.clock += 100) {
+      const center = h.snapshot.center.time += rate / 10;
+      for (const player of players) {
+        if (player.state === YOUTUBE_STATE.PLAYING) player.setTime(player.time + player.rate / 10);
+        if (player.readyAt === h.clock) player.finishPlay();
+      }
+      h.controller.tick();
+      if (h.clock < delay) assert.equal(h.controller.snapshot().span.available, false);
+      for (const [role, player] of [["tail", h.tail()], ["lead", h.lead()]]) {
+        const step = h.controller.getStepSelection(role);
+        if (h.clock < settled && !step) continue;
+        assert.equal(player.state, YOUTUBE_STATE.PLAYING);
+        assert.equal(step?.address, player.time, `${role} at ${h.clock} ms after ${delay} ms seeks`);
+        assert.ok(role === "tail" ? player.time < center : player.time > center);
+      }
+    }
+    assert.ok(corrections <= (delay <= 400 ? 2 : 4),
+      "A delayed placement must converge without chasing Center.");
+  } finally {
+    h.restore();
+  }
+}
+
+{
+  const h = makeHarness();
+  try {
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    h.controller.freeze();
+    h.clock = 100;
+    h.snapshot.center.time = 50.1;
+    h.tail().setTime(48.04);
+    h.lead().setTime(52.17);
+    h.controller.tick();
+    const window = h.controller.snapshot().span;
+    assert.ok(window.available && window.frozen);
+    assert.equal(window.start, h.controller.getStepSelection("tail").address);
+    assert.equal(window.end, h.controller.getStepSelection("lead").address);
+    assert.equal(window.start, 48.04);
+    assert.equal(window.end, 52.17);
+    h.snapshot.center.time += 0.02;
+    h.tail().setTime(48.06);
+    h.lead().setTime(52.19);
+    assert.deepEqual(h.controller.frozenWindow(), { start: 48.06, center: h.snapshot.center.time, end: 52.19 },
+      "Retain samples all three clocks on activation.");
+    h.snapshot.center.state = YOUTUBE_STATE.BUFFERING;
+    assert.equal(h.controller.frozenWindow(), null, "Unconfirmed Center invalidates both sides.");
+    assert.equal(h.controller.getStepSelection("tail"), null);
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    const held = h.controller.cycle();
+    h.lead().setState(YOUTUBE_STATE.BUFFERING);
+    assert.equal(h.controller.frozenWindow(), null, "Do not save a stale Window between ticks.");
+    assert.equal(h.controller.snapshot().span.available, false, "Withdraw the Window on the same event.");
+    h.lead().finishPlay();
+    const returned = h.controller.snapshot().span;
+    assert.ok(returned.available && returned.frozen, "The two pictures are usable again before a poll.");
+    assert.equal(returned.start, 48.06);
+    assert.equal(returned.end, 52.19);
+    assert.deepEqual(h.controller.cycle(), held, "Restoring availability cannot drive the Cycle.");
+    const placements = () => [h.tail(), h.lead()].flatMap(p =>
+      p.commands.filter(([key]) => ["place", "play", "pause"].includes(key)));
+    const before = placements();
+    h.controller.stretch();
+    assert.deepEqual(placements(), before, "Resume a moving Window by rate alone.");
+    h.lead().setTime(58);
+    h.lead().setState(YOUTUBE_STATE.BUFFERING);
+    h.controller.tick();
+    const offset = h.controller.cycle().sides.lead.offset;
+    h.controller.freeze();
+    assert.equal(h.controller.cycle().sides.lead.offset, offset,
+      "Freeze cannot acquire a stale decoder address during buffering.");
+    assert.equal(h.controller.snapshot().span.available, false);
+    assert.equal(h.controller.getStepSelection("lead"), null);
+  } finally {
+    h.restore();
+  }
+}
+
+// A side that finishes just before the closing edge must keep its last
+// picture. In particular, a pause at End must not re-seek an ended video.
+for (const state of [YOUTUBE_STATE.PAUSED, YOUTUBE_STATE.ENDED]) {
+  const h = makeHarness();
+  try {
+    h.snapshot.range = { start: 40, end: 53 };
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    h.lead().setTime(53);
+    h.lead().setState(state);
+    const before = h.lead().commands.length;
+    for (h.clock = state === YOUTUBE_STATE.ENDED ? 1700 : 2000; h.clock <= 3000; h.clock += 100) {
+      h.snapshot.center.time = 50 + h.clock / 1000;
+      h.controller.tick();
+    }
+    h.controller.pause({ center: 53 });
+    assert.ok(h.lead().commands.slice(before).every(([key]) => key === "rate"),
+      "An ended Lead stays still while Center catches up.");
+  } finally {
+    h.restore();
+  }
+}
+
+// The closing edge is both a Focus boundary and, for a full Range, the
+// point where a raw player would rewind if given another Play.
+for (const state of [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.ENDED]) {
+  const h = makeHarness();
+  try {
+    h.snapshot.range = { start: 40, end: 53 };
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    h.clock = 2400;
+    h.snapshot.center.time = 52.4;
+    h.tail().setTime(51.8);
+    h.lead().setTime(53);
+    h.lead().setState(state);
+    const before = h.lead().commands.length;
+    h.controller.tick();
+    assert.notEqual(h.lead().state, YOUTUBE_STATE.PLAYING);
+    assert.equal(h.controller.getStepSelection("lead").address, 53);
+    assert.equal(h.tail().rate, 2);
+    assert.equal(h.elements.get("lead-offset-label").textContent, "Paused");
+    assert.equal(h.elements.get("panorama-rate-state").textContent, "Tail 2× · Center 1×");
+    h.clock += 100;
+    h.snapshot.center.time += 0.1;
+    h.tail().setTime(h.tail().time + h.tail().rate / 10);
+    h.controller.tick();
+    assert.equal(h.controller.getStepSelection("tail").address, 52);
+    assert.ok(!h.lead().commands.slice(before).some(([key]) => key === "play"));
+  } finally {
+    h.restore();
+  }
+}
+
+// Removing a participant is not a phase change. Bring it back into an
+// already moving or frozen relation without re-placing the surviving side.
+{
+  const h = makeHarness();
+  try {
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.snapshot.center.time = 52;
+    h.clock = 2000;
+    h.controller.tick();
+    for (const frozen of [false, true]) {
+      if (frozen) h.controller.freeze();
+      const commands = h.tail().commands.length;
+      h.elements.get("lead-collapse").click();
+      assert.doesNotMatch(h.elements.get("panorama-rate-state").textContent, /Lead/);
+      h.elements.get("lead-restore").click();
+      assert.equal(h.controller.cycle().frozen, frozen);
+      assert.equal(h.tail().commands.length, commands, "Tail never left.");
+      assert.deepEqual([h.tail().time, h.lead().time], [49, 55]);
+    }
+    h.elements.get("panorama-toggle").click();
+    h.elements.get("panorama-toggle").click();
+    assert.equal(h.controller.cycle().frozen, false);
+    assert.deepEqual([h.tail().time, h.lead().time], [50, 54],
+      "Returning from Center alone refolds about the Cursor, not the Playback departure.");
+  } finally {
+    h.restore();
+  }
+}
+
+// Resolve a wider preference as one pair at the confirmed Center rate.
+// When the ladder narrows, both sides and the clock must narrow together.
+{
+  const h = makeHarness();
+  try {
+    h.snapshot = {
+      ...h.snapshot,
+      panoramaCycle: { inner: 0.25, outer: 2.5, rate: 0.75 },
+      transportKind: "playback",
+      center: { ...h.snapshot.center, rate: 0.5, state: YOUTUBE_STATE.PLAYING }
+    };
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.controller.tick();
+    assert.deepEqual([h.tail().rate, h.lead().rate], [0.25, 0.75]);
+    h.clock += 1000;
+    h.controller.tick();
+    assert.equal(h.controller.cycle().sides.lead.offset, 0.5);
+    assert.equal(h.controller.cycle().configured.rate, 0.75);
+    h.snapshot = { ...h.snapshot, center: { ...h.snapshot.center, rate: 1 } };
+    h.controller.tick();
+    assert.deepEqual([h.tail().rate, h.lead().rate], [0.25, 1.75]);
+    assert.equal(h.controller.cycle().sides.lead.offset, 0.5);
+    h.clock += 1000;
+    h.controller.tick();
+    assert.equal(h.controller.cycle().sides.lead.offset, 1.25);
+    h.tail().setRates([0.5, 0.75, 1, 1.25, 1.5]);
+    h.controller.tick();
+    assert.deepEqual([h.tail().rate, h.lead().rate], [0.5, 1.5]);
+    h.controller.resumeAt({ center: 30 });
+    assert.deepEqual([h.tail().time, h.lead().time], [29.75, 30.25],
+      "A discontinuity places the fresh inner pair immediately, before the next tick.");
+  } finally {
+    h.restore();
+  }
+}
+
+// The same rate step stays symmetric about the actual Center.
 {
   const h = makeHarness({ rates: [0.5, 1, 1.5, 2, 3] });
   try {
@@ -425,6 +1021,19 @@ function makeHarness({
     assert.equal(h.elements.get("panorama-both-toggle").disabled, true,
       "A Panorama Frame makes the combined Stretch/Freeze control non-actionable.");
 
+    const parked = [h.tail(), h.lead()].map(side => side.commands.length);
+    for (let i = 0; i < 12; i++) h.controller.tick();
+    assert.deepEqual([h.tail(), h.lead()].map(side => side.commands.length), parked,
+      "A stable Frame issues no media commands while the reader thinks.");
+    h.snapshot = {
+      ...h.snapshot,
+      panoramaFrame: { ...h.snapshot.panoramaFrame, start: 35.05, end: 71.95 }
+    };
+    h.controller.tick();
+    assert.equal(h.tail().time, 35.05, "A deliberate near-frame placement survives decoder tolerance.");
+    assert.equal(h.lead().time, 71.95);
+    assert.equal(h.controller.getStepSelection("tail").address, h.tail().time);
+
     h.snapshot = {
       ...h.snapshot,
       panoramaFrame: {
@@ -565,6 +1174,62 @@ function makeHarness({
   }
 }
 
+// An in-flight load has one owner, even if the reader keeps moving
+// faster than the iframe. Late callbacks cannot own a different video.
+{
+  const h = makeHarness({ deferredChapter: true });
+  try {
+    h.controller.tick();
+    const first = h.snapshot.videoId;
+    const tail = h.tail();
+    const cues = () => tail.commands.filter(([key]) => key === "prepareVideo");
+    for (let i = 1; i <= 5; i++) {
+      h.clock += 100;
+      h.snapshot.current = 50 + i * 2;
+      h.controller.translateToCurrent(h.snapshot.current);
+      h.controller.tick();
+    }
+    assert.equal(cues().length, 1);
+    assert.ok(!tail.commands.some(([key]) => key === "place" || key === "play"));
+    tail.finishChapter();
+    assert.equal(tail.time, 50);
+    h.controller.resetSources();
+    h.snapshot = { ...h.snapshot, current: 35, videoId: "replacement" };
+    h.controller.tick();
+    assert.equal(cues().length, 2);
+    const commands = tail.commands.length;
+    tail.setVideoId(first);
+    tail.finishChapter();
+    tail.fail();
+    tail.block();
+    tail.finishPlay();
+    assert.deepEqual(tail.commands.slice(commands), [["pause"]]);
+    const stale = h.controller.snapshot().tailRuntime;
+    assert.equal(stale.error || stale.sourceReady || stale.blocked, false);
+    assert.equal(h.controller.activationState().ready, false);
+    assert.equal(h.controller.getStepSelection("tail"), null);
+
+    h.clock += 6000;
+    h.controller.tick();
+    assert.equal(h.controller.activationState().ready, true,
+      "An unresponsive side cannot keep the Center Play button disabled.");
+    assert.equal(h.controller.activationState().available.tail, false);
+    assert.equal(h.controller.getStepSelection("tail"), null);
+    assert.equal(cues().length, 2, "Waiting never restarts the decoder.");
+    tail.setVideoId(h.snapshot.videoId);
+    tail.finishChapter();
+    h.lead().finishChapter();
+    assert.equal(h.controller.activationState().ready, true);
+    assert.equal(tail.time, 25);
+    assert.equal(h.controller.getStepSelection("tail").address, 25);
+    const settled = tail.commands.length;
+    tail.finishChapter();
+    assert.equal(tail.commands.length, settled, "Duplicate CUED cannot replay a settled Frame.");
+  } finally {
+    h.restore();
+  }
+}
+
 {
   const h = makeHarness({ delayedPlay: true });
   try {
@@ -572,6 +1237,7 @@ function makeHarness({
     h.controller.playFromGesture({ center: 50 });
     h.controller.resetSources();
     h.tail().finishPlay();
+    assert.equal(h.controller.snapshot().tailRuntime.sourceReady, false);
     assert.equal(
       h.tail().state,
       YOUTUBE_STATE.PAUSED,
@@ -729,16 +1395,16 @@ function makeHarness({
   try {
     h.controller.tick();
     assert.equal(h.controller.activationState().ready, false, "Center Play must wait until visible side sources are cued.");
-    const tailChapterCount = h.tail().commands.filter(command => command[0] === "chapter").length;
-    const leadChapterCount = h.lead().commands.filter(command => command[0] === "chapter").length;
+    const tailLoadCount = h.tail().commands.filter(command => command[0] === "prepareVideo").length;
+    const leadLoadCount = h.lead().commands.filter(command => command[0] === "prepareVideo").length;
     h.tail().finishChapter();
     h.lead().finishChapter();
     assert.equal(h.controller.activationState().ready, true);
 
     const started = h.controller.playFromGesture({ center: 50 });
     assert.deepEqual(started, { tail: true, lead: true });
-    assert.equal(h.tail().commands.filter(command => command[0] === "chapter").length, tailChapterCount, "Trusted Play must not re-chapter Tail.");
-    assert.equal(h.lead().commands.filter(command => command[0] === "chapter").length, leadChapterCount, "Trusted Play must not re-chapter Lead.");
+    assert.equal(h.tail().commands.filter(command => command[0] === "prepareVideo").length, tailLoadCount, "Trusted Play must not reload Tail.");
+    assert.equal(h.lead().commands.filter(command => command[0] === "prepareVideo").length, leadLoadCount, "Trusted Play must not reload Lead.");
     assert.deepEqual(h.tail().commands.slice(-2), [["place", 48], ["play"]]);
     assert.deepEqual(h.lead().commands.slice(-2), [["place", 52], ["play"]]);
 
@@ -748,6 +1414,13 @@ function makeHarness({
       center: { ...h.snapshot.center, time: 50.5, state: YOUTUBE_STATE.PLAYING }
     };
     h.controller.tick();
+    for (let i = 0; i < 4; i++) {
+      h.clock += 100;
+      h.controller.tick();
+    }
+    assert.equal(h.tail().commands.filter(([key]) => key === "play").length, 1,
+      "Await confirmation before repeating a pending playback command.");
+    assert.equal(h.controller.getStepSelection("lead"), null);
     assert.equal(h.controller.snapshot().tailMode, PANORAMA_SIDE_MODE.STRETCHING, "Temporary 1× availability must not collapse Tail before playback confirms rates.");
     assert.equal(h.controller.snapshot().leadMode, PANORAMA_SIDE_MODE.STRETCHING, "Temporary 1× availability must not collapse Lead before playback confirms rates.");
 

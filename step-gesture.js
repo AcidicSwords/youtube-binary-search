@@ -55,18 +55,19 @@ export function createStepGestureController({
   }
 
   function scheduleRepeat(token, delay) {
-    clearTimer(token);
     token.timer = schedule(() => {
       if (active !== token) return;
+      // Count from one onset to the next. Resolving, moving and drawing
+      // a dense Guide must not add their cost to every repeat interval.
+      scheduleRepeat(token, timing.repeatMs);
       const selection = resolve(token);
       const moved = selection ? perform(selection, { repeated: true }) !== false : false;
       if (!moved) {
-        token.timer = null;
+        clearTimer(token);
         return;
       }
       token.repeats += 1;
       token.lastSelection = selection;
-      scheduleRepeat(token, timing.repeatMs);
     }, delay);
   }
 
@@ -94,10 +95,12 @@ export function createStepGestureController({
     return true;
   }
 
-  function begin(id, resolveStep) {
+  function begin(id, resolveStep, held = false) {
     if (!id || typeof resolveStep !== "function") return false;
     if (active?.id === id) return false;
-    if (active) end(active.id, { observe: false, effect: false });
+    // Rolling onto the next key replaces the repeat timer. Keep the
+    // transaction open just as if release came a millisecond earlier.
+    if (active) end(active.id, { observe: false, effect: false, defer: true });
 
     const token = {
       id,
@@ -111,8 +114,11 @@ export function createStepGestureController({
 
     // Do not publish the token until the initial Step succeeds. The Step path
     // may settle another action, which is allowed to cancel an older gesture.
-    const moved = perform(selection, { repeated: false }) !== false;
-    if (!moved) return false;
+    scheduleRepeat(token, held ? timing.repeatMs : timing.initialDelayMs);
+    if (perform(selection, { repeated: false }) === false) {
+      clearTimer(token);
+      return false;
+    }
 
     token.lastSelection = selection;
     active = token;
@@ -122,7 +128,6 @@ export function createStepGestureController({
       selection,
       repeats: 0
     });
-    scheduleRepeat(token, timing.initialDelayMs);
     return true;
   }
 
@@ -147,6 +152,37 @@ export function createStepGestureController({
   };
 }
 
+// Repeating controls can also be the starting point of a swipe. A touch
+// earns its first action on release or on a stationary hold, whichever is
+// earlier. Capture the release before the normal bubbling end listener.
+export function beginPress(event, start) {
+  if (event.isPrimary === false) return;
+  event.preventDefault?.();
+  if (event.pointerType !== "touch") return start();
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal, capture: true };
+  const timer = setTimeout(() => activate(true), DEFAULT_STEP_GESTURE_TIMING.initialDelayMs);
+  function cancel() {
+    clearTimeout(timer);
+    listeners.abort();
+  }
+  function activate(held = false) {
+    cancel();
+    start(held);
+  }
+  document.addEventListener("pointerup", up => {
+    if (up.pointerId === event.pointerId) activate();
+  }, options);
+  document.addEventListener("pointermove", move => {
+    if (move.pointerId === event.pointerId
+      && Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) > 8) cancel();
+  }, options);
+  document.addEventListener("pointercancel", cancel, options);
+  document.addEventListener("keydown", cancel, options);
+  document.addEventListener("visibilitychange", cancel, options);
+  window.addEventListener("blur", cancel, options);
+}
+
 export function bindStepPress(element, {
   id,
   controller,
@@ -160,8 +196,7 @@ export function bindStepPress(element, {
 
   let pointerId = null;
   let keyboardKey = null;
-  let suppressPointerClickUntil = 0;
-  let suppressKeyboardClickUntil = 0;
+  let suppressPointerClick = false;
   const eventRoot = element.ownerDocument || globalThis.document;
 
   const unavailable = () => Boolean(
@@ -180,7 +215,6 @@ export function bindStepPress(element, {
     ) return false;
     const releasedPointer = pointerId;
     pointerId = null;
-    suppressPointerClickUntil = Date.now() + 600;
     controller.end(id, { observe, defer: observe });
     element.classList?.remove?.("is-step-held");
     if (element.hasPointerCapture?.(releasedPointer)) {
@@ -191,16 +225,15 @@ export function bindStepPress(element, {
 
   const onPointerDown = event => {
     if (event.button !== undefined && event.button !== 0) return;
+    // A press owns its trailing physical click even if it hit a boundary
+    // or traversed a single Pin. Keyboard and assistive clicks stay free.
+    suppressPointerClick = true;
     if (unavailable()) return;
-    const started = controller.begin(id, () => resolveStep(event));
-    if (!started) {
-      // A stale enabled presentation can lose its movement at the exact Range
-      // boundary. Suppress the synthesized click so one press never retries the
-      // same null Step through a second event path.
-      suppressPointerClickUntil = Date.now() + 600;
-      return;
-    }
-    event.preventDefault?.();
+    beginPress(event, held => press(event, held));
+  };
+  const press = (event, held) => {
+    if (element.isConnected === false || unavailable()) return;
+    if (!controller.begin(id, () => resolveStep(event), held)) return;
     pointerId = Number.isFinite(event.pointerId) ? event.pointerId : 1;
     element.focus?.({ preventScroll: true });
     try {
@@ -217,11 +250,8 @@ export function bindStepPress(element, {
     if (pointerId !== null) finishPointer(event, false);
   };
   const onClick = event => {
-    const pointerClick = Number(event.detail) > 0;
-    const suppress = pointerClick
-      ? Date.now() <= suppressPointerClickUntil
-      : Date.now() <= suppressKeyboardClickUntil;
-    if (suppress) {
+    if (suppressPointerClick && Number(event.detail) > 0) {
+      suppressPointerClick = false;
       event.preventDefault?.();
       return;
     }
@@ -230,11 +260,12 @@ export function bindStepPress(element, {
     if (selection) tap?.(selection);
   };
   const onKeyDown = event => {
-    if (!keyboardActivation || event.key !== "Enter" || unavailable()) return;
+    if (!keyboardActivation || event.isComposing || event.ctrlKey || event.metaKey
+      || (event.key !== "Enter" && event.key !== " ")) return;
     event.preventDefault?.();
     event.stopPropagation?.();
     if (keyboardKey !== null && !controller.isActive(id)) keyboardKey = null;
-    if (event.repeat || keyboardKey !== null) return;
+    if (event.repeat || keyboardKey !== null || unavailable()) return;
     if (!controller.begin(id, () => resolveStep(event))) return;
     keyboardKey = event.key;
     element.classList?.add?.("is-step-held");
@@ -244,7 +275,6 @@ export function bindStepPress(element, {
     event.preventDefault?.();
     event.stopPropagation?.();
     keyboardKey = null;
-    suppressKeyboardClickUntil = Date.now() + 600;
     controller.end(id, { observe: true, defer: true });
     element.classList?.remove?.("is-step-held");
   };

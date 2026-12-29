@@ -51,6 +51,9 @@ R  Release            T  Retain          F  Focus / Unfocus
 - Keyboard, matrix button, Guide, Timeline, and direct-manipulation routes
   converge on one consequence.
 - Matrix Shift, physical Shift, Extend Span, and Carry retain separate ownership.
+- Reversing a held Step by rolling to the opposite key settles once on release.
+- An edited Active Span and a previously acquired Section keep independent
+  roles for Focus and Relax Weights.
 
 Proof basis: `operator-grammar-tests.mjs`, `operator-coherence-tests.mjs`,
 `route-correspondence-tests.mjs`, `interaction-smoke.mjs`,
@@ -61,7 +64,9 @@ Proof basis: `operator-grammar-tests.mjs`, `operator-coherence-tests.mjs`,
 - Every Section Weighting is positive and every overlap composes
   multiplicatively.
 - Source↔Timeline conversion closes across every composed segment.
-- Focus changes the viewport, never the mapping law.
+- A short overlap or gap keeps its own contribution, even below 0.04 s.
+- Step and Refine test the inverted source displacement against 0.04 s.
+- Focus installs Range and fits it to the viewport. The mapping law is unchanged.
 - Geometry, Weight Gradient, Source-Time Grid, hit testing, drag conversion,
   Step, Refine, Reach, spatial readouts, and Textured Playback consume the same
   Effective Projection.
@@ -96,7 +101,9 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 
 ### Playback, Context, and Panorama
 
-- Plain Space is fixed `1×` Panorama Playback.
+- Retrying a failed API connection preserves the latest load request.
+- Plain Space and the centered Play control start the same `1×` Panorama.
+  The control clears the picture during Playback.
 - Fixed Shift Playback remains Center-only, including a `1×` wish.
 - Textured Playback requests a rate from Effective Weight and retains Panorama
   only with a complete symmetric side-rate triplet.
@@ -104,11 +111,39 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
   Panorama returns when compatibility returns.
 - Requested and actual rates remain distinct; adapter events own actual rate.
 - Retry and proper-Range wrap preserve active observation and rate policy.
+  The first watched passage begins at the actual departure. Later laps
+  begin at Range Start.
+- A paused native seek followed immediately by Play or an operator has one
+  ordered settlement. The next command reads the displayed Address.
+- Waiting at a preceding keyframe creates no Native Go. An early Pause
+  cancels a late Play. A delayed wrap never recounts the preceding lap.
+  Play, Go and Play again. Duplicating the first Pause callback must leave
+  the second pass running. A later native Pause must still settle it once.
+- A late Play while paused leaves a held Ghost provisional. A native start
+  can be confirmed after its event. A lost notification during a requested
+  Play, Pause, cancellation or Ripple still permits confirmation from a
+  matching clock. Delayed End and Buffering notifications
+  can neither repeat a crossing nor suppress the next one.
 - Context derives one independently clipped Window and changes no semantic state.
+  A missed entry stops after one retry. Only reaching End after entry
+  can complete Ripple.
 - Panorama Frame and Cycle remain separate; Freeze/Stretch preserve the attained
   relation and do not change Session state.
 - New-user defaults are `0.25–2.5 s` and `0.75× | 1× | 1.25×`; wider settings
   and saved values remain valid.
+- At a change of rate or bounds, the elapsed leg uses its previous speed
+  and bounds. A blocked or stale side cannot own Step or delay Center indefinitely.
+- If a paused Frame already shows the two Inner Offsets, start both sides
+  without another seek. Require placement for a 20 ms difference, an
+  unconfirmed source, a cue or an outstanding move to a different Address.
+- Confirm that one normal poll uses the same Center sample for both offsets,
+  Cursor and Retain. A fresh activation rechecks the available pictures.
+- Interrupt a side twice, the second time during correction. Leave its
+  rate alone during the second wait. Turn, Freeze or resume while it
+  waits. Restore its Step only with a fresh picture on the correct side.
+- Compare a Window straddling a `4×` boundary at equal Source-Time offsets.
+  Relax and Restore change the width ratio from 4 to 1 and back. Freeze
+  controls Retain eligibility. Losing an edge cancels eligibility.
 - Native YouTube controls remain pointer- and keyboard-accessible.
 
 Proof basis: `transport-tests.mjs`, `youtube-tests.mjs`,
@@ -159,6 +194,31 @@ Proof basis: `traversal-trace-tests.mjs`,
 - Valid actions are not hidden by stale selection or focus state.
 - Fine and coarse hit regions correspond to what is drawn.
 - Reader hotkeys resume after iframe interaction without a Timeline click.
+  Click Lead, then press `Space` to observe. Tab to Lead and press `Space`
+  to Step. The two routes differ only in who holds keyboard focus.
+- Hover Lead during Freeze and press `X` twice. The preview must track the
+  right edge of the Window on both maps. If Lead buffers, its prediction
+  disappears. An informative Refine picture offers no Step. Switch focus
+  directly from Lead to Tail. Its marker must arrive on the first paint.
+- Hold a pointer over bare ground. Relax, Restore, Focus and Unfocus.
+  The ruler must name the new Address under the same pixel. Click before
+  the grid settles. Check the arrival against that reading.
+- Drag a Range handle across Current. Cancel and verify the opening
+  picture. Repeat and release beyond the last move. Confirm one Undo
+  restores the opening Range and the next Timeline click works.
+- With an overlap pushing a wire's source midpoint to 20% of its width,
+  drag the dot, undo, then drag the nearby end. The first drag translates
+  the Section. The second moves the shared endpoint alone.
+- Turn Shift-wheel twice at a wire end. Even when the first turn reveals
+  bare ground, the second moves the same Pin. One Undo restores both ends.
+  Nudge a Pin past another Pin in Guide and repeat the key. The row changes
+  position and the next increment still reaches the original Pin.
+- Tab to a Pin and use `X` to bring it into a cluster. Press Space, then
+  use `X` again. Current must have reached that Pin and focus must follow it.
+  Carry a Pin to a second one in a cluster. If both now share a time and the
+  cluster changed position, its menu must still focus the one just chosen.
+- With keyboard focus on a short Section, restore a Weight that moves that
+  wire to a deeper lane. Its grip stays visible inside the scrolling band.
 - Dense Guide structure remains locally scrollable and does not push Panorama,
   Operators, or Timeline off the application surface.
 - Reduced motion preserves meaning without requiring animation.

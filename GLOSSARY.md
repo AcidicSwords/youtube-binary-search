@@ -60,7 +60,7 @@ This reader-facing glossary is derived from the normative naming authority in
 - **Release** — clear the Active Span and Timeline Selection without collateral
   mutation.
 - **Focus / Unfocus** — install a Section or Active Span as Range and viewport /
-  restore the containing Range.
+  restore the saved Range.
 - **Extend Span** — grow the Active Span to include a selected Guide object.
 - **Carry** — translate the Timeline Selection through the same Timeline-Space
   displacement as a compatible traversal, in the same transaction.

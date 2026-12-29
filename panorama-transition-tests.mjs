@@ -68,8 +68,8 @@ function makeHarness({ deferredChapter = false, reducedMotion = false } = {}) {
     const adapter = {
       commands,
       mute() {},
-      chapter(_videoId, address) {
-        commands.push(["chapter", address]);
+      prepareVideo(_videoId, address) {
+        commands.push(["prepareVideo", address]);
         time = address;
         if (!deferredChapter) {
           state = YOUTUBE_STATE.CUED;

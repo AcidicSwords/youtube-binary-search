@@ -48,7 +48,8 @@ const deployWorkflow = existsSync(new URL("./.github/workflows/deploy-pages.yml"
 
 // Release and repository boundary.
 check(pkg.name === "video-cartography", "The package keeps its canonical name.");
-check(pkg.version === "9.2.0", "The closure release is version 9.2.0.");
+check(docs["SPEC.md"].includes(`package release **${pkg.version}**`),
+  "The canonical specification names the package version.");
 check(lock.version === pkg.version && lock.packages?.[""]?.version === pkg.version,
   "package-lock root versions match package.json.");
 check(pkg.private === true && pkg.type === "module",
@@ -142,8 +143,11 @@ has(projection, /weightContributors[\s\S]*effectiveWeightAtSource[\s\S]*sourceTo
   "The projection publishes contributors, Weight, and both transforms.");
 has(app, /function timelineProjection\(\)[\s\S]*?weightRelaxation:\s*validWeightRelaxation\(\)/,
   "The composition root resolves Weight relaxation into projection construction.");
-has(view, /projection\.weightContributors[\s\S]*?weight-gradient[\s\S]*?source-time-grid/,
-  "Weight Gradient and Source-Time Grid consume projection contributors.");
+const topography = view.match(/function renderTemporalTopography\([\s\S]*?\n {2}\}/)?.[0] ?? "";
+has(topography, /projection\.weightContributors[\s\S]*?weight-gradient/,
+  "Weight Gradient reads effective contributors.");
+has(topography, /source-time-grid[\s\S]*?projection\.viewExtent[\s\S]*?projection\.sourceToFraction\(source\)/,
+  "Source-Time Grid places its samples through the visible projection.");
 lacks(app, /deformationBypass|toggleNormalize|state\.normalize\b/,
   "No parallel product-facing normalization state remains.");
 has(html, /id="weight-relaxation-toggle"[\s\S]*?Relax Weights/,
@@ -154,14 +158,14 @@ has(transport, /TEXTURED:\s*"textured"/,
   "Textured Playback has one rate-policy identity.");
 has(transport, /shiftPlayback === true && !textured[\s\S]*?CENTER_ONLY[\s\S]*?textured[\s\S]*?texturedRatePolicy/,
   "Fixed Shift is Center-only while Textured is distinct.");
-has(transport, /panoramaTriplet\(confirmedRate, offeredRates\) !== null/,
+has(transport, /supportsPanoramaRate\(confirmedRate, offeredRates\)/,
   "Textured Panorama eligibility uses the confirmed symmetric triplet.");
 has(transport, /actualRate/, "Transport stores confirmed actual-rate authority.");
 
 // Ghost and Ripple share existing owners and close their lifecycle exactly.
 lacks(app + trace, /ghostContinuation|continuationPosition|latestTracePositionAtAddress|tracePositionIsValid/,
   "No historical Ghost continuation machinery remains.");
-has(trace, /const historical = readablePositions[\s\S]*const positions = \[\.\.\.historical\.positions\][\s\S]*futureEntries[\s\S]*positions\.push/,
+has(trace, /function beginGhostRead[\s\S]*passagePositions\(unit, bounds[\s\S]*push\(run, identity\)[\s\S]*futureEntries[\s\S]*push\(\{ address \}, \{[\s\S]*streamKind: "future"[\s\S]*const positions = Object\.freeze/,
   "One frozen Ghost read combines past and future positions.");
 has(app, /function settleGhostGesture\([\s\S]*?recordTraversal\(gesture\.originModel, \{ cause: "ghost-traverse" \}\)/,
   "Historical Ghost settlement records ordinary chronology.");
@@ -172,7 +176,7 @@ has(prospects, /appendRippleProspects[\s\S]*availableTraversalProspects[\s\S]*co
 const beginRipple = app.match(/function beginRippleObservation\([^)]*\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
 lacks(beginRipple, /appendRippleProspects/,
   "Ripple acquisition cannot publish futures.");
-has(app, /options\.completeRipple === true[\s\S]*?ripple\.generation === loadGeneration[\s\S]*?appendRippleProspects/,
+has(app, /rippleObservation\?\.generation === loadGeneration[\s\S]*?rippleOwnsContext\(active\)[\s\S]*?ripple && options\.completeRipple === true[\s\S]*?appendRippleProspects/,
   "Only successful current-generation Context completion publishes Ripple futures.");
 lacks(html + styles + view, /ripple-address-marker|ripple-context-window-fill|traversal-prospect-marker|renderRippleProjection/,
   "Ripple introduces no dedicated Timeline object.");

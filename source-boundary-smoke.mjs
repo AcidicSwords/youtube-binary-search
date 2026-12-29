@@ -53,6 +53,13 @@ byId.get("context-duration").value = "0";
 byId.get("context-duration").dispatch("change");
 await flush();
 
+// Rejected input leaves the current reading intact. Unsubmitted titles
+// belong to that reading, just like pasted Chapters.
+const drafts = ["pin-label", "section-label", "chapter-source"];
+for (const id of drafts) byId.get(id).value = "Only on B";
+request("invalid");
+for (const id of drafts) assert.equal(byId.get(id).value, "Only on B");
+
 // A pending Nudge is settled against B, then its timer is disarmed before C is
 // installed. It cannot checkpoint or move the new Session later.
 dispatchDocument("keydown", { key: ".", code: "Period", target: bodyTarget });
@@ -62,6 +69,9 @@ await delay(520);
 await flush(2);
 await poll();
 assert.equal(currentText(), "Current 0:33");
+for (const id of drafts) assert.equal(byId.get(id).value, "", id + " crossed source identity.");
+assert.equal(byId.get("pin-shortcut").hidden, false);
+assert.equal(byId.get("section-shortcut").hidden, false);
 assert.equal(byId.get("return-action").disabled, true);
 
 // A live Step gesture is likewise settled in its source and discarded at the
@@ -218,5 +228,55 @@ assert.equal(currentText(), "Current 0:45");
 assert.equal(byId.get("timeline").children.length, timelineChildrenBeforeRipple);
 assert.equal(byId.get("cursor-marker").hidden, true,
   "Source replacement clears the old observation Cursor.");
+
+// After the new cue an old source can still report a clock, Pause, rate,
+// End or error. None may take over the new source or close the current pass.
+{
+  const c = center();
+  const source = c.videoId;
+  const play = byId.get("center-transport-surface");
+  const history = () => byId.get("return-action").dataset.depth;
+  const depth = history();
+  c.videoId = "AAAAAAAAAAA";
+  c.currentTime = 77;
+  c.state = 1;
+  c.emitState(1);
+  await flush();
+  await poll();
+  assert.equal(currentText(), "Current 0:45");
+  assert.equal(history(), depth);
+
+  c.videoId = source;
+  c.currentTime = 45;
+  c.state = 2;
+  play.click();
+  await flush();
+  c.currentTime = 46;
+  await poll();
+  assert.equal(byId.get("cursor-time").textContent, "0:46.00");
+  const status = byId.get("status").textContent;
+  c.videoId = "AAAAAAAAAAA";
+  c.currentTime = 100;
+  await poll();
+  c.state = 2;
+  c.emitState(2);
+  c.emitState(0);
+  c.emitRate(2);
+  c.events.onAutoplayBlocked({});
+  c.events.onError({ data: 100 });
+  await flush(4);
+  await poll();
+  assert.equal(currentText(), "Current 0:45");
+  assert.equal(byId.get("cursor-time").textContent, "0:46.00");
+  assert.equal(byId.get("status").textContent, status);
+  assert.equal(play["aria-label"], "Pause");
+  assert.equal(history(), depth);
+
+  // A command still has the last matching Cursor during the gap.
+  dispatchDocument("keydown", { key: "t", code: "KeyT", target: bodyTarget });
+  await flush();
+  assert.equal(currentText(), "Current 0:46");
+  assert.equal(byId.get("pins-list-count").textContent, "1");
+}
 
 console.log("Source boundary smoke passed: load generations reject stale identity, and Nudge, Step, Context, Playback, Ripple/prospects, Section/Current/Pin/Range drags, Guide identity and weight relaxation cannot cross sources.");

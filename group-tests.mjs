@@ -23,7 +23,6 @@ import {
   orderedPins,
   partitionGuidePins,
   normalizeGuide,
-  sanitizeGuide,
   validateGuide,
   sortedSections
 } from "./guide.js";
@@ -35,7 +34,6 @@ import {
   setGuideGroupState,
   deleteGuideGroup,
   goToGuidePin,
-  workFromExtent,
   saveExtentAsSection,
   setGuideSectionWeighting,
   undo
@@ -346,7 +344,7 @@ function build() {
 
 // --- Visible and hidden Pins form a complete disjoint Guide partition ------------
 {
-  const { guide, terrain } = build();
+  const { guide } = build();
   setGroupState(guide, DEFAULT_GROUP_ID, { visible: true });
   const partition = partitionGuidePins(guide);
   assert.equal(partition.visible.length, 2);
