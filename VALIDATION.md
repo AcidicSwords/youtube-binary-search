@@ -1,6 +1,6 @@
 # Video Cartography — Release Validation
 
-This document states the final proofs for version 9.2.0. A green test that
+This document states the final proofs for version 9.3.0. A green test that
 preserves obsolete behavior is a defect; authority flows from `CLOCKWORK.md`,
 `LEXICON.md`, and the operator grammar into implementation and tests.
 
@@ -45,13 +45,25 @@ R  Release            T  Retain          F  Focus / Unfocus
 ```
 
 - Rows and columns are equal within browser-layout tolerance.
+- With an empty Guide on a wide screen, loading a source opens Operators.
+  Retain a Pin. The matrix stays put. Reload with the saved Pin in a fresh
+  page and check that Guide opens. Explicit rail choices take precedence.
+- Hover Refine and hold Shift. Compare the two departures at the same
+  midpoint. Focus Reopen and check that the proposed ticks survive a poll.
+  Focus Switch End and check the opposite Address and restored scale.
+  Leaving restores the last status. Errors remain visible. No media commands
+  or history entries result from preview alone.
 - Plain `T` retains Current as a Pin even when an Active Span exists.
 - Shifted `T` retains a positive Active Span as a Section.
 - Duplicate retention selects the exact object without new state or history.
 - Keyboard, matrix button, Guide, Timeline, and direct-manipulation routes
   converge on one consequence.
 - Matrix Shift, physical Shift, Extend Span, and Carry retain separate ownership.
+- Arming the matrix changes five keycaps. Press plain `D` while the button
+  reads `⇧D` Next Pin. It still Steps and leaves the latch armed.
 - Reversing a held Step by rolling to the opposite key settles once on release.
+  Reverse during the 240 ms tap window. Compare the pending extent with the
+  final Active Span and confirm one Undo restores the origin.
 - An edited Active Span and a previously acquired Section keep independent
   roles for Focus and Relax Weights.
 
@@ -76,6 +88,9 @@ Proof basis: `operator-grammar-tests.mjs`, `operator-coherence-tests.mjs`,
 - Section-scoped relaxation removes only that contribution; Restore Weights is
   exact and creates no history.
 - Fixed Playback ignores Weight; Textured Playback reads Effective Weight.
+- Check a hidden `2×` contribution across a visible `0.75×` interval.
+  Reading Current must explain `1.5×`, with expansion throughout. Relax
+  and Restore without shifting the track or changing the saved Guide.
 
 Proof basis: `timeline-projection-tests.mjs`,
 `section-topography-tests.mjs`, `weighting-invariance-tests.mjs`,
@@ -90,14 +105,21 @@ Proof basis: `timeline-projection-tests.mjs`,
 - Show on Timeline and Use Weights remain independent.
 - At most one Group is shown; showing none is valid.
 - Pin identity, coincidence, Link, and Unlink remain distinct.
+- Unlink B’s Start at A’s End. With A selected, move B and verify that
+  A’s working end holds. Traverse the tied stop from both sides and
+  explicitly acquire one Pin before nudging.
 - Timeline and Guide dragging use the same Pin/Section movement kernels.
 - Invalid exact edits are refused without partial mutation.
 - Recovery quarantines damaged higher-priority evidence and never overwrites it
   when preservation fails.
+- Removing the original Group survives movement, Undo and Redo, and recovery.
+- Import validates the video and complete Guide before replacement. Previous
+  versions and concurrent edits remain recoverable from Files.
 
 Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 `group-coherence-tests.mjs`, `nudge-tests.mjs`,
-`guide-recovery-smoke.mjs`, `guide-composition-smoke.mjs`.
+`guide-recovery-smoke.mjs`, `guide-transfer-smoke.mjs`,
+`guide-composition-smoke.mjs`.
 
 ### Playback, Context, and Panorama
 
@@ -113,6 +135,8 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Retry and proper-Range wrap preserve active observation and rate policy.
   The first watched passage begins at the actual departure. Later laps
   begin at Range Start.
+- Watch 0–2 s, scrub to 72 s while playing, and stop at 74 s. With a 10 s
+  Step, Ghost goes back to 72, 2 and 0. Playback settles once.
 - A paused native seek followed immediately by Play or an operator has one
   ordered settlement. The next command reads the displayed Address.
 - Waiting at a preceding keyframe creates no Native Go. An early Pause
@@ -124,6 +148,12 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
   Play, Pause, cancellation or Ripple still permits confirmation from a
   matching clock. Delayed End and Buffering notifications
   can neither repeat a crossing nor suppress the next one.
+- Fresh preferences and a legacy zero start with Automatic Context off and
+  5 s available to Ripple. A saved positive duration keeps automatic
+  observation on unless explicitly switched off. Change Duration while off
+  and reload. Check that both the duration and Off survive.
+- Start a Ripple while off. Toggle Automatic Context twice. Check that the
+  same observation continues and that operator framing returns at settlement.
 - Context derives one independently clipped Window and changes no semantic state.
   A missed entry stops after one retry. Only reaching End after entry
   can complete Ripple.
@@ -144,6 +174,11 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Compare a Window straddling a `4×` boundary at equal Source-Time offsets.
   Relax and Restore change the width ratio from 4 to 1 and back. Freeze
   controls Retain eligibility. Losing an edge cancels eligibility.
+- Retain a frozen Window from the readout and from the Guide. Each saves
+  the pictured pair without a media command. Undo Playback keeps the
+  Section. Undo Retain removes it. A duplicate creates no checkpoint.
+- Center a 0.49 s Focus with Inner Offset 0.25 s. Both sides park and
+  still offer Step. Freeze becomes available as soon as one has room.
 - Native YouTube controls remain pointer- and keyboard-accessible.
 
 Proof basis: `transport-tests.mjs`, `youtube-tests.mjs`,
@@ -156,6 +191,9 @@ Proof basis: `transport-tests.mjs`, `youtube-tests.mjs`,
 - Every accepted Current-changing route records one appropriate occurrence;
   observation and world-only edits record none.
 - Ghost freezes `past LIFO ← Current → future LIFO` for one held gesture.
+  Hold `G`, move with Left and Right, then reverse with the wheel. Check that
+  each press reads one occurrence. Escape restores the Anchor. Releasing
+  `G` over a different Candidate accepts one movement.
 - Ghost scan and cancellation change no semantic state, history, Trace, or
   prospect identity.
 - Historical settlement appends ordinary Anchor-to-Candidate movement and the
@@ -222,10 +260,12 @@ Proof basis: `traversal-trace-tests.mjs`,
 - Dense Guide structure remains locally scrollable and does not push Panorama,
   Operators, or Timeline off the application surface.
 - Reduced motion preserves meaning without requiring animation.
+- When the track scrolls away, check that the compact marks follow the
+  projected positions while the deck remains reachable.
 
 Proof basis: `lexicon-audit.mjs`, `project-audit.mjs`,
 `browser-smoke.mjs`, `interaction-smoke.mjs`, `timeline-render-smoke.mjs`,
-`panorama-render-smoke.mjs`, `metadata-smoke.mjs`.
+`panorama-render-smoke.mjs`, `map-reading-smoke.mjs`, `metadata-smoke.mjs`.
 
 ## Ripple takeover basis
 

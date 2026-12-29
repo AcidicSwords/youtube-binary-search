@@ -13,6 +13,12 @@ import {
   snapshotModel,
   planGuideGroupDeletion,
   deleteGuideGroup,
+  goToGuideSection,
+  moveGuidePin,
+  moveGuideSection,
+  retainActiveSpanAsSection,
+  unlinkGuideSectionEndpoint,
+  workFromExtent,
   step,
   settleStepSequence,
   switchActiveEnd,
@@ -24,6 +30,38 @@ assert.deepEqual(
   { backward: 10, current: 20, forward: 30, level: 4 },
   "Session exposes canonical Neighborhood directions at its presentation boundary."
 );
+
+// A cut remains shared until Unlink. Afterwards, identical Addresses do
+// not let an edit on the right rewrite the working extent on the left.
+{
+  const guide = createGuide("known-edges");
+  const a = createSectionFromTimes(guide, 10, 20, { label: "Before" }).section;
+  const b = createSectionFromTimes(guide, 20, 30, { label: "After" }).section;
+  const session = createSession({ duration: 100, guide });
+  const left = goToGuideSection(session, a.id).session;
+  const split = unlinkGuideSectionEndpoint(left, b.id, "start");
+  const covered = workFromExtent(split.session, { start: 10, end: 20 });
+  assert.equal(covered.changed, false);
+  assert.equal(covered.session.model.activeSpan.sectionId, a.id);
+  const rightPin = split.value.section.startPinId;
+  assert.notEqual(rightPin, a.endPinId);
+  const edit = moveGuidePin(split.session, rightPin, 24, { exact: true });
+  assert.ok(edit.changed);
+  assert.equal(edit.session.model.activeSpan.end, 20);
+  assert.equal(moveGuideSection(split.session, b.id, 3).session.model.activeSpan.end, 20);
+  assert.equal(moveGuidePin(split.session, a.endPinId, 18).session.model.activeSpan.end, 18);
+  const right = goToGuideSection(undo(edit.session).session, b.id).session;
+  const retained = retainActiveSpanAsSection(right, "Copy from Guide");
+  assert.equal(retained.value.section.startPinId, rightPin);
+  const savedId = retained.value.section.id;
+  assert.equal(retained.session.model.activeSpan.sectionId, savedId);
+  const detached = unlinkGuideSectionEndpoint(retained.session, savedId, "end");
+  assert.equal(moveGuidePin(detached.session, detached.value.section.endPinId, 28).session.model.activeSpan.end, 28);
+  assert.equal(moveGuidePin(detached.session, b.endPinId, 27).session.model.activeSpan.end, 30);
+  const switched = switchActiveEnd(right).session;
+  assert.equal(moveGuidePin(switched, rightPin, 21).session.model.activeSpan.start, 21);
+  assert.equal(moveGuidePin(switched, a.endPinId, 18).session.model.activeSpan.start, 20);
+}
 
 function buildGroups() {
   const guide = createGuide("completion-groups");

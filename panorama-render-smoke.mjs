@@ -173,7 +173,7 @@ try {
   await page.keyboard.press("z");
   assert.equal(await current(), "0:00");
 
-  await page.keyboard.press("o");
+  assert.equal(await page.getAttribute("#operator-toggle", "aria-expanded"), "true");
   await page.focus("#refine-forward");
   assert.equal(await predictedPosition(), 50);
   await page.keyboard.press("Space");
@@ -303,11 +303,13 @@ try {
   assert.ok(await predictedPosition() > 50.5);
   await leadState(3);
   await page.waitForFunction(() => document.getElementById("save-section").disabled);
+  assert.ok(await page.isDisabled("#retain-panorama-window"));
   assert.equal(await predictedPosition(), null, "A buffering picture has no Step destination.");
   assert.equal(await page.inputValue("#section-source"), "panorama-span");
   assert.equal(await page.locator("#panorama-window-fill").isVisible(), false);
   await leadState(1);
   await page.waitForFunction(() => !document.getElementById("save-section").disabled);
+  assert.ok(await page.isEnabled("#retain-panorama-window"));
   assert.equal(await page.inputValue("#section-source"), "panorama-span");
   assert.equal(await page.locator("#panorama-window-fill").isVisible(), true);
   await page.locator("#guide-sections-panel summary").first().click();
@@ -381,8 +383,30 @@ try {
   await previewEdge(lead);
   await page.keyboard.press("x");
   await checkWindow(4, true);
+  const capture = page.getByRole("button", { name: "Retain Section · Panorama Window" });
+  const controls = () => page.locator(".center-panorama-controls > button").evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().toJSON()));
+  const before = await controls();
+  const players = () => page.evaluate(() => Object.values(window.__players)
+    .map(player => [player.state, player.rate, player.commands.length]));
+  const running = await players();
+  await capture.focus();
+  await page.keyboard.press("Space");
+  await checkWindow(4, true);
+  assert.deepEqual(await players(), running, "Retain from the readout leaves every player untouched.");
+  const retained = await (await page.waitForFunction(() => {
+    const guide = JSON.parse(localStorage.getItem("binary-youtube-reader:v9:warpview001"));
+    return guide?.sections.length === 2 && guide;
+  })).jsonValue();
+  const saved = retained.sections.find(section => section.provenance === "panorama-span");
+  const address = id => retained.pins.find(pin => pin.id === id).t;
+  assert.deepEqual([address(saved.startPinId), address(saved.endPinId)], [22.5, 27.5]);
+  await capture.click();
+  assert.match(await page.textContent("#status"), /already exists.*selected/);
+  assert.deepEqual(await controls(), before);
   await page.click("#panorama-both-toggle");
   await checkWindow(4, false);
+  assert.deepEqual(await controls(), before);
   await page.click("#tail-collapse");
   await page.waitForFunction(() => document.getElementById("panorama-window-fill").hidden);
 

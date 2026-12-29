@@ -58,6 +58,8 @@ const migratedPreferences = JSON.parse(
   env.localStorage.values.get("binary-youtube-reader:preferences:v1")
 );
 assert.equal(migratedPreferences.contextDuration, 7.25);
+assert.equal(migratedPreferences.automaticContext, true);
+assert.equal(byId.get("automatic-context").checked, true);
 assert.equal(migratedPreferences.nudgeDistance, 0.125);
 assert.equal("contextSeconds" in migratedPreferences, false, // lexicon-allow: legacy preference migration assertion
   "Preference writes contain only the canonical Context Duration key.");
@@ -71,6 +73,10 @@ byId.get("panorama-outer-offset").dispatch("change");
 await flush();
 assert.equal(byId.get("panorama-outer-offset").value, "2.5");
 assert.match(byId.get("status").textContent, /positive number/);
+byId.get("refine-forward").dispatch("pointerenter");
+assert.equal(byId.get("status").hidden, false, "An operator preview never covers an error.");
+assert.equal(byId.get("operator-preview-text").hidden, true);
+byId.get("refine-forward").dispatch("pointerleave");
 
 // One cycling-rate pair, not two independent side rates.
 await poll();
@@ -109,8 +115,8 @@ await flush();
 
 // Keep this smoke focused on direct interaction; automatic Context has its own
 // dedicated smoke test.
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 
 // Step size is a first-class semantic setting. Adaptive presets are immediate,
 // Range-relative, and reversible back to the independent manual value.
@@ -140,6 +146,39 @@ assert.equal(currentText(), "Current 0:50");
 assert.equal(byId.get("panorama-transport-state").textContent, "Refine Frame");
 assert.equal(previewTail.currentTime, 25);
 assert.equal(previewLead.currentTime, 75);
+
+// The same midpoint can keep the far end or begin at Current. Holding
+// Shift changes the prediction in place, with no seek or announcement.
+const prediction = byId.get("operator-preview-text");
+const mediaCounts = () => [env.center(), previewTail, previewLead].map(p => p.commands.length);
+{
+  const before = mediaCounts();
+  const status = byId.get("status").textContent;
+  const depth = byId.get("return-action").dataset.depth;
+  const forward = byId.get("refine-forward");
+  const band = byId.get("action-preview-fill");
+  const extent = () => [band.style.left, band.style.width];
+  forward.dispatch("pointerenter");
+  assert.equal(prediction.hidden, false);
+  assert.equal(byId.get("status").hidden, true);
+  assert.match(prediction.textContent, /Refine Forward .*1:15.*keep.*0:00/);
+  assert.deepEqual(extent(), ["0%", "75%"]);
+  dispatchDocument("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+  assert.match(prediction.textContent, /Local Refine Forward .*1:15.*new Active Span.*0:50/);
+  assert.deepEqual(extent(), ["50%", "25%"]);
+  dispatchDocument("keyup", { key: "Shift", code: "ShiftLeft" });
+  assert.deepEqual(extent(), ["0%", "75%"]);
+  forward.dispatch("pointerleave");
+  assert.equal(prediction.hidden, true);
+  byId.get("switch-end").focus();
+  assert.match(prediction.textContent, /Switch End .*0:00.*1m 40s Range scale/);
+  assert.equal(byId.get("preview-current-marker").style.left, "0%");
+  byId.get("switch-end").blur();
+  assert.equal(byId.get("status").hidden, false);
+  assert.equal(byId.get("status").textContent, status);
+  assert.equal(byId.get("return-action").dataset.depth, depth);
+  assert.deepEqual(mediaCounts(), before);
+}
 byId.get("refine-forward").click();
 await flush();
 await poll();
@@ -159,6 +198,22 @@ byId.get("timeline").dispatch("click", {
 });
 await flush();
 assert.equal(currentText(), "Current 0:10");
+{
+  const marker = byId.get("forward-target-marker");
+  const before = marker.style.left;
+  byId.get("reopen").focus();
+  assert.match(prediction.textContent, /Reopen .*Backward 0:05.*Forward 0:55/);
+  assert.equal(marker.dataset.preview, "true");
+  assert.equal(marker.style.left, "55%");
+  assert.equal(byId.get("action-preview-fill").hidden, true);
+  assert.equal(byId.get("preview-current-marker").hidden, true);
+  await poll();
+  assert.equal(marker.style.left, "55%", "A transport redraw preserves the keyboard prediction.");
+  byId.get("reopen").blur();
+  assert.equal(marker.dataset.preview, "false");
+  assert.equal(marker.style.left, before);
+  assert.notEqual(before, "55%");
+}
 byId.get("reopen").click();
 await flush();
 await poll();

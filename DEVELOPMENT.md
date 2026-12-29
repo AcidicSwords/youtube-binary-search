@@ -79,6 +79,7 @@ runs the same complete `npm run verify` gate before publishing.
 | Range, Current Neighborhood, Refine, Step geometry | `range-geometry.js` | `session.js` transaction and pure tests |
 | Active Span, operator consequence, Focus, history | `session.js` | route preview and application smoke |
 | Pin/Section/Group graph, Weight ladder, migration | `guide.js` | Guide validation, persistence, and group tests |
+| Per-video revisions and separate saved copies | `guide-storage.js` | Guide recovery and transfer smoke tests |
 | Operator identity, key, and shifted label | `operator-grammar.js` | DOM order, runtime branch, CSS area, browser geometry, canonical docs |
 | Effective Weight, inverse map, spatial midpoint | `timeline-projection.js` | every spatial consumer and Weight Gradient |
 | Context/Playback policy, offer resolution, wrap | `transport.js` | adapter actual-rate and application playback tests |
@@ -102,8 +103,8 @@ owner. Do not reach through the media adapter from application or Panorama code.
 - Every effective factor is positive.
 - Overlapping Weights compose by multiplication without
   priority.
-- `projection.weightContributors` is the authority for Weight Gradient as well as
-  geometry.
+- Read the Weight Gradient from `projection.segments`. Resolve the contributor
+  IDs from `segmentAtSource()` against `projection.weightContributors`.
 - Weight relaxation is passed into projection construction and is never
   written into Guide or history.
 - A focused viewport changes drawing only; operator metrics cannot observe it.
@@ -113,13 +114,13 @@ owner. Do not reach through the media adapter from application or Panorama code.
 ### Transactions and interaction
 
 - Direct manipulation snapshots one origin, amends it, and checkpoints once.
-- A pending Step stores only a transient visited envelope for reversal
-  settlement.
+- A pending Step shows the surviving extent after each move. Taps within
+  the 240 ms settlement window share the anchor and visited envelope.
 - Timeline and off-map Shift-wheel share dominant-axis interpretation,
   accumulation threshold, target key, direction, and settlement timer.
 - Browser scroll is prevented only after a valid Nudge target is acquired.
-- Matrix and Guide one-shot Shift latches can consume only themselves; physical
-  Shift consumes neither.
+- Matrix and Guide one-shot Shift latches can consume only themselves.
+  Keyboard shortcuts read physical modifiers and consume neither latch.
 - Exact Address input rejects malformed, out-of-Range, or structurally invalid
   values instead of silently clamping.
 - Release, bare Timeline Go, Guide Selection, and Timeline acquisition must preserve
@@ -166,7 +167,7 @@ Every executable suite is listed here by the current behavior it protects.
 
 - `tests.mjs` — Range geometry, Guide primitives, Session transactions, URL parsing, and base invariants.
 - `timeline-projection-tests.mjs` — positive factors, overlap products, forward/inverse round trips, effective contributors, Weight-relaxation scope, Pin order, and migration.
-- `ghost-smoke.mjs` — Ghost in a real browser: the Guide on `I` while Tab stays the browser's, G arming without cost, a wheel notch recalling behind a fixed Anchor, one transaction on release, exact cancellation, wheel ownership between Ghost and Nudge, and Context playing through the recall as one retargeted window whose scan writes no observation.
+- `ghost-smoke.mjs` — Ghost in a real browser: the Guide on `I` while Tab stays the browser's, G arming without cost, Left/Right and wheel recall behind one fixed Anchor, one transaction on release, exact cancellation, wheel ownership between Ghost and Nudge, and Context playing through the recall as one retargeted window whose scan writes no observation.
 - `ghost-tests.mjs` — Ghost Traverse against a live Session: a preserved semantic world, Focus/Range bounds, one Undo per held gesture, the reversal envelope, recorded rather than recomputed Addresses, and a Section retained entirely in the past.
 - `traversal-trace-tests.mjs` — the append-only encounter ledger: records that keep reversals, direction independent of source order, watched passages subdivided by the frozen Step law, newest-occurrence anchoring, and historical Ghost settlement as ordinary chronology.
 - `traversal-prospects-tests.mjs` — transient future Addresses: newest-endpoint-first and last-Ripple-first ordering, stable acquisition, exact endpoint consumption, duplicate identity, generation invalidation, Focus filtering, and clearing.
@@ -211,23 +212,25 @@ Every executable suite is listed here by the current behavior it protects.
 ### DOM-free application behavior
 
 - `startup-smoke.mjs` — the module graph loads and binds against the minimal document contract.
-- `interaction-smoke.mjs` — matrix Retain routes, retained editing, unlink/link, Timeline manipulation, clusters, Shift traversal, Frame previews, Undo/Redo, and playback focus.
-- `guide-composition-smoke.mjs` — plain Guide selection replaces, Shift/Extend Span composes monotonically, and the result can be retained as one parent Section.
+- `interaction-smoke.mjs` — matrix Retain routes, retained editing, unlink/link, Timeline manipulation, clusters, Shift traversal, Refine departures, Reopen targets, Switch End scale, Frame previews, Undo/Redo, and playback focus.
+- `guide-composition-smoke.mjs` — plain Guide selection replaces, Shift/Extend Span composes monotonically, and Focus and Relax Weights preview a child and retained parent independently.
 - `chapter-smoke.mjs` — offering and drawing Chapters is inert; navigation, composition, and Retain use canonical routes.
 - `section-weighting-smoke.mjs` — Guide-only Weighting editing, effective geometry and Weight Gradient, scoped/complete-map relaxation, weighted Step, and exact restoration.
-- `context-smoke.mjs` — post-traversal Context, Step deferral, replacement, Panorama suspension, reversal naming, scrolling, Off, and Undo isolation.
-- `ripple-smoke.mjs` — bare Shift-click acquisition, shared clipped Context observation, live retargeting, semantic and Timeline non-effects, Panorama Frame reuse, newest-first endpoint publication, one bidirectional Ghost presentation, repeated reversal, canonical Go settlement, ordinary Trace recording, exact consumption, Undo isolation, and Escape restoration.
+- `context-smoke.mjs` — independent Automatic Context and Duration preferences, legacy migration, Step deferral, replacement, Panorama suspension, reversal naming, scrolling, Off, and Undo isolation.
+- `ripple-smoke.mjs` — bare Shift-click acquisition with Automatic Context off, shared clipped Context observation, live retargeting, semantic and Timeline non-effects, Panorama Frame reuse, newest-first endpoint publication, one bidirectional Ghost presentation, repeated reversal, canonical Go settlement, ordinary Trace recording, exact consumption, Undo isolation, and Escape restoration.
 - `step-gesture-smoke.mjs` — captured/fallback release, keyboard hold, and rapid taps settle as one action.
 - `transport-coherence-smoke.mjs` — actual-rate observation, Effective Projection-driven Textured Playback, settlement, proper-Range wrap, retry, Panorama rebasing, and history isolation.
 - `metadata-smoke.mjs` — delayed identity and duration, silent loading, and native Play before duration is available.
 - `source-boundary-smoke.mjs` — stale load generations plus Nudge, Step, Context, Playback, Ripple/prospects, every drag owner, Guide identity, and Weight-relaxation cleanup at source replacement.
-- `guide-recovery-smoke.mjs` — older fallback preservation, read/quarantine failures, truthful status, and unsafe current records remaining read-only.
+- `guide-recovery-smoke.mjs` — repair and fallback preservation, stale tabs, failed writes across source switches, and read or quarantine failures.
 - `transaction-integrity-smoke.mjs` — one checkpoint per gesture, persistence honesty, source recovery evidence, Group identity, dense lanes, and coincident Pin identity.
 - `cross-interaction-stress.mjs` — Groups, Chapters, Focus, Weight, traversal, Shift layers, Pin topology, and one history stack do not leak meanings into one another.
 - `journey-smoke.mjs` — the complete use order from load through traversal, Retain, Guide, Weight, Chapters, composition, Focus, persistence, and source replacement.
 
 ### Composition, source audits, and browser proof
 
+- `map-reading-smoke.mjs` — local and hidden Weight contributions, shared and coincident Pins, first load, rail choice and compact marks.
+- `guide-transfer-smoke.mjs` — JSON transfer, source and geometry validation, previous versions, Undo and Redo, and concurrent edits under a Web Lock.
 - `integration-check.mjs` — DOM references, accessibility names, exact matrix, module seams, source boundary, projection use, and route wiring.
 - `project-audit.mjs` — lockfile/release coherence, retired-language exclusions, canonical document agreement, CSS and module boundaries, and suite completeness.
 - `lexicon-audit.mjs` — scans every product surface against `LEXICON.md` for retired vocabulary; report-only during the lexicon overhaul, `--strict` in the final gate. Run with `npm run audit:lexicon`.

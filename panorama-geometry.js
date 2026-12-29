@@ -480,11 +480,6 @@ export function chooseNearestRate(availableRates, requestedRate) {
   ), rates[0]);
 }
 
-export function hasCenterDiscontinuity(previous, current, tolerance = 2.5) {
-  if (!Number.isFinite(previous) || !Number.isFinite(current)) return false;
-  return current < previous - 0.75 || Math.abs(current - previous) > tolerance;
-}
-
 export function resolvePanoramaPhase({ enabled, suspended, sides }) {
   if (!enabled) return PANORAMA_STATE.OFF;
   if (suspended) return PANORAMA_STATE.SUSPENDED;

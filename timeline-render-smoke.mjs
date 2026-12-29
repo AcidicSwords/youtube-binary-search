@@ -367,6 +367,11 @@ try {
 
   // In the real DOM a wire belongs to the Timeline. Drag a point inside the
   // middle, well away from Start. The pickup offset must not become motion.
+  // The editor queues its write behind any other tab using this source.
+  const savedPin = (key, id, expected) => page.waitForFunction(([key, id, t]) => {
+    const pin = JSON.parse(localStorage.getItem(key))?.pins.find(p => p.id === id);
+    return Math.abs(pin?.t - t) < 1e-6;
+  }, [key, id, expected], { timeout: 5000 });
   const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), storageKey);
   const rowTime = section => page.locator(
     `#sections-list [data-section-go="${section.id}"] .guide-item-time`
@@ -403,11 +408,13 @@ try {
     "The shared Pin is still a candidate until release.");
   await page.mouse.up();
   assert.ok(await tick.locator("time").isHidden());
+  await savedPin(storageKey, layers[1].startPinId, 5 + seconds);
   const moved = resolveSection(await saved(), layers[1].id);
   assert.equal(resolveSection(await saved(), neighbor.id).start, moved.end);
   assert.ok(Math.abs(moved.start - 5 - seconds) < 1e-6 && Math.abs(moved.end - 91 - seconds) < 1e-6,
     `Dragging ${dx}px must translate both ends by ${seconds}s.`);
   await page.keyboard.press("z");
+  await savedPin(storageKey, layers[1].startPinId, 5);
   const restored = resolveSection(await saved(), layers[1].id);
   assert.deepEqual([restored.start, restored.end], [5, 91]);
   assert.equal(resolveSection(await saved(), neighbor.id).start, 91);
@@ -455,9 +462,11 @@ try {
     await page.mouse.up();
     assert.ok(await wire(whole).evaluate(el => document.activeElement !== el),
       "After moving a wire, Space must not select the Section again.");
+    await savedPin(gripKey, whole.startPinId, start);
     const result = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), gripKey);
     assert.equal(resolveSection(result, overlap.id).start, resolveSection(result, whole.id).start);
     await page.keyboard.press("z");
+    await savedPin(gripKey, whole.startPinId, 10);
     return resolveSection(result, whole.id);
   };
   const translated = await dragFrom(pick, "grab");
@@ -485,14 +494,12 @@ try {
     });
   });
   assert.deepEqual(turn, [{ onWire: true, claimed: true }, { onWire: false, claimed: true }]);
-  await page.waitForFunction(([key, id]) => {
-    const guide = JSON.parse(localStorage.getItem(key));
-    return guide.pins.find(pin => pin.id === id).t === 15;
-  }, [gripKey, whole.startPinId], { timeout: 3000 });
+  await savedPin(gripKey, whole.startPinId, 15);
   const nudged = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), gripKey);
   assert.equal(resolveSection(nudged, overlap.id).start, 15);
   assert.equal(resolveSection(nudged, whole.id).end, 90);
   await page.keyboard.press("z");
+  await savedPin(gripKey, whole.startPinId, 10);
   const afterUndo = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), gripKey);
   assert.equal(resolveSection(afterUndo, whole.id).start, 10);
 

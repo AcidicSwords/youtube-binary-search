@@ -40,8 +40,8 @@ try {
   await settle(180);
 
   await page.evaluate(() => {
-    const field = document.getElementById("context-duration");
-    field.value = "5";
+    const field = document.getElementById("automatic-context");
+    field.checked = true;
     field.dispatchEvent(new Event("change", { bubbles: true }));
     document.activeElement?.blur();
   });
@@ -129,8 +129,8 @@ try {
   // Freeze/Stretch changes wording and state, but its reserved control geometry
   // must keep the Timeline vertically stationary.
   await page.evaluate(() => {
-    const field = document.getElementById("context-duration");
-    field.value = "0";
+    const field = document.getElementById("automatic-context");
+    field.checked = false;
     field.dispatchEvent(new Event("change", { bubbles: true }));
     document.activeElement?.blur();
   });

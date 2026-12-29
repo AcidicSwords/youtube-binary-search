@@ -56,8 +56,9 @@ Outside playback, the Panorama Frame presents the relation most relevant to the
 last operation. Step and Go show directional Step destinations; Refine and
 Reopen show directional midpoint candidates; a Section shows Start, its spatial
 midpoint, and End; Pin manipulation shows the candidate and its neighborhood.
-Context temporarily owns the frame with its clipped Window boundaries and
-ordinary Cursor.
+Automatic Context can hold the clipped Window boundaries in view between
+moves. The default leaves the operator’s destinations visible. A deliberate
+Ripple temporarily frames the pointed Address in either setting.
 
 During Panorama Playback, Tail and Lead cycle symmetrically between Inner and
 Outer Offsets. Freeze preserves the attained relation; Stretch continues from
@@ -126,7 +127,14 @@ The rows form a progression:
 `T` retains Current as a Pin. `Shift+T` retains a positive Active Span as a
 Section. Shift also selects Local Refine and retained-Pin Step traversal. The
 Matrix Shift latch, physical Shift, Guide Extend Span latch, and Alt Carry
-modifier are distinct owners.
+modifier are distinct owners. Only a matrix button consumes its Shift latch.
+The shifted keycaps show which keyboard chords perform the same actions.
+
+A prediction should expose the next distinction. Compare the departure
+preserved by Refine with the one drawn by Local Refine. Reopen offers new
+midpoints, Switch End restores the opposite endpoint’s scale, and a pending
+Step shows what a reversal would leave. Focus and Relax Weights can name
+different extents at the same moment.
 
 Carry translates the acquired retained object through the exact displacement of
 a compatible traversal, within structural bounds and in the same transaction.
@@ -146,8 +154,9 @@ Effective Weight. It keeps Panorama when the player offers a complete symmetric
 Tail–Center–Lead rate triplet and falls back to Center-only otherwise. The
 confirmed player rate—not the requested rate—is authority.
 
-Automatic Context observes a Current already reached. **Ripple** Shift-clicks a
-bare Timeline Address, inverts through the Effective Projection, and observes
+Automatic Context starts off. Enabling it lets the reader hear a Current or
+Ghost Candidate already reached. **Ripple** remains available either way.
+A Shift-click on bare Timeline ground inverts through the Effective Projection and observes
 the ordinary clipped Context Window without moving Current. It uses the ordinary
 Cursor and introduces no Ripple-specific Timeline object. Only successful
 completion publishes End then Start as newest-first, source-scoped Traversal
@@ -156,7 +165,7 @@ nothing.
 
 Traversal Trace is the append-only chronology of accepted Current-changing
 routes and watched passages. Context and Ripple observation add no evidence.
-Ghost freezes one read for one held gesture:
+Hold `G` and use Left/Right or the wheel to scan one frozen Ghost read.
 
 ```text
 past LIFO ← Current → future LIFO

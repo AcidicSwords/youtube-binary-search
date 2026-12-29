@@ -74,9 +74,12 @@ This reader-facing glossary is derived from the normative naming authority in
   continue the Cycle from that relation.
 - **Context Window** — the independently Range-clipped source interval used by
   Context Playback.
-- **Automatic Context** — observation around an Address already reached; it does
-  not create traversal evidence.
-- **Playback** — source-contiguous observation that may settle watched coverage.
+- **Automatic Context** — optional observation around Current or a Ghost
+  Candidate. It starts off and creates no traversal evidence.
+- **Context Duration** — the requested Source-Time length of the Context
+  Window, shared by Automatic Context and Ripple. The default is five seconds.
+- **Playback** — voluntary observation that can settle an Active Span. A native
+  seek can separate watched passages within one Playback transaction.
 - **Observation Policy** — explicit ownership by Panorama or Center-only.
 - **Rate Policy** — Fixed or Textured derivation of a requested Center rate.
 - **Requested Rate** — the offered rate sent to the adapter; not proof of
@@ -90,10 +93,11 @@ This reader-facing glossary is derived from the normative naming authority in
 - **Trace Position** — one readable historical position in a frozen Ghost read.
 - **Ghost Anchor / Ghost Candidate** — Current where a Ghost gesture begins /
   the uncommitted Address being previewed.
-- **Ghost** — a one-gesture scan of `past LIFO ← Current → future LIFO`.
+- **Ghost** — hold `G` and use Left/Right or the wheel to scan
+  `past LIFO ← Current → future LIFO`.
   Historical settlement appends ordinary movement; future settlement uses Go.
 - **Ripple** — bare-Timeline Shift-click observation through ordinary Context.
-  It uses Cursor and creates no Ripple-specific Timeline object.
+  It remains available with Automatic Context off and uses the ordinary Cursor.
 - **Traversal Prospect** — a transient future identity published only after a
   Ripple completes successfully and available to Ghost newest-first.
 - **Ripple Start Prospect / Ripple End Prospect** — the exact clipped Context

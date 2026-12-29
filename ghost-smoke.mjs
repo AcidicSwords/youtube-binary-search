@@ -76,6 +76,9 @@ async function ghostWheel(direction, notches = 1) {
 
 try {
   await loadVideo(page);
+  // Keep the full-width Timeline through the successive I / I cycles below.
+  await page.locator('#operator-toggle[aria-expanded="true"]').click();
+  await settle(250);
   const timeline = await boxOf(page, "#timeline");
   await page.evaluate(() => document.activeElement?.blur());
 
@@ -193,7 +196,23 @@ try {
     "#current-marker",
     "data-accepted-address"
   );
+  // A keyboard scan is independent of pointer position. Escape returns
+  // to the Anchor, so the wheel can then read the very same occurrence.
+  await page.mouse.move(0, 0);
+  await page.keyboard.down("g");
+  await page.keyboard.press("ArrowLeft");
+  const keyboardRecall = await currentAddress();
+  assert.notEqual(keyboardRecall, arrived);
+  assert.equal(await undoTop(), undoBeforeTap);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await currentAddress(), arrived);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await page.keyboard.up("g");
+  assert.equal(await currentAddress(), arrived);
+  assert.equal(await undoTop(), undoBeforeTap);
   const release = await ghostWheel("backward", 1);
+  assert.equal(await currentAddress(), keyboardRecall);
   const recalled = await currentAddress();
   await checkCandidateFrame(10);
   assert.notEqual(recalled, arrived, "A notch reaches an earlier moment,");
@@ -501,6 +520,8 @@ try {
   await page.evaluate(() => {
     document.getElementById("context-duration").value = "4";
     document.getElementById("context-duration").dispatchEvent(new Event("change", { bubbles: true }));
+    document.getElementById("automatic-context").checked = true;
+    document.getElementById("automatic-context").dispatchEvent(new Event("change", { bubbles: true }));
     document.activeElement?.blur();
   });
   await settle(260);
@@ -596,8 +617,8 @@ try {
 
   // Back off, so nothing downstream inherits a playing window.
   await page.evaluate(() => {
-    document.getElementById("context-duration").value = "0";
-    document.getElementById("context-duration").dispatchEvent(new Event("change", { bubbles: true }));
+    document.getElementById("automatic-context").checked = false;
+    document.getElementById("automatic-context").dispatchEvent(new Event("change", { bubbles: true }));
     document.activeElement?.blur();
   });
   await settle(300);

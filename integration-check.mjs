@@ -323,8 +323,8 @@ lacks(session, /export function deformSection|DEFAULT_DEFORM_WEIGHT|applyDeformW
   }
 }
 const topographyRenderer = topLevelFunction(view, "renderTemporalTopography");
-has(topographyRenderer, /projection\.weightContributors/,
-  "Weight Gradient and Source-Time Grid consume Effective Projection contributors.");
+has(topographyRenderer, /projection\.segments/,
+  "Weight Gradient and Source-Time Grid consume the compiled Effective Projection.");
 lacks(topographyRenderer, /sortedSections\(|guide\(\)\.sections|state\(\)\.session\.model\.guide/,
   "Weight Gradient does not reread raw stored Guide weights.");
 for (const api of ["localRefine", "refine", "step", "stepToPin", "switchActiveEnd"]) {
@@ -662,7 +662,11 @@ has(view, /ghost\?\.changed \? ghost\.previewSession\.model : session\.model/,
   "Ghost shows the same provisional Neighborhood and Active Span that release accepts.");
 has(appCode, /current: presentationModel\(state\)\.neighborhood/,
   "The Panorama follows the same provisional Current as the map.");
-const scanGhost = topLevelFunction(appCode, "handleGhostWheel");
+has(topLevelFunction(appCode, "handleGhostWheel"), /moveGhost\(earned/,
+  "A wheel notch advances the shared Ghost read.");
+has(appCode, /state\.ghostKeyHeld && plain[^{]+ArrowLeft[^{]+ArrowRight[\s\S]*?moveGhost\(event\.key/,
+  "G with either arrow advances that same read.");
+const scanGhost = topLevelFunction(appCode, "moveGhost");
 lacks(scanGhost, /state\.session\s*=/,
   "Ghost scanning never replaces the accepted Session.");
 has(scanGhost,

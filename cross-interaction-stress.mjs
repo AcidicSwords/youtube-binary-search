@@ -19,8 +19,8 @@ byId.get("youtube-url").value = "https://youtu.be/dQw4w9WgXcQ";
 byId.get("load-video").click();
 await flush(5);
 await poll();
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 await flush();
 
 // --- helpers ------------------------------------------------------------------
@@ -95,8 +95,8 @@ const groupIds = () => [...new Set(inSections("groupToggle").map(node => node.da
 // Ghost read then proves that the interrupted observation published no prospect.
 const center = env.center();
 const beginActiveRipple = async (clientX = 760) => {
-  byId.get("context-duration").value = "5";
-  byId.get("context-duration").dispatch("change");
+  byId.get("automatic-context").checked = true;
+  byId.get("automatic-context").dispatch("change");
   await flush();
   const committed = currentText();
   const history = byId.get("return-meta").textContent;
@@ -185,8 +185,8 @@ await poll();
 await flush(2);
 assert.doesNotMatch(status(), /Ripple completed/);
 await assertNoRippleFuture("source replacement");
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 await flush();
 
 // Two disjoint retained Sections over a 100 s source: 0:10–0:20 and 1:00–1:20.

@@ -486,8 +486,8 @@ const visibleIds = guide => guide.groups
   byId.get("load-video").click();
   await flush(6);
   await poll();
-  byId.get("context-duration").value = "0";
-  byId.get("context-duration").dispatch("change");
+  byId.get("automatic-context").checked = false;
+  byId.get("automatic-context").dispatch("change");
   await flush();
 
   const inSections = key => descendants(byId.get("sections-list"))

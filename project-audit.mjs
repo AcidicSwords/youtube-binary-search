@@ -144,8 +144,8 @@ has(projection, /weightContributors[\s\S]*effectiveWeightAtSource[\s\S]*sourceTo
 has(app, /function timelineProjection\(\)[\s\S]*?weightRelaxation:\s*validWeightRelaxation\(\)/,
   "The composition root resolves Weight relaxation into projection construction.");
 const topography = view.match(/function renderTemporalTopography\([\s\S]*?\n {2}\}/)?.[0] ?? "";
-has(topography, /projection\.weightContributors[\s\S]*?weight-gradient/,
-  "Weight Gradient reads effective contributors.");
+has(topography, /projection\.segments[\s\S]*?weight-gradient/,
+  "Weight Gradient reads the exact segments of the Effective Projection.");
 has(topography, /source-time-grid[\s\S]*?projection\.viewExtent[\s\S]*?projection\.sourceToFraction\(source\)/,
   "Source-Time Grid places its samples through the visible projection.");
 lacks(app, /deformationBypass|toggleNormalize|state\.normalize\b/,
@@ -211,7 +211,8 @@ for (const suite of [
   "ghost-tests.mjs", "transport-tests.mjs", "group-tests.mjs",
   "route-correspondence-tests.mjs", "cross-interaction-stress.mjs",
   "source-boundary-smoke.mjs", "guide-recovery-smoke.mjs",
-  "ripple-smoke.mjs", "ripple-render-smoke.mjs", "browser-smoke.mjs"
+  "ripple-smoke.mjs", "ripple-render-smoke.mjs", "browser-smoke.mjs",
+  "guide-transfer-smoke.mjs", "map-reading-smoke.mjs"
 ]) {
   check(existsSync(new URL(`./${suite}`, import.meta.url)), `${suite} exists.`);
   check(scriptCorpus.includes(suite), `${suite} is wired into a package gate.`);
