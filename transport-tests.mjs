@@ -18,6 +18,7 @@ import {
   isTransportActive,
   playbackAllowsPanorama,
   playbackPosition,
+  observePlaybackPosition,
   rebasePlaybackTransport,
   resolveOfferedRate,
   resolvePlaybackRate,
@@ -93,6 +94,28 @@ assert.equal(wrapped.enteredPath, false);
 assert.equal(wrapped.entry, 10);
 assert.equal(wrapped.startedAt, 1234);
 assert.equal(playback.cycles, 0, "Range wrap metadata is immutable and Session-independent");
+
+{
+  const pass = createPlaybackTransport({ departure: 10, actualRate: 2 });
+  observePlaybackPosition(pass, 90, 0); // still seeking into the pass
+  pass.enteredPath = true;
+  observePlaybackPosition(pass, 10, 100);
+  observePlaybackPosition(pass, 30, 10100); // throttled poll at 2×
+  observePlaybackPosition(pass, 29.95, 10200); // clock jitter
+  observePlaybackPosition(pass, 30, 10300);
+  assert.deepEqual(pass.jumps, []);
+  observePlaybackPosition(pass, 20, 10400);
+  observePlaybackPosition(pass, 70, 10500);
+  const lap = rebasePlaybackTransport(pass, 10, 10600);
+  lap.enteredPath = true;
+  observePlaybackPosition(lap, 10, 10600);
+  observePlaybackPosition(lap, 45, 10700);
+  assert.deepEqual(lap.jumps, [
+    { lap: 0, from: 30, to: 20 },
+    { lap: 0, from: 20, to: 70 },
+    { lap: 1, from: 10, to: 45 }
+  ], "Only discontinuities within the observed laps count as native jumps.");
+}
 
 assert.deepEqual(
   transportPanoramaRange(playback, { start: 40, end: 80 }),

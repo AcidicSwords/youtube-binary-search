@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-This document specifies Video Cartography package release **9.2.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
+This document specifies Video Cartography package release **9.3.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
 
 The objective is a stable video-comprehension instrument, not an editing suite or framework. Completion preserves these laws:
 
@@ -41,7 +41,7 @@ The application owns the loaded source identity and the current Session. Guide p
 
 Preferences may persist independently from a source:
 
-- Context duration;
+- Automatic Context and Context Duration as independent values;
 - Step Distance mode and values;
 - Panorama Inner Offset, Outer Offset, and cycling-rate spread;
 - Nudge quantum when no exact media frame is available;
@@ -49,6 +49,12 @@ Preferences may persist independently from a source:
 - Panorama enabled state and side visibility.
 
 Valid saved preferences remain authoritative across release upgrades. Migration may translate a valid legacy representation into the current representation; it may not silently replace a valid choice with a new default.
+
+With no saved choice, Automatic Context is off and Context Duration is 5 s.
+Older preferences encoded On as a positive duration and Off as zero. Preserve
+the positive duration within the 0.25–300 s bounds. Restore zero as Off with
+5 s available for Ripple. Once saved separately, the boolean controls
+automatic observation even when the duration changes.
 
 ### 2.3 Transient owners
 
@@ -190,7 +196,7 @@ Pointer proximity alone never links. A visible snap candidate must remain inside
 
 ### 4.2 Groups
 
-Every Section belongs to exactly one ordinary Group. Group labels are unique. The default Group is not privileged except as a fallback identity in recovery.
+Every Section belongs to exactly one ordinary Group. Group labels are unique. A new Guide begins with one Group. Any nonempty valid partition survives edits and reloads, including a partition whose original Group was removed.
 
 Two independent relations exist:
 
@@ -267,14 +273,16 @@ An active Current, Range, Pin, or Section drag causes `X` to refuse safely. Pend
 
 ### 4.5 Weight Gradient and Source-Time Grid
 
-The Weight Gradient is derived only from `projection.weightContributors` or an
-equivalent effective-contributor output. It never rereads stored Guide
-Weightings independently.
+The Weight Gradient reads the piecewise Effective Weight in
+`projection.segments`. The ruler queries the same intervals via
+`segmentAtSource()`, including each interval’s participating Section IDs.
 
-- Weight below `1×` contributes violet compression influence.
-- Weight above `1×` contributes teal expansion influence.
-- Hue states sign; log-magnitude states peak strength; source span diffuses the influence; each contribution fades beyond its bounds.
-- Overlap composes in log space, matching multiplicative geometry.
+- Below `1×` the map is violet. Above `1×` it is teal. Neutral is uncolored.
+- Opacity increases with the magnitude of the base-two logarithm of the
+  product. A fade to neutral or the opposite sign stays inside its interval.
+- For example, a `2×` Section containing a `0.75×` Section yields `1.5×`
+  throughout their overlap. A `0.5×` inner Section instead yields `1×`.
+  Both factors remain inspectable even when their product is neutral.
 - Source-Time Grid lines begin at uniform Source-Time increments and are
   projected through the exact map. Their settled spacing is metric evidence.
   When spacing changes, each moving line represents the same source instant
@@ -337,6 +345,10 @@ consumeShiftLayer(owner)
 
 An unrelated plain action preserves both latches. Matrix and Guide cannot consume one another. Source transition clears both.
 
+Matrix labels, keycaps and previews follow the effective Shift layer. Only
+button activation uses the latch. Letter and arrow shortcuts always read
+physical modifiers. A plain `D` therefore Steps even with Next Pin displayed.
+
 ### 5.3 Refine Backward / Refine Forward
 
 Refine targets the Timeline-space midpoint from Current toward the corresponding Current Neighborhood side and descends to finer Current Neighborhood. It uses the effective projection.
@@ -365,10 +377,21 @@ A mouse or key press acts immediately. A touch acts on release or after a
 stationary 250 ms hold. For all three, the first repeat after pressing is at
 250 ms for mouse or keyboard and 350 ms for touch. The 100 ms cadence counts
 from the start of each repeat, including its rendering work. A delayed timer
-runs one Step. History and automatic Context settle once. A reversal retains
-the transient visited envelope as specified in §3.3.
+runs one Step. A tap leaves a 240 ms window after release for a compatible
+tap to join the same gesture. A repeated hold settles on release. The pending
+Active Span shows what stopping would keep. History and Automatic Context
+settle once. A reversal retains the transient visited envelope as specified
+in §3.3.
 
 Shifted Step traverses to the previous or next visible Pin stop or synthetic Range boundary. It uses Step’s same Active Span and endpoint-frame law; it is not a separate Go operation.
+
+Visible Pins at one Address provide one stop in either direction. The matrix
+shows their count. Arrival chooses no Pin identity. To edit one, choose it in
+the cluster or Guide. An explicit Carry keeps its acquired operand.
+
+Selecting or retaining an Active Span as a Section records the identity
+that owns its two ends. Extending to an already enclosed passage preserves
+that identity. Retaining a Panorama Window leaves the working passage alone.
 
 ### 5.6 Switch End
 
@@ -408,7 +431,8 @@ Plain Retain remains available while an Active Span exists and still retains
 Current as a Pin. Shifted Retain is disabled without a positive Active Span. An
 exact duplicate creates no second object or history; it selects and reports the
 existing Pin or Section. A newly retained Section enters the Group shown on the
-Timeline, falling back to the ordinary default Group when none is shown.
+Timeline. When none is shown, it enters the original Group if it survives,
+otherwise the first remaining Group.
 
 Before retention the source object is always called an Active Span. Section names only the retained result.
 
@@ -472,7 +496,7 @@ map.
 
 A click that does not cross the drag threshold remains a click. Drag settlement suppresses the synthetic trailing click. Each gesture captures its origin model, history, future, and effective projection; cancellation restores that origin exactly.
 
-Pin and Section manipulation previews through the Panorama. A Pin uses its Step neighborhood; a Section uses its Start, midpoint, and End. Active Span bounds that coincide with a moved Pin follow the same canonical Pin transaction.
+Pin and Section manipulation previews through the Panorama. A Pin uses its Step neighborhood. A Section uses its Start, midpoint, and End. An Active Span established by selecting a Section follows that Section’s own endpoint identities through Switch End, Unlink and edits. A loose Active Span follows a coincident moved bound. Retaining a selected passage reuses its known Pins.
 
 ### Current drag and Nudge as Step
 
@@ -543,7 +567,7 @@ An edge collapsed onto Center conveys no distinct observation and may make that 
 Frame ownership has one priority order:
 
 1. active direct manipulation supplies its exact candidate Frame;
-2. otherwise enabled Context supplies its bounded Context Frame;
+2. otherwise an active Ripple or enabled Automatic Context supplies its bounded Context Frame;
 3. otherwise the last applicable operator supplies its Frame;
 4. ordinary playback hands presentation to Panorama Cycle rather than Panorama Frame.
 
@@ -564,9 +588,15 @@ Republishing the same Frame does not create another transition. A moving Context
 
 #### Persistent Context framing
 
-When Context duration is positive, Context owns Tail and Lead before, during, and after its Center transport. Its source-contiguous window is centered on Current and each side clips independently at Range; unused duration on one side is not moved to the other.
+With Automatic Context enabled, the Context Frame owns Tail and Lead
+before, during and after its Center observation. Each side clips independently
+at Range. Tail shows the first Address and Lead the last. Center follows
+Current at rest or Cursor during observation. A held Ghost Candidate supplies
+the provisional center.
 
-Tail is the first Context Address, Lead is the last, and Center is Current while idle or Cursor while running. Starting, pausing, stopping, or settling Context does not reassign the edges. Setting Context duration to zero returns ownership to operator framing.
+Ripple temporarily frames its Observation Address in either setting. When
+Ripple ends, Automatic Context restores the Window around Current if enabled.
+Otherwise the last applicable operator supplies the Frame.
 
 ### Panorama Cycle
 
@@ -598,13 +628,15 @@ Tail = c − s      Center = c      Lead = c + s
 
 The roles exchange on contraction. Each side must be able to take **both** rates. Of the symmetric pairs available on the participating players, choose the step nearest the preference, taking the smaller step on a tie. Keep the preference intact. If the known Center ladder has no pair, Center continues alone. A provisional single rate leaves the offer unknown. If a participating decoder cannot match the shared request, its picture follows the nearest usable rate with placement as needed. Show only the rates actually observed.
 
-One second of wall time opens or closes the offset by `s` source seconds. At the defaults, the journey from 0.25 s to 2.5 s takes 9 s each way. The operational sides share the smaller available Outer Offset. A side with too little room to cycle parks within Range. Hidden, collapsed and unavailable sides do not hold up the other side.
+One second of wall time opens or closes the offset by `s` source seconds. At the defaults, the journey from 0.25 s to 2.5 s takes 9 s each way. The operational sides share the smaller available Outer Offset. A side with less room than Inner Offset parks at the Range boundary. Its confirmed picture can still offer Step. If all visible sides lack room, Center reports Parked and disables Freeze and Stretch. Hidden, collapsed and unavailable sides do not hold up the other side.
 
 A turn, change of speed or moving Range edge first resolves elapsed time under the previous bounds and speed. Only subsequent motion uses the new bounds and speed. A Center stall suspends that clock. The last motion into the stall counts. The first running observation resumes from there even if no poll occurred during the wait. A side that buffers rejoins the ongoing Cycle. The players follow this relation. A pending, blocked or misplaced side cannot supply a Step destination.
 
 When both sides offer a live Step, the Panorama Window spans their observed Addresses. Each boundary uses the Effective Projection independently. Equal offsets in Source Time need not occupy equal distances on the Timeline.
 
-Freeze Panorama preserves attained offsets, clears waiting state, and places frozen sides at Center rate without rewriting the configured bounds or phase direction. A frozen Window can be retained as a Section. Retain samples both destinations again against one Center. If a destination has been lost, it creates nothing. Stretch Panorama continues the Cycle from the held separation and withdraws that Retain choice. Freeze and Cycle phase create no Session checkpoint.
+Freeze Panorama preserves attained offsets, clears waiting state, and places frozen sides at Center rate without rewriting the configured bounds or phase direction. Stretch Panorama continues the Cycle from the held separation and withdraws the Window Retain choice. Freeze and Cycle phase create no Session checkpoint.
+
+The frozen Window readout and the Guide’s Panorama Window source both sample Tail and Lead against one fresh Center reading. Losing either destination prevents retention. A successful Retain creates an ordinary Section and one Undo checkpoint. The readout leaves the form’s title and source untouched. Playback, phase, rate and Active Span continue undisturbed. Undo of the later Playback settlement keeps the Section. The next Undo reverses the Retain if no other edits intervened.
 
 Panorama runtime suspends while Context, pending Step, direct manipulation, or an incompatible Playback policy/actual rate owns observation. Stale side-player events cannot revive a hidden, collapsed, unavailable, or superseded side.
 
@@ -614,7 +646,7 @@ Panorama runtime suspends while Context, pending Step, direct manipulation, or a
 
 Context is transient source-contiguous Center observation around a semantic anchor. It plays at `1×` from its clipped start toward its clipped end, leaves Current unchanged, and keeps the Context Panorama Frame stable. A following semantic command may replace it without creating an intermediate history entry.
 
-Changing Context Duration during observation keeps its anchor. For Ripple this is the Ripple Observation Address. For a held Ghost scan it is the Candidate. Only the replacement window can complete. Off ends the observation.
+Changing Context Duration during observation keeps its anchor. For Ripple this is the Ripple Observation Address. For a held Ghost scan it is the Candidate. Only the replacement window can complete. Turning Automatic Context off ends automatic observation and leaves an active Ripple running. Editing Duration alone never enables Automatic Context.
 
 Context follows the same navigation when the page is scrolled. Hiding the document ends observation.
 
@@ -736,12 +768,14 @@ Video Cartography distinguishes four temporal orders: source time, Timeline Spac
 
 Traversal Trace is an append-only, source-scoped ledger of traversal records. A record holds directed units: a jump has only the two Addresses occupied, while a span was continuously observed and may be recalled at any Address inside it. A route writes to it when the reader comes to occupy a different Address; editing the world without moving — renaming, reweighting, creating a Pin, toggling a Group — writes nothing, and programmatic placement never writes.
 
+A detected native seek during Playback separates two watched passages. Ghost can recall the departure and arrival of the seek. The seek contributes no interior Addresses. This distinction belongs to Traversal Trace. Playback still settles once and the Active Span remains contiguous.
+
 Semantic history and the Traversal Trace are different orders, and traversing one is a route through the other: an Undo or Redo that puts the reader at a different Address writes one occurrence like any other movement, and one that only changes the world writes nothing. A held or coalesced gesture writes one sequence that keeps its reversals, because collapsing a Step run to its endpoints erases the shape the reader remembers. A Current drag writes one movement: the ground under the pointer is a search for a place, exactly as a Ghost scan is, and only the release is an arrival.
 
-Ghost Traversal is held `G` plus the wheel. Arming costs nothing: no Anchor, no
-history, no settled playback. The first wheel quantum settles pending work,
-captures Current as a fixed Anchor, and freezes the projection, Effective Step
-Distance, and exactly one readable stream:
+Hold `G` for Ghost Traversal. Arming alone captures no Anchor, writes no
+history and leaves Playback running. The first Left/Right press or whole
+wheel notch settles pending work, captures Current as the fixed Anchor and
+freezes the projection, Effective Step Distance and one readable stream.
 
 ```text
 past LIFO ← Current → future LIFO
@@ -752,7 +786,10 @@ Current. Future prospects are stored transiently and exposed newest-first. Thus
 the last completed Ripple is the first Ripple forward Ghost traverses. A new
 gesture always resolves a new stream; no cross-gesture cursor continues.
 
-Backward and forward move a single cursor through that stream. Reversing is
+Left or wheel down reads backward. Right or wheel up reads forward.
+Each plain arrow press or wheel notch reads one occurrence. Native arrow
+repeat is ignored. Either input can continue a scan begun with the other.
+Release `G` to accept or press Escape to cancel. Reversing is
 fluid across the historical/future boundary and never switches reader, action,
 or presentation. Trace directions may move either way through source time.
 Watched passages are subdivided by the frozen Step law, so expanded ground
@@ -764,7 +801,10 @@ Focus, widens Range, or opens Full Video.
 
 Ghost restores no historical Pins, Sections, Groups, Weights, titles, visibility, Focus, Range, Step Distance, topography state or Guide selection. What it produces is an ordinary Active Span between the Anchor and the recalled Address, so Switch End, Retain, Release and Focus act on it exactly as they would on any other.
 
-Where automatic Context is enabled, each recalled Address plays: the stop condition for a recall is recognition, and a still frame is a poor thing to recognise a moment from. Successive candidates retarget one Context window rather than opening a new one, so the window follows the wheel instead of being torn down and rebuilt at every notch. Automatic Context verifies a Current or Ghost Candidate already reached; whether superseded, completed, or still running when the gesture ends, it appends no Traversal Trace evidence. Escape stops it with everything else the scan did. With Context off, recall remains a silent frame-by-frame scan.
+With Automatic Context enabled, successive Ghost Candidates retarget one
+Context Window. Motion and sound can help the reader recognize a moment.
+The observation appends no Traversal Trace evidence. Escape stops it and
+restores the Anchor. With Automatic Context off, recall stays silent.
 
 The scan is transient: accepted Session Current and semantic history remain at
 the Anchor while a Ghost Candidate, preview Active Span, and preview Current
@@ -822,7 +862,7 @@ Loading Guide data returns an explicit result:
 }
 ```
 
-Current version data is inspected before older fallbacks. Every readable candidate is normalized, sanitized against source identity and duration, and validated before use.
+Current data is inspected before older fallbacks. A valid record for the video and duration loads intact. Recognizable damaged records may be repaired. Preserve the original before replacing a record that loses or changes data during repair.
 
 If a higher-priority record is unreadable and an older record is valid:
 
@@ -835,9 +875,17 @@ An empty Guide status distinguishes “no saved Guide existed” from “saved d
 
 ### 9.4 Persistence boundary
 
-Guide persistence occurs after accepted semantic Guide changes and before a safe source replacement. A failed persistence write is reported. A recovery result that forbids rewrite remains authoritative for the session, even if the in-memory Guide continues to be usable.
+Accepted Guide edits save against the last known revision of this video. Leaving an unchanged Guide performs no write. A competing revision keeps the existing save and puts the local edit in a separate Conflict copy. A failed write is reported and its draft survives source changes within the open page. A recovery result that forbids rewrite remains authoritative for the session.
 
 Preferences persist separately and do not rewrite source Guide data.
+
+### 9.5 Guide files
+
+Export the retained Guide, including source identity, as versioned JSON.
+Reject an incompatible file before confirmation. A valid import replaces the
+Guide as one reversible edit and keeps Current and Range. Preserve the
+previous saved Guide before replacement. Saved copies use the same validation
+and confirmation as file import.
 
 ## 10. Source-boundary integrity
 
@@ -898,6 +946,12 @@ Every visible route is an adapter to one semantic consequence:
 - prospect settlement consumes canonical Go and ordinary traversal recording.
 
 Previews are dry runs or pure projections. They cannot maintain parallel target arithmetic. When commit occurs, the same operation that supplied the preview consequence owns the canonical state transition.
+
+Hover and keyboard focus expose the same consequence without seeking media.
+Refine shows the departure it preserves or redraws. Reopen shows the new
+directional targets on the existing ticks. Switch End identifies the opposite
+endpoint and its restored scale. Focus and Relax Weights each show their own
+operand, even when the Active Span differs from the acquired Section.
 
 ## 12. Invariants and completion gate
 

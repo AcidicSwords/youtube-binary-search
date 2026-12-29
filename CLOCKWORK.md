@@ -43,19 +43,23 @@ mutation.
 Group presentation and participation are independent: **Show on Timeline**
 selects at most one drawn Group, while any number of Groups may **Use Weights**.
 
+An Address alone can settle movement. Only identity settles which Pin to edit.
+A shared Pin owns every incident end. Two unlinked Pins at the same Address
+remain one traversal stop and separate edit targets.
+
 ## Effective Projection
 
 - **Owner** `timeline-projection.js`
 - **Inputs** Range, Group Use Weights state, Section Weightings, transient Weight
   relaxation
 - **Relation** compile one positive, invertible Source-Time↔Timeline-Space map
-- **Outputs** segments, effective contributors, forward and inverse transforms
+- **Outputs** segments with their Effective Weight and contributor IDs, forward and inverse transforms
 - **Allowed mutations** none; the projection is derived and immutable
 - **Protected non-effects** stored Weightings, Guide identity, Current, history
 - **Consumers** geometry, Weight Gradient, Source-Time Grid, hit testing, drag
   conversion, Step, Refine, adaptive Reach, spatial readouts, Textured Playback
 - **Proofs** `timeline-projection-tests.mjs`, `weighting-invariance-tests.mjs`,
-  `section-weighting-smoke.mjs`
+  `section-weighting-smoke.mjs`, `map-reading-smoke.mjs`
 
 ## Step and Refine
 
@@ -65,8 +69,10 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
 - **Relation** Refine chooses a projected midpoint; Step advances a projected
   distance. Refine keeps the departure until it reaches or crosses it. Step
   edits the arrival about that departure. Shift selects Local Refine or
-  retained-Pin Step traversal.
-- **Outputs** Current, Current Neighborhood, Active Span
+  retained-Pin Step traversal. The matrix latch affects buttons only.
+- **Outputs** Current, Current Neighborhood, Active Span. During Step the
+  pending span shows what stopping would keep. Taps can join the same gesture
+  for 240 ms after release.
 - **Allowed mutations** those three Session dimensions and one history entry
 - **Protected non-effects** Range, Guide structure, Weighting, preferences
 - **Proofs** `operator-coherence-tests.mjs`, `semantic-composition-tests.mjs`,
@@ -156,16 +162,19 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
   to the shared bounds. Freeze holds the offsets. Stretch resumes from them.
 - **Outputs** Panorama Cycle, panes, and the Panorama Window between the
   two currently available Step destinations. Freeze makes it retainable.
-- **Allowed mutations** Panorama runtime state; an explicit Retain may create an
-  ordinary Section from a frozen positive Window
-- **Protected non-effects** Current, projection, Weightings, history, Trace
-- **Proofs** `panorama-*-tests.mjs`, `panorama-render-smoke.mjs`
+- **Allowed mutations** Panorama runtime state. An explicit Retain from the
+  frozen Window or Guide creates an ordinary Section with its own Undo checkpoint.
+- **Protected non-effects** Current, Active Span, Weightings and Trace.
+  Retain leaves the moving comparison and Playback transaction intact.
+- **Proofs** `panorama-*-tests.mjs`, `panorama-render-smoke.mjs`, `transport-coherence-smoke.mjs`
 
 ## Context
 
 - **Owner** `transport.js`; orchestration in `app.js`
 - **Inputs** observation Address, Context Duration, Range
-- **Relation** independently clip both Context Window boundaries and observe it
+- **Relation** independently clip both Context Window boundaries and observe it.
+  Automatic Context starts off. Ripple can request the same duration at any
+  time without enabling automatic observation.
 - **Outputs** Context transport, ordinary Cursor, Panorama Context Frame
 - **Allowed mutations** transient observation state
 - **Protected non-effects** Current, Active Span, Guide, history, Traversal Trace
@@ -176,7 +185,7 @@ selects at most one drawn Group, while any number of Groups may **Use Weights**.
 - **Owner** `app.js`; evidence in `traversal-trace.js`; prospects in
   `traversal-prospects.js`
 - **Inputs** fixed Ghost Anchor, newest matching historical occurrence, frozen
-  valid prospects, wheel direction
+  valid prospects, held `G` with Left/Right or wheel down/up
 - **Relation** `past LIFO ← Current → future LIFO`. Each gesture freezes one
   stream and scans a provisional Candidate. Gestures never continue one
   another. Historical settlement appends the ordinary Anchor→Candidate movement,

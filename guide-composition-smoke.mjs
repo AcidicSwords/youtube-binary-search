@@ -21,8 +21,8 @@ byId.get("youtube-url").value = "https://youtu.be/dQw4w9WgXcQ";
 byId.get("load-video").click();
 await flush(5);
 await poll();
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 await flush();
 
 // Two disjoint retained Sections over a 100 s source: 0:10–0:20 and 1:00–1:20.
@@ -186,6 +186,19 @@ assert.equal(byId.get("weight-relaxation-toggle").dataset.scope, "section");
 assert.equal(acquiredName(), byId.get("weight-relaxation-toggle-meta").textContent,
   "The Guide keeps showing the Timeline Selection when a child becomes the Active Span.");
 assert.equal(byId.get("focus-toggle-meta").textContent, "Active Span");
+{
+  const band = byId.get("action-preview-fill");
+  const preview = id => {
+    byId.get(id).dispatch("pointerenter");
+    assert.equal(band.hidden, false);
+    return [byId.get("operator-preview-text").textContent, band.style.left, band.style.width];
+  };
+  assert.deepEqual(preview("focus-toggle"), ["Focus · Active Span 0:10–0:20", "10%", "10%"]);
+  assert.deepEqual(preview("weight-relaxation-toggle"),
+    ["Relax Weights · Section 0:10–1:20", "10%", "70%"]);
+  byId.get("weight-relaxation-toggle").dispatch("pointerleave");
+  assert.equal(band.hidden, true);
+}
 byId.get("focus-toggle").click();
 assert.equal(byId.get("range-label").textContent, "0:10–0:20");
 assert.equal(byId.get("focused-section-title").textContent, "Active Span");

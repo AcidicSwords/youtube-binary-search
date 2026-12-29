@@ -1,6 +1,6 @@
 # Video Cartography — Canonical Implementation
 
-This document describes the release behavior implemented by version 9.2.0. It
+This document describes the release behavior implemented by version 9.3.0. It
 is a module and ownership map, not a history of earlier designs.
 
 ## Ownership
@@ -10,6 +10,7 @@ is a module and ownership map, not a history of earlier designs.
 | `range-geometry.js` | Pure Range, Current Neighborhood, Refine, Step-neighborhood, and interval geometry |
 | `session.js` | Canonical semantic model, operator transactions, endpoint frames, Undo/Redo, Focus, and Guide transactions |
 | `guide.js` | Pin graph, Section and Group lifecycle, canonical Section Weightings, validation, migration, and Group-deletion planning |
+| `guide-storage.js` | Per-video write serialization, revision checks and separate saved copies |
 | `operator-grammar.js` | Frozen proof fixture for matrix identities, keys, areas, and shifted meanings |
 | `timeline-projection.js` | One positive source-time ↔ Timeline-Space map compiled from the effective contributors |
 | `transport.js` | Transient Context and Playback state, observation policy, requested-rate policy, and retry/wrap rebasing |
@@ -66,7 +67,9 @@ rest of the gesture. The pending gesture alone records `visitedMinimum` and
 `visitedMaximum`. Settlement labels the transaction by net direction; if it
 returns to its departure after visiting a positive extent, `Step Reversal`
 retains that extent as the same contiguous Active Span. The envelope is
-then discarded.
+then discarded. Each accepted move calls `settleStepSequence()` to show
+the surviving extent now. `DEFAULT_STEP_GESTURE_TIMING` supplies the 250 ms
+hold delay, 100 ms repeat cadence and 240 ms tap settlement window.
 
 ## Operator routes
 
@@ -85,8 +88,18 @@ Duplicate Retain selects the exact existing result rather than creating another.
 
 The matrix and Guide each own an independent one-shot Shift latch. Physical
 Shift is global and consumes neither latch. `consumeShiftLayer(owner)` clears
-only the latch that supplied the modified action. Alt carries an acquired
+only the latch that supplied the modified action. The Matrix latch changes
+button activation and the five affected keycaps. Direct letter and arrow
+shortcuts read physical modifiers. Alt carries an acquired
 retained object through compatible movement without changing the base operator.
+
+`view.js` reads operator consequences from the same projected model as the
+matrix. `refineActiveSpanRelation()` identifies the departure. Reopen uses
+`getTargets()` on the proposed Neighborhood, and Switch End reads the restored
+Endpoint Frame. Focus tests whether the selected Section matches the current
+Active Span. Relax Weights needs only its acquired identity. The preview
+shares the status line's space while leaving its text and live region intact.
+Errors take precedence.
 
 Release clears a semantic Active Span through Session and separately
 clears the Timeline Selection. The semantic change is Undoable; a
@@ -125,7 +138,7 @@ indistinguishable until Weights are relaxed. The stored values never change.
 The projection exposes its effective `segments`, `weightContributors`, and
 resolved `weightRelaxation`, together with source/timeline conversion,
 distance, midpoint, Step target, Pin-stop ordering, projected extents, and
-`effectiveWeightAtSource()`. Step, Refine, adaptive Reach, hit testing, drag conversion,
+`segmentAtSource()` and `effectiveWeightAtSource()`. Step, Refine, adaptive Reach, hit testing, drag conversion,
 spatial readouts, exact Source-Time Grid, Weight Gradient, and explicitly Textured Playback
 all consume this same object. No consumer rereads raw Guide Weightings to decide
 what counts.
@@ -165,7 +178,7 @@ settle before the map changes. Playback continues. The command itself issues no
 player command, although Textured Playback may read the changed projection
 on a later tick.
 
-Because `view.js` draws Weight Gradient from `projection.weightContributors`,
+Because `view.js` draws Weight Gradient from `projection.segments`,
 complete-map relaxation yields an even Source-Time Grid and no colored Weight
 Gradient while stored Section wires and Guide Weighting values remain intact. A
 Section-scoped relaxation removes only that contributor; overlapping
@@ -194,7 +207,9 @@ one Group may be shown on the Timeline; any number of Groups may independently
 Use Weights. Hidden Groups that Use Weights still contribute to the map.
 In product terms, **Show on Timeline** governs presentation and **Use Weights**
 governs participation in Effective Projection.
-The default Group is ordinary. Only the last Group is protected from deletion.
+The original Group initializes a Guide. Deletion, validation and recovery
+require a nonempty partition. Removing the original Group leaves it absent
+through further edits, Undo and Redo, and subsequent loads.
 `groupDeletionPlan()` is the one authority for permission, reason, heir Group,
 and moved Section identities; kernel mutation, confirmation, tooltip, status,
 and tests consume that plan. A collision in the actual heir refuses deletion.
@@ -208,12 +223,21 @@ Spatial dragging remains on Timeline.
 
 ## Persistence and recovery
 
-Guide persistence is source-keyed under version 10. Older version 1–8 records
-are migrated through the Guide kernel; valid current records round-trip without
-changing identity. User preferences have a separate versioned key and include
+Guide persistence is keyed by video. Older records are migrated through the
+Guide kernel. Valid current records round-trip without changing identity.
+User preferences have a separate versioned key and include
 Step Distance, Nudge, Context, Shift playback, Panorama settings, and pane
 visibility. Temporal Topography bypass, open surfaces, selections, Chapters, and Panorama
 runtime are transient.
+
+`readPreferences()` restores `automaticContext` and `contextDuration`
+independently. It infers the old switch from a positive saved duration only
+when the boolean is absent. A fresh profile and an old zero both yield Off
+and a 5 s duration for Ripple.
+
+While `railMode` is `auto`, source initialization selects Guide on wide screens
+if at least one Pin or Section exists, otherwise Operators. Later edits leave
+that choice alone. Opening or closing a rail explicitly overrides the default.
 
 Guide loading returns an explicit recovery result:
 
@@ -230,13 +254,25 @@ Guide loading returns an explicit recovery result:
 }
 ```
 
-Candidates are inspected newest first. Before an older fallback or empty Guide
-can replace unreadable higher-priority evidence, that evidence is written to a
-unique quarantine envelope. If quarantine fails, the recovered Guide remains
-usable in memory but `safeToRewriteCurrent` prevents destructive persistence.
-Status copy distinguishes no saved Guide from failed recovery and never claims
-preservation when the write failed. A migrated or sanitized record is rewritten
-only when evidence is safe.
+Candidates are inspected newest first. A complete current record bypasses
+repair. A malformed envelope, unknown schema or incompatible video identity
+allows an older candidate to be tried. Before repair or fallback can replace
+the current record, the original bytes must survive in a separate quarantine
+entry. A storage read or quarantine failure disables destructive persistence.
+
+An unchanged Guide snapshot needs no write. A save captures the immutable
+snapshot, its video key and the last exact stored string. A Web Lock for that
+key serializes the revision check and write. Any mismatch sends this tab’s
+edits to a separate Conflict copy. Browsers without Web Locks compare and
+write synchronously, then read back. That fallback can detect a competing
+write already visible at either check. It cannot guarantee atomicity.
+Pending and failed saves stay in memory by video across source switches.
+
+Files exports the retained Guide as JSON. Import and saved copies share
+strict source, schema and geometry checks. Confirmation preserves the prior
+saved version before `replaceGuide()` creates one checkpoint. If a focused
+Section loses its identity or extent, Focus keeps the same Range and return
+Range independently of the replaced Section.
 
 ## Source-generation boundary
 
@@ -336,7 +372,7 @@ one append-only ledger per source.
 ```js
 { kind: "atomic" | "sequence" | "continuous",
   cause, createdAt,
-  units: [{ kind: "jump" | "span", from, to }] }
+  units: [{ kind: "jump" | "passage", from, to }] }
 ```
 
 `app.js` owns every decision about *when* to write. One route, one shape: a
@@ -348,6 +384,14 @@ is what keeps an inert operation — a rename, a Weight, an Undo of either — o
 of the stream without every caller having to test for it. Undo and Redo write
 when they move the reader and not otherwise: semantic history and the Traversal Trace are
 different orders, and traversing one is a route through the other.
+
+Within Playback, `observePlaybackPosition()` keeps one confirmed position
+and records only discontinuities, indexed by Range lap. The IFrame API
+does not identify every seek. The detector allows the elapsed time at the
+confirmed rate plus 2.5 s of forward slack, or 0.75 s of backward jitter.
+Buffering suspends elapsed credit. A smaller seek may look continuous.
+At settlement `recordPlaybackSpans()` splits each lap at these jumps.
+Ghost can recall both ends of each jump and subdivides only the passages.
 
 A gesture resolves one readable stream once, at the moment it begins:
 
@@ -365,15 +409,19 @@ prospects form the newest-first future side. The gesture also freezes Range,
 projection, and effective Step Distance. Reversing changes one index in the same
 stream. A later gesture always resolves a fresh stream.
 
-`session.js` supplies `ghostTraverse`, which amends one captured origin per
-notch, and `settleGhostSequence`, which commits the gesture as one transaction.
+With `G` held, the first plain Left/Right keydown or complete wheel notch
+enters `moveGhost()`. Native repeats are filtered. Both routes use the same
+read, discard partial wheel motion at each accepted input and defer acceptance
+until release of `G`. Escape discards the provisional Candidate.
+
+`session.js` supplies `ghostTraverse`, which amends the preview per occurrence,
+and `settleGhostSequence`, which resolves its surviving extent before checkpoint.
 Historical settlement records the ordinary Anchor-to-Candidate movement through
 `recordTraversal()`. The new occurrence is therefore the next gesture’s newest
 pivot without a Ghost-specific Trace kind or cross-gesture read state.
 
-Where automatic Context is enabled, each Ghost Candidate retargets one Context
-Window rather than opening a new one. Recognition is observation rather than
-traversal and appends no Traversal Trace evidence.
+With Automatic Context enabled, each Ghost Candidate retargets one Context
+Window. Recognition appends no Traversal Trace evidence.
 
 ## Ripple observation and prospect settlement
 
@@ -463,8 +511,10 @@ pause is pending. A nearby keyframe still needs a placement.
 ## Panorama Frame and Panorama Cycle
 
 Outside ordinary playback, the application resolves one Panorama Frame per
-semantic movement. Ownership priority is direct manipulation, then enabled
-Context framing, then the last applicable operator. Step is the default;
+semantic movement. Ownership priority is direct manipulation, then a running
+Context transport or enabled Automatic Context, then the last applicable
+operator. Ripple borrows the Context Frame even when navigation is silent.
+Step is the default;
 Refine and Reopen show their next weighted midpoints; a selected Section shows
 Start/midpoint/End while Current owns that midpoint. Pin manipulation centers
 the Pin between weighted Step destinations, and Section manipulation supplies
@@ -532,9 +582,14 @@ and within the smaller of 0.28 s and half its target separation. This is
 the same tolerance used to correct drift. It limits what the clock can
 offer while a decoder catches up. The IFrame API gives no timestamp for
 the last picture actually painted. A live Step takes the sampled side Address
-and settles Playback at the Center sampled with it. Retain uses that same
-rule for both sides of a frozen Window. A later clock read can already be
-too close to Lead to permit the Step.
+and settles Playback at the Center sampled with it. A later clock read
+can already be too close to Lead to permit the Step.
+
+For either Window Retain command, `frozenWindow()` samples both pictured
+Step destinations against a single fresh Center. `saveExtentAsSection()`
+commits only those Addresses to the Guide without settling Playback.
+`completePlayback()` includes the updated Guide in its return model,
+so Undo can retract Playback and the earlier Retain independently.
 
 Freeze holds the attained offsets. Stretch resumes in
 the same direction, using half the separation as the shared offset when the

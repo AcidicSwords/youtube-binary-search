@@ -98,4 +98,54 @@ async function boot(environment, name) {
     "A read failure cannot be followed by a destructive current-version save.");
 }
 
-console.log("Guide recovery smoke passed: an empty current record is quarantined as evidence, older fallback is non-destructive, quarantine failure is reported, read failure is distinct from absence, and unsafe current records remain read-only.");
+// Valid JSON alone does not establish a usable map. A malformed envelope must
+// yield to an older valid save, while a damaged row must leave its peers intact.
+for (const envelope of [true, false]) {
+  const env = createSmokeEnvironment();
+  const valid = createGuide(VIDEO_ID);
+  ensurePin(valid, 10, { label: "Keep" });
+  const original = JSON.stringify(envelope ? { pins: "broken" } : {
+    ...valid, pins: [...valid.pins, { ...valid.pins[0], id: "lost", t: null }]
+  });
+  env.localStorage.setItem(currentKey, original);
+  if (envelope) env.localStorage.setItem(olderKey, JSON.stringify(valid));
+  await boot(env, "malformed-" + envelope);
+  assert.deepEqual(JSON.parse(env.localStorage.getItem(currentKey)), valid);
+  const quarantine = [...env.localStorage.values.keys()].find(key => key.includes(":unreadable:"));
+  assert.equal(JSON.parse(env.localStorage.getItem(quarantine))[0].stored, original);
+}
+
+async function switchTo(env, videoId) {
+  env.byId.get("youtube-url").value = "https://youtu.be/" + videoId;
+  env.byId.get("load-video").click();
+  await env.flush(8);
+}
+
+// Synchronous fallback without Web Locks. Even asking a stale clean tab to
+// leave its source must leave a newer Guide intact. A dirty tab gets a copy.
+for (const edit of [false, true]) {
+  const env = createSmokeEnvironment();
+  await boot(env, "stale-" + edit);
+  const newer = createGuide(VIDEO_ID);
+  ensurePin(newer, 35, { label: "Other tab" });
+  env.localStorage.setItem(currentKey, JSON.stringify(newer));
+  if (edit) env.byId.get("retain").click();
+  await switchTo(env, "M7lc1UVf-VE");
+  assert.deepEqual(JSON.parse(env.localStorage.getItem(currentKey)), newer);
+  const copies = [...env.localStorage.values.keys()].filter(key => key.includes(":conflict:"));
+  assert.equal(copies.length, Number(edit));
+  if (edit) assert.equal(JSON.parse(env.localStorage.getItem(copies[0])).pins[0].t, 0);
+}
+
+{
+  const env = createSmokeEnvironment();
+  await boot(env, "failed-save");
+  env.localStorage.throwOnSet = true;
+  env.byId.get("retain").click();
+  await switchTo(env, "M7lc1UVf-VE");
+  await switchTo(env, VIDEO_ID);
+  assert.equal(env.byId.get("pins-list-count").textContent, "1");
+  assert.match(env.byId.get("guide-save-warning").textContent, /Export/);
+}
+
+console.log("Guide recovery passed. Damaged records are preserved, stale tabs keep separate edits and unsaved drafts survive source changes.");

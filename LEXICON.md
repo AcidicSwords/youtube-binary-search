@@ -433,7 +433,7 @@ Each canonical term carries:
 
 ### Weight Gradient
 - **Class** presentation · **Owner** `view.js`
-- **Definition** Continuous visual representation of topographic variation.
+- **Definition** Violet below neutral Effective Weight, teal above it. Strength follows the magnitude of the logarithm of the local product.
 - **Code stem** `weightGradient` · **UI label** Weight Gradient
 - **Forbidden synonyms** deformation-atmosphere, atmosphere, terrain line.
 
@@ -495,7 +495,9 @@ Each canonical term carries:
 
 ### Automatic Context
 - **Class** state · **Owner** `app.js`
-- **Definition** Configured nearby observation after eligible traversal.
+- **Definition** Remembered choice to observe Current after eligible traversal
+  or hear a Ghost Candidate during recall. Off by default. Ripple remains
+  available in either setting.
 - **Code stem** `automaticContext` · **UI label** Automatic Context
 - **Qualifiers** Context Window, Context Playback, Context Duration.
 - **Non-effects** Recognizes a Current already reached; it is observation, not
@@ -503,7 +505,8 @@ Each canonical term carries:
 
 ### Context Window
 - **Class** object · **Owner** `transport.js`
-- **Definition** Bounded interval around Current used by Context Playback.
+- **Definition** Source interval around Current, a Ghost Candidate or the Ripple
+  Observation Address used by Context Playback. Range clips each side independently.
 - **Code stem** `contextWindow` · **UI label** Context Window
 - **Non-effects** Not called a span in visible language; not an Active Span.
 
@@ -515,7 +518,8 @@ Each canonical term carries:
 
 ### Context Duration
 - **Class** attribute · **Owner** `app.js`
-- **Definition** Configured total Source-Time span of the Context Window.
+- **Definition** Positive Source-Time duration requested before clipping the
+  Context Window. Shared by Automatic Context and Ripple. Defaults to 5 s.
 - **Code stem** `contextDuration` · **UI label** Context Duration
 - **Forbidden synonyms** Center-only duration, `contextSeconds` (legacy
   persisted key; read-only compatibility).
@@ -523,7 +527,7 @@ Each canonical term carries:
 ### Ripple
 - **Class** operator · observation · **Owner** `app.js` · **Gesture**
   `Shift+click` on bare Timeline ground
-- **Definition** Observe a non-Current Timeline Address through the shared
+- **Definition** Observe the pointed Timeline Address through the shared
   Context transport. Only successful completion publishes its resolved Context
   boundaries onto the newest-first future side of Ghost's one traversal stream.
 - **Code stem** `ripple` / `rippleObservation` · **UI label** Ripple
@@ -713,7 +717,7 @@ Each canonical term carries:
 
 ### Ghost
 - **Class** operator · **Owner** `app.js`, `session.js` · **Key** held `G` +
-  wheel
+  Left/Right or wheel down/up
 - **Definition** Operator that reads `past LIFO ← Current → future LIFO` from
   the newest historical occurrence matching Current. Each gesture freezes a new
   stream and preserves the semantic environment while scanning. Available

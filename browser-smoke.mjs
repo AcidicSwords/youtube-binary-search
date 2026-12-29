@@ -87,7 +87,9 @@ try {
   // The operator grammar is physical, not merely a DOM naming convention.
   // Measure the rendered square and every row/column before any journey uses
   // the matrix indirectly through keyboard routes.
-  await page.click("#operator-toggle");
+  assert.equal(await page.getAttribute("#operator-toggle", "aria-expanded"), "true",
+    "A fresh source opens Operators beside the pictures.");
+  assert.equal(await page.getAttribute("#guide-toggle", "aria-expanded"), "false");
   await settle(180);
   const matrix = await page.evaluate(() => {
     const ids = [
@@ -176,6 +178,9 @@ try {
   assert.equal(await text("#step-forward-label"), "Next Pin");
   assert.equal(await text("#retain-label"), "Retain Section");
   assert.equal(await text("#retain-meta"), "No Active Span");
+  const keycaps = () => page.$$eval(".navigation-deck kbd", keys => keys.map(key => key.textContent));
+  assert.deepEqual(await keycaps(), ["⇧Q", "W", "⇧E", "⇧A", "S", "⇧D", "R", "⇧T", "F"]);
+  assert.match(await text("#matrix-hint"), /Hold Shift for keys/);
   assert.equal(await page.$eval("#retain", element => element.disabled), true,
     "Shifted Retain refuses a missing Active Span.");
   const shiftedMatrix = await page.evaluate(() => {
@@ -194,6 +199,7 @@ try {
       && Math.abs(cell.height - flatCells[index].height) <= 1
   ), "Shifted labels do not resize a matrix cell.");
   await page.click("#shift-layer-toggle");
+  assert.deepEqual(await keycaps(), ["Q", "W", "E", "A", "S", "D", "R", "T", "F"]);
   await settle(80);
   await page.click("#guide-toggle");
   await settle(180);
@@ -939,8 +945,8 @@ try {
   // when scrolling the controls takes the whole player off screen.
   await page.setViewportSize({ width: 390, height: 580 });
   await page.evaluate(() => {
-    const input = document.getElementById("context-duration");
-    input.value = "5";
+    const input = document.getElementById("automatic-context");
+    input.checked = true;
     input.dispatchEvent(new Event("change", { bubbles: true }));
     window.scrollTo(0, document.body.scrollHeight);
   });
@@ -964,8 +970,8 @@ try {
   // chooses between the pictures. Measure the glyphs as well as the boxes.
   await page.evaluate(() => {
     window.__players.player.duration = 73277.905;
-    const input = document.getElementById("context-duration");
-    input.value = "0";
+    const input = document.getElementById("automatic-context");
+    input.checked = false;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await page.fill("#youtube-url", "https://youtu.be/longclock01?t=68114.99");

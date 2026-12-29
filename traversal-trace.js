@@ -120,7 +120,7 @@ export function appendSequenceTraversal(traversalTrace, { points, cause, created
 
 export function appendObservedPassages(traversalTrace, { spans, cause, createdAt } = {}) {
   const units = (Array.isArray(spans) ? spans : []).map(span => ({
-    kind: UNIT_KIND.PASSAGE,
+    kind: span?.kind === UNIT_KIND.JUMP ? UNIT_KIND.JUMP : UNIT_KIND.PASSAGE,
     from: Number(span?.from),
     to: Number(span?.to)
   }));

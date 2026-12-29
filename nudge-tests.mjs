@@ -16,8 +16,8 @@ await flush();
 byId.get("youtube-url").value = "https://youtu.be/dQw4w9WgXcQ";
 byId.get("load-video").click();
 await flush(5);
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 await flush();
 
 // A verified frame duration is unavailable from the YouTube adapter, so the

@@ -18,6 +18,11 @@ settings, volume, and fullscreen stay accessible.
 Paste a YouTube URL or video ID and choose **Load**. URL start times are honored.
 YouTube may show a poster at first. Even before Play, a movement requests
 a still picture at the new Address.
+
+On a wide screen, a video with no Pins or Sections opens with **Operators**
+beside the pictures. A saved map opens with **Guide**. Press `O` for Operators
+or `I` for Guide. Your choice holds as you work.
+
 Plain `Space` plays or pauses a `1×` Panorama. `Shift+Space` invokes either:
 
 - **Fixed Shift Playback:** Center-only at the configured rate.
@@ -36,9 +41,10 @@ Tail | Center | Lead
 Outside playback, the three panes preview the relation relevant to the active
 operation: Step and Go destinations, Refine/Reopen candidates, Section
 Start–midpoint–End, Pin neighborhoods, or direct-manipulation candidates.
-Automatic Context temporarily shows its clipped Window boundaries while Center
-follows Current or the ordinary Cursor. Use Play in the middle of Center or
-`Space` to start all three phases together.
+Navigation starts silent. For a short listen after each move, turn on
+**Automatic Context** in State & Settings. Tail and Lead then show the
+clipped Context Window around Current, even after Center returns to rest.
+Use Play in the middle of Center or `Space` to start all three phases together.
 
 During Panorama Playback the sides cycle between Inner and Outer Offsets.
 New users begin with these settings.
@@ -56,9 +62,12 @@ under each side with the width of its part of the Window. Even a fixed
 gap can stretch on the map as it enters a weighted passage.
 
 Follow the brackets on the Timeline. They show the **Panorama Window**
-between the two pictures you can Step to. Freeze closes the outline. Choose
-**Panorama Window** in **Retain Section** to keep that passage in the Guide.
-If either side is unavailable, the Window waits for both pictures.
+between the two pictures you can Step to. Freeze closes the outline. Press
+**Retain** on the time pair beside **Stretch Panorama** to keep the passage
+as a Section while all three pictures continue. To give it a title, choose
+**Panorama Window** in the Guide’s **Retain Section** form. Both actions
+take the two Addresses at the moment you press. If either side is unavailable,
+the Window waits for both pictures.
 
 ## Timeline and Guide
 
@@ -67,6 +76,11 @@ authoritative. Overlaps compose multiplicatively. The Weight Gradient shows
 compression or expansion; the Source-Time Grid shows the exact projected
 spacing. Drawing, hit testing, dragging, Step, Refine, Reach, spatial readouts,
 and Textured Playback all consume the same Effective Projection.
+
+Point at the ruler or focus Current to see why an interval has its width.
+For example, `1.25 × 4 = 5×` means each second there receives five Timeline
+units. The strip under the pictures names the contributing Sections, even
+when a Group is hidden.
 
 `X` **Relax Weights** for the acquired Timeline Section, or for the complete map
 when no Section is acquired. Press it again on that scope to **Restore Weights**.
@@ -79,6 +93,21 @@ can link it again. One Group may be shown on the Timeline; independently, any
 number may **Use Weights**. New Guides begin at `Group 1`.
 **Show on Timeline** governs presentation; **Use Weights** governs projection
 participation.
+
+Hover or focus a Pin to trace its visible Sections. If several Pins share
+the same Address, `Shift+A` and `Shift+D` take you there from either side.
+Choose a Pin in the cluster or Guide to edit it.
+
+### Keep a Guide
+
+The browser saves a separate Guide for each video. Open **Guide → Files →
+Export Guide** to take the Pins, Sections, Groups and Weightings with you.
+Load the same video before using **Import Guide**. Confirming replaces the
+map in one undoable edit. **Files** keeps the previous saved Guide.
+
+If two tabs edit the same map, look in **Files** for a **Conflict** copy.
+Reopen the video to see the saved Guide, then choose the copy to restore it.
+If saving fails, export any unsaved work before closing the page.
 
 ## Operators
 
@@ -95,7 +124,16 @@ R  Release            T  Retain          F  Focus / Unfocus
 - `R` releases the Active Span and Timeline Selection.
 - `T` retains Current as a Pin; `Shift+T` retains a positive Active Span as a
   Section. Exact duplicates are selected, not recreated.
-- `F` focuses the acquired Section or Active Span; invoke again to unfocus.
+- `F` focuses the Active Span, using the acquired Section when its ends match.
+  With no Active Span, it can focus the acquired Section. Press again to unfocus.
+
+Hover or Tab to an operator to see its effect without moving the pictures.
+Hold Shift to compare the two choices on the same map. The **Shift layer**
+button changes the next eligible matrix button. Keyboard shortcuts always
+use the physical modifier.
+
+Tap `D` then `A` quickly. The Active Span shows the passage you just crossed
+even when you return to the starting Address. One Undo reverses that gesture.
 
 Direct dragging and Guide controls resolve through the same operations as keys
 and buttons. Nudge is exact Source-Time adjustment. Alt **Carry** translates the
@@ -131,19 +169,22 @@ you listen around that point while keeping Current.
 
 ## Ripple and Ghost
 
-`Shift+click` bare Timeline ground to **Ripple**-observe an Address through the
-ordinary Context transport. Current does not move. The ordinary Cursor shows
-the observation; there is no Ripple-specific Timeline marker. Only a completed
-observation publishes its End and Start as newest-first future prospects.
+`Shift+click` bare Timeline ground to hear a **Ripple** at that Address.
+Ripple uses the ordinary Context transport even with Automatic Context off.
+**Context Duration** starts at five seconds. Each side clips independently
+at Range. The Cursor follows the observation while Current stays put.
+Only a completed Ripple makes End and then Start available to Ghost.
 
-Hold `G` and wheel to scan one frozen stream. Release `G` to settle.
+Hold `G` and press `←` or scroll down to go back through encounters.
+Press `→` or scroll up to go forward. Try that immediately after a Ripple
+to visit its End, then its Start. Release `G` to accept the Candidate.
 
 ```text
 past LIFO ← Current → future LIFO
 ```
 
-Scanning changes nothing. Historical settlement records one ordinary movement
-and becomes the newest past occurrence. Future settlement uses ordinary Go and
+Scanning leaves Current and history intact. Historical settlement records
+one ordinary movement and becomes the newest past occurrence. Future settlement uses ordinary Go and
 consumes only the exact prospect after success. Escape cancels without settling.
 
 ## Shortcuts
@@ -164,7 +205,7 @@ consumes only the exact prospect after success. Escape cancels without settling.
 | `[` / `]` | Decrease / increase Step Distance |
 | `,` / `.` | Nudge backward / forward |
 | `I` / `O` | Guide / Operators and State & Settings |
-| Hold `G` + wheel | Ghost scan |
+| Hold `G` + `←` / `→` or wheel | Ghost scan backward / forward |
 | `Alt` + compatible traversal | Carry Timeline Selection |
 | `Esc` | Cancel active manipulation or close transient UI |
 | `?` | Shortcut help |

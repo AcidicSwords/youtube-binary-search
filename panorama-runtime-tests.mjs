@@ -660,6 +660,9 @@ for (const [rate, delay, settled] of [
     h.controller.tick();
     const window = h.controller.snapshot().span;
     assert.ok(window.available && window.frozen);
+    const retain = h.elements.get("retain-panorama-window");
+    assert.equal(retain.disabled, false);
+    assert.equal(h.controller.frozenWindow(null), null, "A missing Center sample cannot reuse the last one.");
     assert.equal(window.start, h.controller.getStepSelection("tail").address);
     assert.equal(window.end, h.controller.getStepSelection("lead").address);
     assert.equal(window.start, 48.04);
@@ -675,10 +678,12 @@ for (const [rate, delay, settled] of [
     h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
     const held = h.controller.cycle();
     h.lead().setState(YOUTUBE_STATE.BUFFERING);
+    assert.equal(retain.disabled, true);
     assert.equal(h.controller.frozenWindow(), null, "Do not save a stale Window between ticks.");
     assert.equal(h.controller.snapshot().span.available, false, "Withdraw the Window on the same event.");
     h.lead().finishPlay();
     const returned = h.controller.snapshot().span;
+    assert.equal(retain.disabled, false);
     assert.ok(returned.available && returned.frozen, "The two pictures are usable again before a poll.");
     assert.equal(returned.start, 48.06);
     assert.equal(returned.end, 52.19);
@@ -687,6 +692,7 @@ for (const [rate, delay, settled] of [
       p.commands.filter(([key]) => ["place", "play", "pause"].includes(key)));
     const before = placements();
     h.controller.stretch();
+    assert.equal(retain.disabled, true);
     assert.deepEqual(placements(), before, "Resume a moving Window by rate alone.");
     h.lead().setTime(58);
     h.lead().setState(YOUTUBE_STATE.BUFFERING);
@@ -697,6 +703,35 @@ for (const [rate, delay, settled] of [
       "Freeze cannot acquire a stale decoder address during buffering.");
     assert.equal(h.controller.snapshot().span.available, false);
     assert.equal(h.controller.getStepSelection("lead"), null);
+  } finally {
+    h.restore();
+  }
+}
+
+// In a narrow Focus a side can show the remaining distance and be stepped
+// to even though it has no room for the Cycle's configured inner offset.
+{
+  const h = makeHarness();
+  try {
+    h.snapshot.range = { start: 49.755, end: 50.245 };
+    h.snapshot.panoramaCycle = { inner: 0.25, outer: 2.5, rate: 0.25 };
+    h.controller.tick();
+    h.controller.playFromGesture({ center: 50 });
+    h.snapshot.transportKind = "playback";
+    h.snapshot.center.state = YOUTUBE_STATE.PLAYING;
+    h.controller.tick();
+    const toggle = h.elements.get("panorama-both-toggle");
+    assert.equal(h.elements.get("panorama-transport-state").textContent, "Parked");
+    assert.equal(toggle.disabled, true);
+    assert.equal(h.controller.getStepSelection("tail").address, 49.755);
+    assert.equal(h.controller.getStepSelection("lead").address, 50.245);
+    toggle.click();
+    assert.equal(h.controller.cycle().frozen, false, "No cycling side means no pending Freeze.");
+    h.snapshot.center.time = 50.01;
+    h.controller.tick();
+    assert.equal(toggle.disabled, false);
+    assert.match(toggle.getAttribute("aria-label"), /Freeze Panorama · Tail/);
+    assert.equal(h.elements.get("panorama-transport-state").textContent, "Cycling out");
   } finally {
     h.restore();
   }

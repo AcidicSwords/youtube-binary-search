@@ -33,8 +33,6 @@ import {
   isSectionWeighting,
   normalizeSectionWeighting,
   setSectionWeighting,
-  DEFAULT_GROUP_ID,
-  shownGroup,
   createGroup,
   setGroupState,
   groupIsShown,
@@ -766,6 +764,7 @@ export function workFromExtent(session, extent, options = {}) {
       && sameAddress(model.activeSpan?.start, start)
       && sameAddress(model.activeSpan?.end, end)
       && model.activeSpan?.operator === operator
+      && (!options.sectionId || model.activeSpan?.sectionId === options.sectionId)
     );
     if (alreadySelected) return { changed: false, reason: "selected-section" };
 
@@ -784,6 +783,7 @@ export function workFromExtent(session, extent, options = {}) {
         activeEnd: "end"
       }
     );
+    if (options.sectionId) model.activeSpan.sectionId = options.sectionId;
     model.lastOperator = operator;
 
     return {
@@ -805,6 +805,7 @@ export function goToGuideSection(session, sectionId, options = {}) {
   if (!section) return unchanged(session, "missing-section");
   return workFromExtent(session, section, {
     ...options,
+    sectionId,
     label: options.label || "Select Section",
     operator: options.operator || "section"
   });
@@ -1292,7 +1293,7 @@ export function retainCurrentAsPin(session, label = "", selection = null) {
   }, { guideEdit: true });
 }
 
-export function saveExtentAsSection(session, extent, label, provenance = "extent") {
+export function saveExtentAsSection(session, extent, label, provenance = "extent", options = {}) {
   if (
     !extent
     || !Number.isFinite(extent.start)
@@ -1315,25 +1316,26 @@ export function saveExtentAsSection(session, extent, label, provenance = "extent
   }
   // Let createSection check duplication after resolving the endpoint
   // identities. A first match by Address alone is ambiguous after Unlink.
-  const targetGroupId = shownGroup(session.model.guide)?.id || DEFAULT_GROUP_ID;
-
   return commit(session, "Save Section", draft => {
     const value = selectedStartPin && selectedEndPin
       ? createSection(
           draft.guide,
           selectedStartPin.id,
           selectedEndPin.id,
-          { label: text, provenance, groupId: targetGroupId }
+          { label: text, provenance }
         )
       : createSectionFromTimes(
           draft.guide,
           extent.start,
           extent.end,
-          { label: text, provenance, groupId: targetGroupId }
+          { label: text, provenance }
         );
     if (!value.created) {
       return { changed: false, reason: "duplicate-section", value };
     }
+    // Only Retain Active Span binds the working passage to the new
+    // Section. A Window or pair of Pins can be saved during another task.
+    if (options.retainActiveSpan) draft.activeSpan.sectionId = value.section.id;
     return { changed: true, guideChanged: true, value };
   }, { guideEdit: true });
 }
@@ -1341,12 +1343,14 @@ export function saveExtentAsSection(session, extent, label, provenance = "extent
 export function retainActiveSpanAsSection(session, label, selection = null) {
   const { guide, activeSpan } = session.model;
   if (!activeSpan) return unchanged(session, "no-active-span");
-  const acquired = selectedSectionForSpan(guide, selection, activeSpan);
+  const owner = activeSpan.sectionId ? { kind: "section", id: activeSpan.sectionId } : selection;
+  const acquired = selectedSectionForSpan(guide, owner, activeSpan);
   return saveExtentAsSection(
     session,
     acquired || activeSpan,
     label,
-    `activeSpan:${session.model.activeSpan.operator}`
+    `activeSpan:${session.model.activeSpan.operator}`,
+    { retainActiveSpan: true }
   );
 }
 
@@ -1372,6 +1376,7 @@ export function deleteGuidePin(session, pinId, options = {}) {
     const sectionIds = sectionsForPin(draft.guide, pinId)
       .map(section => section.id);
     for (const sectionId of sectionIds) deleteSection(draft.guide, sectionId);
+    if (sectionIds.includes(draft.activeSpan?.sectionId)) delete draft.activeSpan.sectionId;
     const pin = getPin(draft.guide, pinId);
     const value = pin
       ? deletePin(draft.guide, pinId)
@@ -1434,11 +1439,14 @@ function rebaseFocusedGuideSection(model) {
 function rebaseActiveSpanBounds(model, movements) {
   const activeSpan = model.activeSpan;
   if (!activeSpan) return { changed: false, cleared: false };
-  const destinationFor = bound => movements.find(
-    movement => sameAddress(bound, movement.source)
+  // A selected Section follows its own Pins. Unlink can leave another
+  // independent Pin at exactly the same Address.
+  const owner = activeSpan.sectionId && resolveSection(model.guide, activeSpan.sectionId);
+  const destinationFor = (bound, pinId) => movements.find(
+    movement => (!owner || movement.pinId === pinId) && sameAddress(bound, movement.source)
   )?.destination;
-  const movedStart = destinationFor(activeSpan.start);
-  const movedEnd = destinationFor(activeSpan.end);
+  const movedStart = destinationFor(activeSpan.start, owner?.startPinId);
+  const movedEnd = destinationFor(activeSpan.end, owner?.endPinId);
   if (!Number.isFinite(movedStart) && !Number.isFinite(movedEnd)) {
     return { changed: false, cleared: false };
   }
@@ -1551,6 +1559,29 @@ export function planGuideGroupDeletion(session, groupId) {
   return groupDeletionPlan(session?.model?.guide, groupId);
 }
 
+// Replacing the map is one undoable edit. Preserve Current and Range even if
+// a formerly focused Section disappears or the file has moved its endpoints.
+export function replaceGuide(session, guide) {
+  return commit(session, "Replace Guide", draft => {
+    const stillOwns = (id, extent) => {
+      const section = resolveSection(guide, id);
+      return section && sameAddress(section.start, extent.start) && sameAddress(section.end, extent.end);
+    };
+    if (draft.focus?.sectionId && !stillOwns(draft.focus.sectionId, draft.range)) {
+      draft.focus = {
+        kind: FOCUS_KIND.ACTIVE_SPAN,
+        extent: { ...draft.range },
+        returnRange: draft.focus.returnRange
+      };
+    }
+    if (draft.activeSpan?.sectionId && !stillOwns(draft.activeSpan.sectionId, draft.activeSpan)) {
+      delete draft.activeSpan.sectionId;
+    }
+    draft.guide = guide;
+    return { changed: true, guideChanged: true };
+  });
+}
+
 // A Group is an organizing choice, not an owner: deleting one rehomes its
 // Sections in the actual heir named by the shared plan.
 export function deleteGuideGroup(session, groupId) {
@@ -1637,7 +1668,7 @@ export function moveGuidePin(session, pinId, address, options = {}) {
     });
     if (!value.changed) return value;
     return finishGuideMovement(draft, value, [
-      { source, destination: value.destination }
+      { pinId, source, destination: value.destination }
     ], options.carry);
   };
   return options.amend
@@ -1659,8 +1690,8 @@ export function moveGuideSection(session, sectionId, requestedDelta, options = {
     );
     if (!value.changed) return value;
     return finishGuideMovement(draft, value, [
-      { source: source.start, destination: value.section.start },
-      { source: source.end, destination: value.section.end }
+      { pinId: source.startPinId, source: source.start, destination: value.section.start },
+      { pinId: source.endPinId, source: source.end, destination: value.section.end }
     ], options.carry);
   };
   return options.amend
@@ -1728,6 +1759,7 @@ export function deleteGuideSection(session, sectionId) {
       clearActiveSpanOutsideRange(draft);
     }
     const changed = deleteSection(draft.guide, sectionId);
+    if (draft.activeSpan?.sectionId === sectionId) delete draft.activeSpan.sectionId;
     const moved = !sameAddress(draft.neighborhood.C, departure);
     return {
       changed,

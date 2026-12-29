@@ -13,8 +13,8 @@ byId.get("load-video").click();
 await flush(5);
 await poll();
 
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 byId.get("timeline").dispatch("click", {
   target: byId.get("timeline"),
   clientX: 500
@@ -228,12 +228,17 @@ assert.equal(
   assert.deepEqual(extent("active-span-fill"), ["0%", "60%"], "Preview moves nothing.");
   press("a");
   assert.deepEqual(extent("active-span-fill"), ["50%", "10%"]);
+  assert.equal(byId.get("active-span-fill").dataset.pending, "true",
+    "The surviving extent is still part of the open Step gesture.");
   forward.dispatch("pointerenter");
   assert.deepEqual(extent("action-preview-fill"), ["0%", "60%"],
     "A third tap still measures from the original frame.");
   press("d");
   assert.deepEqual(extent("active-span-fill"), ["0%", "60%"]);
   assert.equal(Number(byId.get("return-action").dataset.depth), depth + 1);
+  await env.delay(300);
+  assert.equal(byId.get("active-span-fill").dataset.pending, "false");
+  assert.deepEqual(extent("active-span-fill"), ["0%", "60%"], "Settlement keeps the drawn extent.");
   byId.get("return-action").click();
   assert.equal(currentText(), "Current 0:50");
 }

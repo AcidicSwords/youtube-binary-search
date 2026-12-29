@@ -166,15 +166,10 @@ export async function loadVideo(page, url = "https://youtu.be/dQw4w9WgXcQ") {
   await page.waitForFunction(
     () => document.getElementById("duration-time")?.textContent?.trim() === "1:40"
   );
-  // Context observation would otherwise start after every traversal and make
-  // timing the subject of tests that are about something else. It is set
-  // directly rather than through the control, which lives in the State & Settings
-  // panel and is genuinely not visible while the rail is showing Guide -- a
-  // fact the DOM-free harness cannot represent and these tests should not
-  // work around by opening panels they are not testing.
+  // Return to silent navigation even when an earlier test enabled Context.
   await page.evaluate(() => {
-    const field = document.getElementById("context-duration");
-    field.value = "0";
+    const field = document.getElementById("automatic-context");
+    field.checked = false;
     field.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }

@@ -599,6 +599,7 @@ export function selectedSectionForSpan(guide, selection, span) {
   if (selection?.kind !== "section") return null;
   const section = resolveSection(guide, selection.id);
   if (!section || !span) return section;
+  if (span.sectionId && section.id !== span.sectionId) return null;
   return sameAddress(section.start, span.start) && sameAddress(section.end, span.end)
     ? section : null;
 }
@@ -1002,14 +1003,25 @@ function timelineStops(guide, range, projection = null) {
   );
 }
 
+// Traversal chooses an Address. At a tie neither approach direction nor
+// creation order supplies an identity to edit. Preview consumes this too.
+function pinStop(stops, index) {
+  const stop = stops[index];
+  if (!stop) return null;
+  if (stop.stopKind !== "pin" || (!sameAddress(stop.t, stops[index - 1]?.t)
+    && !sameAddress(stop.t, stops[index + 1]?.t))) return stop;
+  const count = stops.filter(other => sameAddress(stop.t, other.t)).length;
+  return { t: stop.t, timeline: stop.timeline, stopKind: "cluster", id: null, label: `${count} Pins` };
+}
+
 export function previousPin(guide, current, range, projection = null) {
   const stops = timelineStops(guide, range, projection);
-  return stops.findLast(item => current - item.t > EPSILON) || null;
+  return pinStop(stops, stops.findLastIndex(item => current - item.t > EPSILON));
 }
 
 export function nextPin(guide, current, range, projection = null) {
   const stops = timelineStops(guide, range, projection);
-  return stops.find(item => item.t - current > EPSILON) || null;
+  return pinStop(stops, stops.findIndex(item => item.t - current > EPSILON));
 }
 
 export function sortedSections(guide) {
@@ -1085,6 +1097,12 @@ export function normalizeGuide(parsed, videoId) {
       : sourceGroups.find(source => source?.visible === true)?.id
   );
   const defaultSource = sourceGroups.find(source => source?.id === DEFAULT_GROUP_ID);
+  // Removing the original Group is an ordinary edit. Only pre-Group saves
+  // and empty partitions need a new Group to own their recovered Sections.
+  if (!defaultSource && sourceGroups.some(group => group?.id)) {
+    guide.groups = [];
+    guide.shownGroupId = null;
+  }
   const defaultGroup = guide.groups.find(group => group.id === DEFAULT_GROUP_ID);
   if (defaultSource && defaultGroup) {
     defaultGroup.label = String(defaultSource.label || "Map").trim();
@@ -1123,7 +1141,7 @@ export function normalizeGuide(parsed, videoId) {
 
   const idMap = new Map();
   for (const source of sourcePins) {
-    if (!source?.id || !Number.isFinite(Number(source.t))) continue;
+    if (!source?.id || source.t == null || !Number.isFinite(Number(source.t))) continue;
     const id = source.id.startsWith?.("mark-")
       ? source.id.replace(/^mark-/, "pin-")
       : source.id;
@@ -1157,7 +1175,7 @@ export function normalizeGuide(parsed, videoId) {
         : source.collapsed === true
           ? 0.25
           : normalizeSectionWeighting(source.weighting ?? source.weight),
-      groupId: source.groupId || DEFAULT_GROUP_ID,
+      groupId: source.groupId || resolveGroup(guide, DEFAULT_GROUP_ID).id,
       provenance: source.provenance || null,
       createdAt: Number(source.createdAt) || now(),
       updatedAt: Number(source.updatedAt) || Number(source.createdAt) || now()
@@ -1165,7 +1183,7 @@ export function normalizeGuide(parsed, videoId) {
     if (resolveSection({ ...guide, sections: [section] }, section)) guide.sections.push(section);
   }
 
-  guide.updatedAt = now();
+  guide.updatedAt = Number(parsed?.updatedAt) || now();
   return guide;
 }
 
@@ -1214,7 +1232,6 @@ export function validateGuide(guide, duration) {
   const end = Math.max(0, Number(duration) || 0);
   const ids = new Set();
   const groupIds = new Set();
-  let defaultGroups = 0;
   let shownGroups = 0;
 
   for (const group of guide.groups) {
@@ -1226,17 +1243,14 @@ export function validateGuide(guide, duration) {
       || !Number.isFinite(group.createdAt)
       || !Number.isFinite(group.updatedAt)
     ) return false;
-    if (group.id === DEFAULT_GROUP_ID) defaultGroups += 1;
     if (group.id === guide.shownGroupId) shownGroups += 1;
     ids.add(group.id);
     groupIds.add(group.id);
   }
-  // Exactly one Map, and at most one named drawn Group -- null is the ordinary
-  // way to say "draw nothing". When a Group is named it is drawn first, so the
-  // Guide's order states the relation it renders.
+  // At least one Group must survive. The drawn Group, if any, is first.
   const drawsNothing = guide.shownGroupId === null;
   if (
-    defaultGroups !== 1
+    groupIds.size === 0
     || (drawsNothing ? shownGroups !== 0 : shownGroups !== 1)
     || (!drawsNothing && guide.groups[0]?.id !== guide.shownGroupId)
   ) return false;
@@ -1276,6 +1290,25 @@ export function validateGuide(guide, duration) {
     ids.add(section.id);
   }
   return true;
+}
+
+// Files must already describe a complete Guide for this source. Unlike old
+// browser saves, they never pass through repair, coercion or migration.
+export function validateGuideFile(value, videoId, duration) {
+  if (!videoId || value?.version !== 10 || value.videoId !== videoId
+    || !Number.isFinite(value.updatedAt) || !validateGuide(value, duration)) return false;
+  const validId = row => typeof row.id === "string" && /^[\w.:-]+$/.test(row.id);
+  const validEntry = row => validId(row) && row.videoId === videoId
+    && typeof row.label === "string"
+    && (row.provenance == null || ["string", "object"].includes(typeof row.provenance));
+  const identities = new Set();
+  for (const section of value.sections) {
+    if (!validEntry(section) || typeof section.weighting !== "number") return false;
+    const key = sectionIdentityKey(section.startPinId, section.endPinId, section.label, section.groupId);
+    if (identities.has(key)) return false;
+    identities.add(key);
+  }
+  return value.groups.every(validId) && value.pins.every(validEntry);
 }
 
 /**
@@ -1329,14 +1362,10 @@ export function sanitizeGuide(input, videoId, duration) {
       ? storedShownId
       : sourceGroups.find(group => group?.visible === true)?.id
   );
-  recoverGroup(
-    sourceGroups.find(group => group?.id === DEFAULT_GROUP_ID),
-    DEFAULT_GROUP_ID
-  );
   for (const sourceGroup of sourceGroups) {
-    if (!sourceGroup?.id || sourceGroup.id === DEFAULT_GROUP_ID) continue;
     recoverGroup(sourceGroup);
   }
+  if (!guide.groups.length) recoverGroup(null, DEFAULT_GROUP_ID);
   // An explicit null is a choice ("draw nothing"), so it survives the round
   // trip. Anything else that fails to resolve is damage, and damage falls back
   // to a real Group rather than blanking the map.
@@ -1404,7 +1433,7 @@ export function sanitizeGuide(input, videoId, duration) {
       : [secondPinId, firstPinId];
     const groupId = validGroupIds.has(sourceSection.groupId)
       ? sourceSection.groupId
-      : DEFAULT_GROUP_ID;
+      : resolveGroup(guide, DEFAULT_GROUP_ID).id;
     const duplicateKey = sectionIdentityKey(
       startPinId,
       endPinId,

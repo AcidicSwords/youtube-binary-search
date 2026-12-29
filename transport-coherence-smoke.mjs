@@ -15,8 +15,8 @@ await flush(5);
 await poll();
 await flush(3);
 
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 for (const clientX of [250, 500]) {
   byId.get("timeline").dispatch("click", {
     target: byId.get("timeline"),
@@ -539,6 +539,11 @@ for (const wraps of [1, 2]) {
   await flush();
   for (let lap = 0; lap < wraps; lap++) {
     await poll();
+    // Watch the approach. A single instantaneous jump would be a scrub.
+    for (let second = center.currentTime + 2; second < 79.98; second += 2) {
+      center.currentTime = second;
+      await poll();
+    }
     center.currentTime = 79.98;
     await poll();
     assert.equal(center.currentTime, 79.98, "A proper Range includes its last 20 ms.");
@@ -554,6 +559,10 @@ for (const wraps of [1, 2]) {
     center.applyPendingPlacement();
     assert.equal(center.currentTime, 20);
   }
+  await poll();
+  center.currentTime = 22;
+  await poll();
+  center.currentTime = 24;
   await poll();
   center.currentTime = 25;
   await poll();
@@ -577,6 +586,38 @@ for (const wraps of [1, 2]) {
   byId.get("return-action").click();
   await flush();
   assert.equal(currentText(), "Current 1:00", "All laps settle in one transaction.");
+}
+
+// A native scrub is a jump within one live transport. Ghost can return to
+// the two passages but must never offer a grid across their unseen gap.
+{
+  byId.get("youtube-url").value = "nativejmp01";
+  byId.get("load-video").click();
+  await settle();
+  byId.get("center-transport-surface").click();
+  await settle();
+  center.currentTime = 2;
+  await poll();
+  center.state = 3;
+  center.emitState(3);
+  await settle();
+  center.currentTime = 72;
+  center.state = 1;
+  center.emitState(1);
+  await settle();
+  center.currentTime = 74;
+  center.pauseVideo();
+  await settle();
+  assert.equal(historyDepth(), 1);
+  assert.equal(currentText(), "Current 1:14");
+  dispatchDocument("keydown", { key: "g", code: "KeyG" });
+  for (const address of [72, 2, 0]) {
+    dispatchDocument("wheel", { target: byId.get("timeline"), deltaY: 30, deltaX: 0 });
+    await flush();
+    assert.equal(Number(byId.get("current-marker").dataset.ghostCandidate), address);
+  }
+  dispatchDocument("keydown", { key: "Escape", code: "Escape" });
+  dispatchDocument("keyup", { key: "g", code: "KeyG" });
 }
 
 // Pulling a boundary over Current is one arrival. Neither the clamped
@@ -797,11 +838,19 @@ async function watchFromStart(id, seconds) {
 
 // A side and its departure are one observation. A later Center read can
 // make a photographed quarter-second Step look shorter than the 40 ms floor.
-for (const role of ["lead", "tail", "window"]) {
-  await watchFromStart("live-" + role.padEnd(6, "0"), 51);
+for (const role of ["lead", "tail", "window", "guide"]) {
+  const id = "live-" + role.padEnd(6, "0");
+  await watchFromStart(id, 51);
   tail.currentTime = 50.75;
   lead.currentTime = 51.25;
+  const readout = byId.get("retain-panorama-window");
+  assert.equal(readout.disabled, true);
   byId.get("panorama-both-toggle").click();
+  assert.equal(readout.disabled, false);
+  const media = () => [tail, center, lead].map(p => [p.commands.length, p.state, p.rate]);
+  const before = media();
+  const span = () => [byId.get("active-span-fill").style.width, byId.get("active-span-fill").dataset.live];
+  const liveSpan = span();
   let first = true;
   center.getCurrentTime = () => {
     if (!first) return 51.23;
@@ -809,9 +858,14 @@ for (const role of ["lead", "tail", "window"]) {
     return 51;
   };
   try {
-    if (role === "window") {
+    if (role === "guide") {
+      byId.get("section-label").value = "Named";
       byId.get("section-source").value = "panorama-span";
       byId.get("section-retain-form").dispatch("submit");
+    } else if (role === "window") {
+      byId.get("section-label").value = "Draft";
+      byId.get("section-source").value = "selected-pins";
+      readout.click();
     } else {
       byId.get(role + "-player-surface").click();
     }
@@ -819,9 +873,32 @@ for (const role of ["lead", "tail", "window"]) {
     delete center.getCurrentTime;
   }
   await flush();
-  if (role === "window") {
+  if (role === "window" || role === "guide") {
     assert.equal(byId.get("sections-list-count").textContent, "1");
-    assert.equal(currentText(), "Current 0:51");
+    assert.equal(currentText(), "Current 0:00");
+    assert.equal(historyDepth(), 1, "Only the Retain is committed.");
+    assert.deepEqual(span(), liveSpan);
+    assert.equal(byId.get("panorama-transport-state").textContent, "Frozen");
+    assert.deepEqual(media(), before, "Window Retain issues no commands.");
+    const saved = JSON.parse(env.localStorage.getItem("binary-youtube-reader:v9:" + id));
+    assert.equal(saved.sections[0].provenance, "panorama-span");
+    assert.equal(saved.sections[0].label, role === "guide" ? "Named" : "");
+    assert.deepEqual(saved.pins.map(pin => pin.t), [50.75, 51.25]);
+    if (role === "window") {
+      readout.click();
+      assert.match(byId.get("status").textContent, /already exists.*selected/);
+      assert.equal(historyDepth(), 1);
+      assert.equal(byId.get("section-label").value, "Draft");
+      assert.equal(byId.get("section-source").value, "selected-pins");
+      assert.deepEqual(media(), before);
+    }
+    center.currentTime = 52;
+    byId.get("return-action").click();
+    assert.equal(currentText(), "Current 0:00", "Undo cancels the settled Playback first.");
+    assert.equal(byId.get("sections-list-count").textContent, "1");
+    byId.get("return-action").click();
+    assert.equal(byId.get("sections-list-count").textContent, "0");
+    continue;
   } else {
     assert.equal(currentText(), role === "lead" ? "Current 0:51.25" : "Current 0:50.75");
     assert.match(byId.get("status").textContent, role === "lead" ? /Stepped Forward/ : /Stepped Backward/);

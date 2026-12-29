@@ -1,0 +1,113 @@
+// Follow a real cut through both projections, the side rail and the compact map.
+import assert from "node:assert/strict";
+import { openApp } from "./browser-harness.mjs";
+import { createGuide, createSectionFromTimes, createGroup, unlinkSectionEndpoint } from "./guide.js";
+import { createTimelineProjection } from "./timeline-projection.js";
+
+const { page, close, failures } = await openApp({ reducedMotion: "reduce" });
+const get = id => page.locator("#" + id);
+const key = name => page.keyboard.press(name);
+const open = async guide => {
+  await page.evaluate(g => localStorage.setItem("binary-youtube-reader:v9:" + g.videoId, JSON.stringify(g)), guide);
+  await get("youtube-url").fill(guide.videoId);
+  await get("load-video").click();
+  await page.waitForFunction(n => +document.getElementById("header-section-count").textContent === n, guide.sections.length);
+  await page.evaluate(() => document.activeElement.blur());
+};
+const section = (g, start, end, label, weighting = 1) =>
+  createSectionFromTimes(g, start, end, { label, weighting }).section;
+const current = async () => Number(await get("current-marker").getAttribute("aria-valuenow"));
+const pos = element => element.evaluate(e => [e.style.left, e.style.width]);
+
+try {
+  const g = createGuide("mapcheck001");
+  const whole = section(g, 0, 100, "Whole", 2);
+  createGroup(g, "Detail");
+  const local = section(g, 10, 20, "Passage", 0.75);
+  const next = section(g, 20, 40, "Consequence");
+  const independent = section(g, 60, 75, "Elsewhere");
+  await open(g);
+  assert.equal(await get("guide-toggle").getAttribute("aria-expanded"), "true");
+  const track = page.locator(".track");
+  const map = createTimelineProjection({ duration: 100, guide: g });
+  const gradient = page.locator(".weight-gradient");
+  assert.deepEqual(map.segmentAtSource(10).sectionIds, [whole.id, local.id]);
+  assert.deepEqual(map.segmentAtSource(20).sectionIds, [whole.id]);
+  assert.equal(map.segmentAtSource(100).weight, 2);
+  assert.equal(await gradient.evaluate(e => e.classList.contains("has-compression")), false,
+    "2 × 0.75 remains expanded throughout the overlap.");
+  const rect = await track.boundingBox();
+  await page.mouse.move(rect.x + rect.width * map.sourceToFraction(15), rect.y + 10);
+  assert.equal(await get("local-weight").innerText(), "2 × 0.75 = 1.5× · 1 hidden Group");
+  assert.match(await get("operator-preview-text").innerText(), /Whole.*hidden.*Passage/);
+  await key("x");
+  assert.ok(await get("local-weight").isHidden());
+  assert.equal(await get("duration-time").innerText(), "1:40");
+  await key("x");
+  assert.equal((await track.boundingBox()).y, rect.y, "Local reading does not displace the map.");
+  await page.mouse.move(0, 0);
+  const pin = page.locator('#pin-lane [data-pin-go="' + local.endPinId + '"]');
+  await pin.focus();
+  assert.deepEqual(await page.locator(".timeline-section-body.linked-preview").evaluateAll(
+    nodes => nodes.map(node => node.dataset.sectionGo)), [local.id, next.id]);
+  const wire = s => page.locator('#section-lane [data-section-go="' + s.id + '"]');
+  assert.ok((await wire(independent).boundingBox()).height >= 24);
+  await wire(local).click();
+  await get("current-marker").focus();
+  assert.equal(await current(), 15);
+  assert.match(await get("local-weight").innerText(), /1\.5×/);
+  await page.evaluate(() => document.activeElement.blur());
+  await key("o");
+  await key("x");
+  assert.equal(await get("local-weight").isHidden(), true);
+  assert.equal(await get("duration-time").innerText(), "1:40 · 2× Timeline allocation");
+  await key("x");
+  await key("f");
+  await get("current-marker").focus();
+  assert.match(await get("local-weight").innerText(), /1\.5×/);
+  await page.evaluate(() => document.activeElement.blur());
+  await key("f");
+
+  const tied = createGuide("mapcheck002");
+  const left = section(tied, 10, 20, "Before");
+  const right = section(tied, 20, 30, "After");
+  const split = unlinkSectionEndpoint(tied, right.id, "start").section;
+  await open(tied);
+  assert.equal(await get("operator-toggle").getAttribute("aria-expanded"), "true",
+    "An explicit rail choice persists across sources.");
+  await key("Shift+d");
+  for (const direction of ["d", "a"]) {
+    await page.keyboard.down("Shift");
+    assert.match(await get(direction === "d" ? "step-forward-meta" : "step-backward-meta").textContent(), /2 Pins/);
+    await key(direction);
+    await page.keyboard.up("Shift");
+    assert.equal(await current(), 20);
+    assert.match(await get("status").textContent(), /Multiple Pins/);
+    assert.doesNotMatch(await get("guide-timeline-selection").textContent(), /Pin/);
+    if (direction === "d") await key("Shift+d");
+  }
+  await page.locator(".timeline-pin.cluster").click();
+  await page.locator('#pin-cluster-menu [data-pin-go="' + split.startPinId + '"]').click();
+  await page.mouse.move(0, 0);
+  await key(".");
+  await page.waitForFunction(id => {
+    const g = JSON.parse(localStorage.getItem("binary-youtube-reader:v9:mapcheck002"));
+    return g.pins.find(pin => pin.id === id).t > 20;
+  }, split.startPinId);
+  assert.equal(await page.evaluate(id =>
+    JSON.parse(localStorage.getItem("binary-youtube-reader:v9:mapcheck002")).pins.find(pin => pin.id === id).t,
+    left.endPinId), 20);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await key("o");
+  await get("compact-map").waitFor({ state: "visible" });
+  await key("e");
+  assert.equal((await pos(get("compact-current")))[0], (await pos(get("current-marker")))[0]);
+  assert.deepEqual(await pos(get("compact-span")), await pos(get("active-span-fill")));
+  await page.locator(".reader-tools").evaluate(el => { el.scrollTop = 0; });
+  await get("compact-map").waitFor({ state: "hidden" });
+  assert.deepEqual(failures, []);
+  console.log("Map reading passed. Local factors, sign, shared Pins, tied stops, rail choice and compact marks agree.");
+} finally {
+  await close();
+}

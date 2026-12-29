@@ -85,6 +85,27 @@ export function playbackPosition(transport, time) {
     ? time : null;
 }
 
+// Allow decoder jitter in either direction. A delayed poll can account for
+// more forward motion, but a stall cannot.
+export function hasCenterDiscontinuity(previous, current, elapsedSource = 0) {
+  if (!Number.isFinite(previous) || !Number.isFinite(current)) return false;
+  return current < previous - 0.75 || current > previous + elapsedSource + 2.5;
+}
+
+// Keep one clock and only the cuts between passages. Native seeking can
+// cross arbitrary source time without ending the Playback transaction.
+export function observePlaybackPosition(transport, time, now = Date.now()) {
+  if (!transport.enteredPath || !Number.isFinite(time)) return;
+  const elapsed = transport.observedAt === null ? 0
+    : Math.max(0, now - transport.observedAt) / 1000 * transport.actualRate;
+  const previous = transport.observedPosition;
+  if (hasCenterDiscontinuity(previous, time, elapsed)) {
+    transport.jumps.push({ lap: transport.cycles, from: previous, to: time });
+  }
+  transport.observedPosition = time;
+  transport.observedAt = now;
+}
+
 export function createContextTransport({ anchor, range, seconds }) {
   const window = deriveContextWindow(anchor, range, seconds);
   if (!window) return idleTransport();
@@ -327,6 +348,9 @@ export function createPlaybackTransport({
     requestedRate: 1,
     // Only the adapter's playback-rate event confirms actualRate.
     actualRate: positiveRate(actualRate),
+    observedPosition: departure,
+    observedAt: null,
+    jumps: [],
     enteredPath: false,
     cycles: 0,
     retries: 0,
@@ -397,6 +421,8 @@ export function rebasePlaybackTransport(
     ...transport,
     phase: "starting",
     entry,
+    observedPosition: entry,
+    observedAt: null,
     enteredPath: false,
     retries: 0,
     cycles: (transport.cycles || 0) + 1,

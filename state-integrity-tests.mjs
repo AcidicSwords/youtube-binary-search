@@ -9,14 +9,21 @@ import {
   createSectionFromTimes,
   deleteGroup,
   ensurePin,
+  normalizeGuide,
   orderedPins,
   sanitizeGuide,
   setGroupState,
-  validateGuide
+  validateGuide,
+  validateGuideFile
 } from "./guide.js";
 import {
   createSession,
+  deleteGuideGroup,
+  focusSection,
+  moveGuidePin,
   moveGuideSection,
+  redo,
+  replaceGuide,
   saveExtentAsSection,
   step,
   undo
@@ -24,6 +31,50 @@ import {
 import { projectionForModel } from "./timeline-projection.js";
 
 const clone = value => structuredClone(value);
+
+// The first Group initializes an empty Guide. Once removed it cannot block
+// subsequent gestures or reappear when a Guide is recovered or imported.
+{
+  const source = createGuide("video-a");
+  const section = createSectionFromTimes(source, 10, 30).section;
+  const heir = createGroup(source, "Process");
+  const initial = createSession({ duration: 60, guide: source });
+  const removed = deleteGuideGroup(initial, DEFAULT_GROUP_ID).session;
+  const surviving = removed.model.guide;
+  assert.equal(validateGuideFile(surviving, source.videoId, 60), true);
+  assert.equal(surviving.sections[0].groupId, heir.id);
+  assert.deepEqual(undo(removed).session.model.guide, source);
+  assert.deepEqual(redo(undo(removed).session).session.model.guide, surviving);
+  assert.equal(moveGuidePin(removed, section.startPinId, 14).changed, true);
+  assert.equal(moveGuideSection(removed, section.id, 5).changed, true);
+  setGroupState(surviving, heir.id, { visible: false });
+  const roundTrip = normalizeGuide(JSON.parse(JSON.stringify(surviving)), source.videoId);
+  assert.deepEqual(sanitizeGuide(roundTrip, source.videoId, 60), surviving);
+  const saved = saveExtentAsSection(removed, { start: 40, end: 50 }, "Next").session;
+  assert.equal(saved.model.guide.sections[1].groupId, heir.id);
+  assert.equal(deleteGuideGroup(saved, heir.id).changed, false);
+
+  const focused = focusSection(removed, section.id).session;
+  const imported = replaceGuide(focused, createGuide(source.videoId)).session;
+  assert.deepEqual(imported.model.range, focused.model.range);
+  assert.deepEqual(imported.model.neighborhood, focused.model.neighborhood);
+  assert.ok(imported.model.focus && !imported.model.focus.sectionId);
+  assert.deepEqual(undo(imported).session.model, focused.model);
+
+  for (const alter of [
+    file => file.version++,
+    file => file.groups.splice(0),
+    file => file.pins[0].t = 61,
+    file => file.pins[0].videoId = "video-b",
+    file => file.sections[0].startPinId = "missing",
+    file => file.sections[0].weighting = "1",
+    file => file.sections.push({ ...file.sections[0], id: "duplicate" })
+  ]) {
+    const file = clone(surviving);
+    alter(file);
+    assert.equal(validateGuideFile(file, source.videoId, 60), false);
+  }
+}
 
 // A valid v8 Guide round-trips every retained dimension of Group membership.
 {

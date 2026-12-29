@@ -247,9 +247,13 @@ export function createTimelineProjection({
       : stepTarget(current, amount, direction, range, metric);
   }
 
-  function effectiveWeightAtSource(value) {
+  function segmentAtSource(value) {
     const source = clamp(Number(value) || 0, 0, end);
-    return segments[segmentIndex(segments, source, "end")]?.weight ?? 1;
+    return segments[segmentIndex(segments, source, "end")];
+  }
+
+  function effectiveWeightAtSource(value) {
+    return segmentAtSource(value)?.weight ?? 1;
   }
 
   function projectExtent(extent) {
@@ -361,6 +365,7 @@ export function createTimelineProjection({
     stepSourceByTimeline,
     stepTarget: stepSourceByTimeline,
     effectiveWeightAtSource,
+    segmentAtSource,
     projectExtent,
     orderedPinStops,
     metric

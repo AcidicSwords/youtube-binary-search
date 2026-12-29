@@ -19,14 +19,13 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-small);
   background: #05070a;
 }
 
 .panorama-pane-center {
   grid-area: center;
   border-color: var(--line-strong);
-  box-shadow: 0 5px 22px rgba(0, 0, 0, .24);
 }
 
 .tail-pane { grid-area: tail; }
@@ -48,6 +47,9 @@
   cursor: pointer;
 }
 
+.panorama-pane-side:has(.side-player-surface[aria-disabled="false"]) {
+  border-color: #546f8d;
+}
 .panorama-pane-side:has(.side-player-surface[aria-disabled="false"]:hover),
 .panorama-pane-side:focus-within {
   border-color: var(--accent);
@@ -231,38 +233,56 @@
 
 .center-panorama-controls {
   container: transport / inline-size;
-  gap: 6px;
+  gap: 4px;
 }
 
-.panorama-mode-toggle {
+/* Keep the two clocks on their baseline through press and release. */
+.center-panorama-controls button:active:not(:disabled) { transform: none; }
+
+.panorama-mode-toggle,
+.panorama-window {
   display: flex;
-  width: min(100%, 21rem);
   min-width: 0;
   height: 34px;
   min-height: 34px;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 4px 8px;
+  gap: 6px;
+  padding: 1px 4px;
   font-weight: 650;
   font-size: .77rem;
+  line-height: 1.14;
   font-variant-numeric: tabular-nums;
   border-color: rgb(var(--panorama-rgb) / .54);
   background: rgb(var(--panorama-rgb) / .1);
 }
 
-.panorama-mode-toggle small {
-  color: #c3d2e8;
-  font: 540 .755rem/1.22 ui-monospace, SFMono-Regular, Menlo, monospace;
+.panorama-mode-toggle { width: min(37%, 9rem); }
+.panorama-window {
+  flex: 1;
+  max-width: 15rem;
+  color: rgb(var(--panorama-rgb));
 }
 
-@container transport (max-width: 355px) {
-  .panorama-mode-toggle {
-    flex-direction: column;
-    gap: 0;
-    padding-block: 1px;
-    line-height: 1.2;
-  }
+.panorama-window small {
+  color: var(--text);
+  font: 540 .75rem/1.16 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-wrap: balance;
+}
+
+/* The readout acquires a border and a verb only when it can be saved.
+   Both targets keep their footprint as the comparison changes. */
+.panorama-window:disabled {
+  border-color: transparent;
+  background: transparent;
+  opacity: 1;
+}
+.panorama-window:disabled span { display: none; }
+
+@container transport (max-width: 347px) {
+  .panorama-mode-toggle { width: clamp(48px, 33%, 6rem); }
+  .panorama-mode-toggle span { display: none; }
+  .panorama-mode-toggle::before { content: attr(data-short-label); }
 }
 
 .panorama-mode-toggle[aria-pressed="true"] {
@@ -279,8 +299,6 @@
   opacity: 1;
   cursor: default;
 }
-
-.panorama.is-preview .panorama-mode-toggle small { color: var(--text); }
 
 .side-player-surface.is-step-frozen {
   border-color: rgba(121, 168, 255, 0.92);
@@ -395,7 +413,7 @@
 
 @media (max-width: 900px) {
   .panorama-off .panorama-pane-center { width: 100%; }
-  .reader-column:not(.awaiting-video) .panorama-off + .status {
+  .reader-column:not(.awaiting-video) .panorama-off ~ .status {
     height: calc(3lh + 13px);
   }
 }
@@ -407,7 +425,7 @@
 
   /* Leave the square, two control rows, status and one half-width 16:9
      row in view on short phones. Center stays at least as tall as a side. */
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 560px) {
     @container viewer (max-width: 540px) {
       .panorama:not(.panorama-off, .tail-collapsed, .lead-collapsed) .center-player-wrap {
         max-height: max(7rem, 28cqw, 100svh - 32.5rem - 28cqw);
@@ -416,9 +434,10 @@
   }
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 560px) {
   .pane-collapse,
   .panorama-visibility-toggle,
+  .panorama-window,
   .panorama-mode-toggle {
     height: var(--touch);
     min-height: var(--touch);
@@ -437,7 +456,7 @@
     /* All three pictures start below their controls. Keep the same slot
        for a Frame's extent, Freeze and Stretch, including during Play. */
     .panorama:not(.panorama-off) .panorama-pane-center {
-      grid-template-columns: minmax(0, 1fr) minmax(8rem, 1.1fr) 4.25rem;
+      grid-template-columns: minmax(0, 1fr) minmax(8.375rem, 1.1fr) 4.25rem;
       grid-template-rows: 29px 23px auto;
       align-items: center;
       background: #0d131b;
@@ -485,8 +504,10 @@
       border: 0;
       background: transparent;
     }
-    .panorama-mode-toggle { padding-inline: 0; font-size: .75rem; }
-    .panorama-mode-toggle small { min-width: 0; font-size: .675rem; line-height: 1.14; text-wrap: balance; }
+    .panorama-mode-toggle { padding-inline: 0; font-size: .69rem; }
+    .panorama-window { flex-direction: column; gap: 0; padding-inline: 0; }
+    .panorama-window small { font-size: .65rem; letter-spacing: -.02em; }
+    .panorama-window span { font-size: .65rem; }
 
     .panorama:not(.panorama-off) .panorama-pane-bar,
     .panorama:not(.panorama-off) .center-panorama-controls {
@@ -535,7 +556,7 @@
       align-self: center;
       gap: 2px;
     }
-    .panorama:not(.panorama-off) + .status {
+    .panorama:not(.panorama-off) ~ .status {
       height: calc(2lh + 7px);
       padding-block: 3px;
     }
@@ -558,6 +579,12 @@
     }
     .lead-pane .pane-panorama-controls { padding-inline: 1px 4px; }
   }
+}
+
+@media (width > 900px) and (height < 47rem) and (pointer: fine) {
+  .panorama-pane-bar { height: 44px; min-height: 44px; padding-block: 2px; }
+  .pane-panorama-controls { height: 40px; min-height: 40px; padding-block: 2px; }
+  .panorama { padding-block: 4px; }
 }
 
 /* A short emphasis arrives on the newly exposed side. Leave all three

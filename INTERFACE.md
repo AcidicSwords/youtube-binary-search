@@ -23,6 +23,11 @@ closes Guide; `O` opens or closes Operators and State & Settings. Switching the 
 changes presentation only. Opening a rail places keyboard focus on its
 heading. Space still observes. Tab enters the controls in that rail.
 
+On load, the wide rail opens Operators for a source with no Pins or Sections.
+A source with saved Pins or Sections opens Guide. Saving the first Pin leaves the
+matrix in place. An explicit choice of Guide, Operators or a collapsed rail
+takes precedence on later loads.
+
 On compact layouts Guide becomes a modal sheet with a scrim and focus trap. The
 reader behind it is inert until Guide closes. Narrowing the window hides
 the default side rail without covering the reader. An explicit choice to open
@@ -62,8 +67,9 @@ slideshow around Current:
   forward Step destinations.
 - Refine shows the next weighted backward and forward midpoints.
 - Reopen shows the midpoints made available by the reopened Current Neighborhood.
-- Context fixes Tail and Lead at its source-time window edges while Center
-  observes inside it.
+- Automatic Context fixes Tail and Lead at the Context Window edges even
+  between observations. A Ripple temporarily frames the pointed Address,
+  including when Automatic Context is off.
 - a retained Section shows Start, weighted midpoint, and End while Current owns
   that midpoint.
 - direct Pin manipulation centers the Pin between its weighted Step targets.
@@ -104,15 +110,18 @@ stronger provided rate pairs remain selectable, and existing saved values remain
 unchanged.
 
 `Freeze Panorama` preserves the attained relation and phase while Center continues.
-`Stretch Panorama` continues from it. A side without enough Range room for the Inner
-Offset becomes non-operational rather than crossing Center or silently shrinking
-the configured minimum. Collapsed, hidden, or unavailable panes do not stall the
-other side.
+`Stretch Panorama` continues from it. A side without enough Range room for the
+Inner Offset parks at the boundary. Its picture can still offer a Step.
+If neither visible side has room to cycle, Center reports **Parked** and
+disables Freeze and Stretch. Either side can cycle alone.
 
 Open brackets on the Timeline mark the two live Step destinations. Read
 their Addresses beneath Center, and each gap in seconds beneath its
-picture. Freeze closes the outline and makes that Panorama Window available to Retain Section.
-The Window still follows the moving pictures. If either edge is lost, the
+picture. Freeze closes the outline. The two Addresses become a **Retain**
+button beside **Stretch Panorama**. Press it for an untitled Section, or
+use the Guide form to name it. Either way the Window continues to follow the
+moving pictures and the saved Section stays at the captured Addresses.
+The button leaves any draft in the Guide untouched. If either edge is lost, the
 outline disappears and that choice stays disabled until both return. An
 already selected source never falls back to a different passage.
 
@@ -136,10 +145,15 @@ bounded Section relationship tree
 
 Equal Source-Time intervals are not necessarily equal Timeline distances. The
 exact Source-Time Grid reveals that difference: closer lines indicate
-compression and wider lines indicate expansion. A continuous violet/teal Weight Gradient is
-centered on each effective Section, strengthens with signed Weight magnitude,
-diffuses over broader extents, and fades past Section bounds. Neutral `1×`
-contributes no Weight Gradient.
+compression and wider lines indicate expansion. Violet and teal show
+compression and expansion from the local product. A neutral overlap stays
+clear. Color fades within the edges of the affected interval.
+
+Point to the ruler or focus Current to read Effective Weight in the space
+reserved for Duration. The status strip names the participating Sections and
+Groups, including hidden Groups. Leave the map to return to Duration.
+On compact screens a slim strip below the pictures repeats Current, Cursor
+and Active Span while the track is out of sight in the scrolling tools.
 
 Duration reports the source length. Timeline allocation reports how
 much map distance that length receives relative to neutral. Omit the
@@ -150,8 +164,8 @@ A Section keeps its identifying hue for the life of the loaded source.
 Successive identities are separated by the golden angle at a common
 OKLCH lightness to limit the difference in contrast between blue and
 yellow wires. Removing a neighbour, reordering, changing Weighting or using
-Undo leaves the other hues stable. The violet/teal Weight Gradient and the
-tint on a Guide row communicate the sign of the Weight change independently.
+Undo leaves the other hues stable. The Guide tint follows the stored
+Section Weighting. The map follows Effective Weight at each Address.
 
 Each layer also has a cue independent of colour.
 
@@ -230,9 +244,9 @@ scrolls the other surface or changes history.
 - Range handles edit Range only when Focus does not own those boundaries.
 - Escape resolves one tier per press: active direct drag, Ghost gesture, active
   Ripple, ordinary Context or Playback, then menu/dialog/panel.
-- Holding `G` and scrolling is Ghost Traversal. Backward reads the reader's
-  prior positions and forward reads later positions, including Ripple futures,
-  in one stream. Holding the key alone does nothing at all.
+- Hold `G` for Ghost Traversal. Press `←` or scroll down to go back.
+  Press `→` or scroll up to go forward, including into Ripple futures.
+  Release `G` to accept the Candidate. Holding `G` alone lets playback continue.
 
 ### Ghost Traversal
 
@@ -243,7 +257,7 @@ preview relation is an Active Span. Historical recall marks that relation as
 recalled, and future positions use that exact same Ghost presentation.
 
 The recalled path itself is never drawn. It exists operationally and becomes
-perceptible by scrolling through it. Drawing every occurrence would confuse
+perceptible one arrow press or wheel notch at a time. Drawing every occurrence would confuse
 source order with encounter order, and would turn an invisible recognition
 operator into a history editor.
 
@@ -253,13 +267,9 @@ gesture’s newest historical pivot. Future release uses ordinary Go, consumes
 that exact future only after success, and makes the moved Current available on
 the backward side. Escape changes no semantic state and consumes nothing.
 
-With automatic Context on, the recall is heard as well as seen: each candidate
-plays, because a second of motion and sound is what actually places a moment
-and a still frame is not. It is one window following the wheel, not a new one at
-every notch, so the scan sweeps rather than stutters. What the scan played
-through is still recognition rather than traversal: superseded, completed, and
-cancelled windows alike enter no Traversal Trace evidence. With Context off,
-recall stays a silent frame-by-frame scan.
+With Automatic Context on, one Context Window follows successive Candidates.
+Motion and sound can identify the moment. The observation adds nothing to
+the Traversal Trace. With Automatic Context off, recall stays silent.
 
 Section wires are greedily lane-packed. The visible relationship band is bounded
 to five lanes; deeper overlap scrolls inside it, and no two Sections share a
@@ -300,8 +310,26 @@ order:
 
 The first row discriminates, the second traverses or changes viewpoint, and the
 third resolves the current relation into absence, retained structure, or active
-scope. Labels and dry-run previews follow physical or matrix-latched Shift, not
-the incidental presence of an Active Span.
+scope. Holding Shift or arming **Shift layer** changes five labels, keycaps
+and previews together. The latch applies to the next eligible matrix button.
+A plain `D` still Steps when the button reads `⇧D` Next Pin. Physical Shift
+consumes neither the matrix latch nor Guide’s Extend Span.
+
+### Reading a prediction
+
+Hover or Tab to a matrix button or Relax Weights. The Timeline shows the
+proposed point or extent. The status line gives the same consequence as the
+button's accessible name. Errors stay visible. Leaving restores the result
+of the last action. Previewing moves no player and creates no history.
+
+- Refine identifies the end it keeps. Hold Shift over the same button to see
+  Local Refine start at Current and reach the same midpoint.
+- Reopen moves the two Refine ticks to their proposed positions. Current and
+  the Active Span stay put.
+- Switch End names the other endpoint and the scale it would restore.
+- Focus shows its proposed Range. Relax Weights shows the acquired Section
+  or the complete map. After acquiring a parent Section and opening a child
+  from Guide, `F` can frame the child while `X` still acts on the parent.
 
 ### Retain
 
@@ -370,6 +398,15 @@ or Chapter extent. Physical Shift or Guide's one-shot `Extend Span` latch grows
 the existing Active Span to include it. The Guide and matrix latches are independent;
 using one cannot consume the other.
 
+### Files
+
+Open **Files** in the Guide header to export or import this video's Guide.
+Export writes a JSON file. Import checks the video and map, then asks for
+confirmation. **Previous** entries restore a saved Guide from before an
+import. **Conflict** entries restore edits kept separately after two tabs
+changed the same map. The date and time distinguish copies. Each replacement
+is one Undo step. A warning in Guide stays visible if saving fails.
+
 ### Sections
 
 Each Section row shows title, source extent, duration, Weighting, and membership
@@ -396,7 +433,12 @@ navigable and exactly editable in Guide. A Pin row shows title, Address, Section
 reference count when nonzero, Rename, and Delete. A selected shared Pin offers
 one `Unlink` action per referencing Section, naming the exact Section released.
 
-Unlink gives one Section its own Pin at the same Address. To Link again, drag
+Hover or focus a Pin to trace its visible Section wires. If two independent
+Pins share one Address, Next Pin and Previous Pin both show the count and
+move there. Choose the individual Pin before editing it.
+
+Unlink gives one Section its own Pin at the same Address. A selected Section’s
+Active Span follows its own ends through the split. To Link again, drag
 that independent endpoint near a valid Pin. Amber is a candidate; remaining on
 the same target arms a green relation; only release after arming merges identity.
 Passing through or releasing early performs ordinary movement.
@@ -430,9 +472,14 @@ answers:
 - Current Neighborhood state;
 - manual Step distance or adaptive `1/32`, `1/16`, `1/8` of weighted Range;
 - source-time Fine Nudge distance;
-- source-time Automatic Context duration;
+- Automatic Context and the shared source-time Context Duration;
 - fixed or effective-Weight-following Shift playback;
 - Panorama Inner/Outer offsets and symmetric Cycle rate.
+
+**Play after navigation** starts off. Context Duration starts at five seconds
+and remains adjustable while off. Shift-click bare Timeline ground to hear
+a Ripple at that duration. Turning Automatic Context off during a Ripple
+leaves the Ripple running. Changing duration retargets the same observation.
 
 Step distance is Timeline Space; at neutral Weight one unit equals one source
 second. Nudge and Context are source time. Panorama offsets are physical
@@ -461,12 +508,15 @@ observation. Changing one setting does not rewrite another dimension.
 | Z / C | Undo / Redo |
 | I / O | Guide / Operators and State & Settings |
 | Shift+click bare Timeline | Ripple observation without moving Current |
+| Hold G + Left / Right or wheel down / up | Ghost backward / forward |
 | ? | Keyboard reference |
 | Escape | Cancel active gesture, then stop or close the topmost transient layer |
 
 The matrix follows the physical letter keys. Rolling from one held Step to
-the other keeps one gesture until release. Repeats use the same cadence for
-keyboard and pointer. Tab enters the native Center player and skips muted
+the other keeps one gesture until release. After the initial hold, Step
+repeats every 100 ms. A tap leaves 240 ms for the next tap to join the same
+gesture. While pending, the Active Span shows exactly what stopping would
+keep, including the passage left by a reversal. Tab enters the native Center player and skips muted
 iframes. Side Step is available on the pane when the Frame offers it.
 
 Space is captured only from reader background. A deliberately focused button,

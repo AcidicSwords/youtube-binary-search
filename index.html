@@ -97,7 +97,10 @@
               </div>
               <div class="pane-panorama-controls center-panorama-controls" aria-label="Panorama controls">
                 <button id="panorama-both-toggle" class="panorama-mode-toggle panorama-both-toggle" type="button" aria-pressed="false" disabled>
-                  <span id="panorama-both-toggle-label">Stretch Panorama</span><small id="panorama-span-label">Current —</small>
+                  <span id="panorama-both-toggle-label">Stretch Panorama</span>
+                </button>
+                <button id="retain-panorama-window" type="button" class="panorama-window" disabled aria-describedby="panorama-span-label">
+                  <span aria-hidden="true">Retain</span><small id="panorama-span-label">Current —</small>
                 </button>
               </div>
             </section>
@@ -123,12 +126,16 @@
           </div>
 
           <div id="status" class="status" role="status" aria-live="polite">Load a YouTube video to begin.</div>
+          <div id="operator-preview-text" class="status" aria-hidden="true" hidden></div>
+          <div id="compact-map" aria-hidden="true" hidden>
+            <i id="compact-span"></i><i id="compact-current"></i><i id="compact-cursor"></i>
+          </div>
         </section>
 
         <div class="reader-tools">
           <section id="timeline-panel" class="panel timeline-panel" aria-label="Range and Timeline">
             <div class="panel-heading timeline-heading">
-              <div title="Click to Go · Shift-click for Ripple · Hold G and scroll for Ghost">
+              <div title="Click to Go · Shift-click for Ripple · Hold G with ←/→ or scroll for Ghost">
                 <span class="eyebrow" id="timeline-scope">Range</span>
                 <h2>Timeline</h2>
               </div>
@@ -142,7 +149,12 @@
               </div>
               <div class="timeline-header">
                 <span><small>Cursor</small><strong id="cursor-time" aria-label="Observed position">—</strong></span>
-                <span><small>Duration</small><strong id="duration-time">0:00</strong></span>
+                <span id="timeline-measure">
+                  <small id="measure-label">Duration</small>
+                  <strong id="duration-time">0:00</strong>
+                  <strong id="local-weight" hidden></strong>
+                  <span class="sr-only" id="weight-contributors"></span>
+                </span>
               </div>
             </div>
 
@@ -171,7 +183,7 @@
               <span id="backward-target-marker" class="marker target-marker" aria-hidden="true"></span>
               <span id="forward-target-marker" class="marker target-marker" aria-hidden="true"></span>
               <span id="current-departure-marker" class="marker current-departure-marker" aria-hidden="true" hidden></span>
-              <button id="current-marker" class="marker current-marker" type="button" role="slider" aria-label="Current; drag to Step, Shift-drag for precision" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
+              <button id="current-marker" class="marker current-marker" type="button" role="slider" aria-label="Current; drag to Step, Shift-drag for precision" aria-describedby="local-weight weight-contributors" aria-orientation="horizontal" aria-valuemin="0" aria-valuenow="0"></button>
               <span id="cursor-marker" class="marker cursor-marker" aria-hidden="true" hidden></span>
               <span id="preview-current-marker" class="marker preview-current-marker" aria-hidden="true" hidden></span>
             </div>
@@ -241,20 +253,23 @@
               </details>
 
               <details id="observation-settings" class="tool-disclosure observation-settings">
-                <summary><span>Automatic Context</span><span id="context-setting-value">5 s centered on Current</span></summary>
+                <summary><span>Automatic Context</span><span id="context-setting-value">Off · Ripple 5 s</span></summary>
                 <div class="compact-settings">
+                  <label class="compact-setting compact-check" for="automatic-context">
+                    <span>Play after navigation</span>
+                    <input id="automatic-context" type="checkbox" disabled>
+                  </label>
                   <label class="compact-setting" for="context-duration">
                     <span>Context Duration</span>
-                    <input id="context-duration" type="number" min="0" max="300" step="0.25"
+                    <input id="context-duration" type="number" min="0.25" max="300" step="0.25"
                       value="5" list="context-presets" inputmode="decimal" disabled>
                     <datalist id="context-presets">
-                      <option value="0" label="Off"></option>
                       <option value="3"></option>
                       <option value="5"></option>
                       <option value="10"></option>
                     </datalist>
                   </label>
-                  <p class="setting-note">Plays up to half before and half after Current, clipped to Range. Tail and Lead show the Context Window boundaries.</p>
+                  <p class="setting-note">Automatic Context plays half before and half after Current, clipped to Range. Shift-click the Timeline for Ripple even when off. Tail and Lead show the Context Window boundaries.</p>
                 </div>
               </details>
 
@@ -323,7 +338,7 @@
                   <span class="wide"><kbd>Space</kbd> Panorama Playback</span>
                   <span class="wide"><kbd>⇧</kbd> + <kbd>Space</kbd> Fixed or Textured Playback</span>
                   <span class="wide"><kbd>⇧</kbd> + click bare Timeline for Ripple</span>
-                  <span class="wide">Hold <kbd>G</kbd> + wheel for Ghost Traversal. Down goes back, up goes forward.</span>
+                  <span class="wide">Hold <kbd>G</kbd> for Ghost Traversal. <kbd>←</kbd> or wheel down goes back, <kbd>→</kbd> or wheel up goes forward. Release G to accept.</span>
                   <span class="wide"><kbd>⇧</kbd> + click in Guide to Extend Span</span>
                   <span class="wide"><kbd>Alt</kbd> + movement to Carry the acquired Pin or Section</span>
                   <span class="wide"><kbd>X</kbd> Relax / Restore Weights for the acquired Section or the complete map</span>
@@ -339,8 +354,9 @@
                   <h2 id="navigation-heading" tabindex="-1">Operators</h2>
                 </div>
                 <div class="navigation-heading-tools">
-                  <p>Hover or focus to preview an operator.</p>
-                  <button id="shift-layer-toggle" class="shift-layer-toggle" type="button" aria-pressed="false">
+                  <p id="matrix-hint">Hover or focus to preview an operator.</p>
+                  <button id="shift-layer-toggle" class="shift-layer-toggle" type="button" aria-pressed="false"
+                    aria-describedby="matrix-hint" title="Shift the next Q, E, A, D or T button. Hold Shift for keyboard shortcuts.">
                     <span>Shift layer</span><strong id="shift-layer-state">Off</strong>
                   </button>
                 </div>
@@ -388,7 +404,7 @@
               </div>
 
               <div class="operator-auxiliary-actions">
-                <button id="weight-relaxation-toggle" class="weight-relaxation-action" type="button" aria-pressed="false" aria-keyshortcuts="X" disabled>
+                <button id="weight-relaxation-toggle" class="weight-relaxation-action" data-preview-action="weights" type="button" aria-pressed="false" aria-keyshortcuts="X" disabled>
                   <span class="action-name"><kbd>X</kbd> <span id="weight-relaxation-toggle-label" class="action-label">Relax Weights</span></span>
                   <span id="weight-relaxation-toggle-meta" class="action-meta">Complete map</span>
                 </button>
@@ -415,8 +431,16 @@
                 <h2 id="guide-heading" aria-describedby="guide-context" tabindex="-1">Guide</h2>
                 <div class="guide-header-actions">
                   <button id="extend-span-toggle" class="extend-span-toggle" type="button" aria-pressed="false" title="Extend Span: add the next Chapter, Pin, or Section to the Active Span instead of replacing it">Extend Span</button>
+                  <button id="guide-files-toggle" class="guide-files-toggle" type="button" aria-expanded="false" aria-controls="guide-files" disabled>Files</button>
                   <button id="guide-close" class="guide-close" type="button" aria-label="Collapse Guide" title="Collapse Guide"><span aria-hidden="true">›</span></button>
                 </div>
+              </div>
+              <p id="guide-save-warning" class="guide-save-warning" role="status" hidden></p>
+              <div id="guide-files" class="guide-files" hidden>
+                <button id="guide-export" class="guide-action" type="button">Export Guide</button>
+                <button id="guide-import" class="guide-action" type="button">Import Guide</button>
+                <input id="guide-file" type="file" accept=".json,application/json" aria-label="Guide file" hidden>
+                <div id="guide-copies" class="guide-copies" hidden></div>
               </div>
 
               <div class="guide-tabs" role="tablist" aria-label="Guide views">

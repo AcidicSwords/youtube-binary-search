@@ -49,8 +49,8 @@ await poll();
 assert.equal(currentText(), "Current 0:22");
 assert.equal(center().videoId, "BBBBBBBBBBB");
 
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 await flush();
 
 // Rejected input leaves the current reading intact. Unsubmitted titles
@@ -87,8 +87,8 @@ assert.equal(byId.get("return-action").disabled, true);
 
 // Automatic Context may be running when the source changes. Its delayed pause
 // and observation bounds cannot reach E.
-byId.get("context-duration").value = "5";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = true;
+byId.get("automatic-context").dispatch("change");
 byId.get("timeline").dispatch("click", {
   target: byId.get("timeline"),
   clientX: 600
@@ -111,8 +111,8 @@ assert.equal(byId.get("return-action").disabled, true);
 // Build and acquire a Section, bypass its topography, and start translating
 // its wire. Replacing the source cancels the drag to its origin, clears the
 // bypass and removes every old Guide identity.
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = false;
+byId.get("automatic-context").dispatch("change");
 for (const clientX of [200, 400]) {
   byId.get("timeline").dispatch("click", {
     target: byId.get("timeline"),
@@ -208,8 +208,8 @@ assert.equal(lead().videoId, "JJJJJJJJJJJ");
 
 // Ripple identity and its uncompleted futures are source-owned too. They have
 // no Timeline surface; the boundary cancels shared Context and clears them.
-byId.get("context-duration").value = "5";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = true;
+byId.get("automatic-context").dispatch("change");
 const timelineChildrenBeforeRipple = byId.get("timeline").children.length;
 byId.get("timeline").dispatch("click", {
   target: byId.get("timeline"),

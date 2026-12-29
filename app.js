@@ -1,5 +1,6 @@
 // Application composition root. Semantic mutations pass through Session; player effects pass through adapters.
 import {
+  UNIT_KIND,
   createTraversalTrace,
   appendAtomicTraversal,
   appendSequenceTraversal,
@@ -39,8 +40,9 @@ import {
   migrateStructureV2,
   migrateSavedRegions,
   sanitizeGuide,
-  validateGuide
+  validateGuideFile
 } from "./guide.js";
+import { copyKey, guideCopies, saveGuideSnapshot } from "./guide-storage.js";
 import {
   MIN_RANGE_SECONDS,
   STEP_DISTANCE_MODE,
@@ -57,6 +59,7 @@ import {
   renameGuideGroup,
   planGuideGroupDeletion,
   deleteGuideGroup,
+  replaceGuide,
   assignGuideSectionGroup,
   refine as refineSession,
   localRefine as localRefineSession,
@@ -103,6 +106,7 @@ import {
   isTransportActive,
   transportPanoramaRange,
   playbackPosition,
+  observePlaybackPosition,
   deriveContextWindow,
   isProperRange,
   createContextTransport,
@@ -219,8 +223,8 @@ function legacyPanoramaCycle(value) {
 function normalizeContextDuration(value, fallback = 5) {
   if (value === null || value === undefined || String(value).trim() === "") return fallback;
   const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return fallback;
-  return clamp(numeric, 0, MAX_CONTEXT_DURATION);
+  if (!Number.isFinite(numeric) || numeric <= 0) return fallback;
+  return clamp(numeric, 0.25, MAX_CONTEXT_DURATION);
 }
 
 // The rate Shift+Space plays Center at. Stored as a wish, not as a command: the
@@ -255,12 +259,14 @@ function readPreferences() {
     const legacyStep = Number.isFinite(Number(value?.stepSeconds))
       ? Number(value.stepSeconds)
       : 10;
+    // Older preferences used zero to disable observation. Keep a usable
+    // Duration for deliberate Ripple even when navigation stays silent.
+    const savedDuration = value?.contextDuration ?? value?.contextSeconds; // lexicon-allow: legacy preference back-compat
     return {
-      // Canonical key first; the legacy seconds-named key remains read-only.
-      contextDuration: normalizeContextDuration(
-        value?.contextDuration
-        ?? value?.contextSeconds // lexicon-allow: legacy preference back-compat
-      ),
+      automaticContext: typeof value?.automaticContext === "boolean"
+        ? value.automaticContext
+        : normalizeContextDuration(savedDuration, 0) > 0,
+      contextDuration: normalizeContextDuration(savedDuration),
       stepDistance: normalizeStepDistance(value?.stepDistance ?? legacyStep),
       // One bounded cycling relation replaces the two independent side
       // Offsets. A legacy pair migrates once: its widest side becomes the outer
@@ -279,6 +285,7 @@ function readPreferences() {
     };
   } catch {
     return {
+      automaticContext: false,
       contextDuration: 5,
       stepDistance: normalizeStepDistance(10),
       panoramaCycle: { ...DEFAULT_PANORAMA_CYCLE },
@@ -307,6 +314,7 @@ const state = {
   pendingStep: null,
   panoramaCycle: normalizePanoramaCycle(preferences.panoramaCycle),
   nudgeDistance: normalizeNudgeDistance(preferences.nudgeDistance),
+  automaticContext: preferences.automaticContext,
   contextDuration: preferences.contextDuration,
   playbackRate: preferences.playbackRate,
   texturedPlaybackEnabled: preferences.texturedPlaybackEnabled,
@@ -322,6 +330,7 @@ const state = {
   // what is visible and nothing about what any operator can reach.
   chaptersShownOnTimeline: false,
   railMode: "auto",
+  initialRail: "guide",
   compactGuide: null,
   railReturnFocus: null,
   nativeGo: null,
@@ -542,11 +551,9 @@ function panoramaFrameRequest(center) {
     // while a completed Context is returning to Current.
     return null;
   }
-  // Context has priority over operator framing whenever Context is *enabled* —
-  // not merely while its transport is running. The edges are the bounded
-  // observation window before, during, and after transport, so beginning,
-  // pausing, stopping, or settling Context reassigns neither side.
-  if (state.contextDuration > EPSILON) {
+  // Automatic Context keeps its boundaries before and after transport.
+  // A deliberate Ripple borrows them only while it is observing.
+  if (contextRunning || state.automaticContext) {
     const window = contextRunning
       ? { start: transport.start, end: transport.end }
       : deriveContextWindow(presented.neighborhood.C, presented.range, state.contextDuration);
@@ -647,7 +654,8 @@ function syncActiveSpanPinSelection() {
     state.selectedPinIds = [];
     return Boolean(before.length);
   }
-  const retainedSection = selectedSectionForSpan(guide(), state.timelineSelection, activeSpan);
+  const owner = activeSpan.sectionId ? { kind: "section", id: activeSpan.sectionId } : state.timelineSelection;
+  const retainedSection = selectedSectionForSpan(guide(), owner, activeSpan);
   // Alignment is a geometric relation, and geometry may coincide without
   // identity collapsing. Every visible Pin standing at a boundary is indicated
   // as aligned; choosing one by array order named an identity the reader never
@@ -657,7 +665,7 @@ function syncActiveSpanPinSelection() {
   const alignedAt = address => visible
     .filter(pin => contains(activeRange(), pin.t) && sameAddress(pin.t, address));
   const pins = retainedSection
-    ? [retainedSection.startPin, retainedSection.endPin]
+    ? [retainedSection.startPin, retainedSection.endPin].filter(pin => pinIsVisible(guide(), pin))
     : [...alignedAt(activeSpan.start), ...alignedAt(activeSpan.end)];
   state.selectedPinIds = [...new Set(
     pins.filter(Boolean).map(pin => pin.id)
@@ -758,24 +766,50 @@ function storageKey(prefix = STORAGE_V9_PREFIX) {
   return `${prefix}${state.videoId}`;
 }
 
-function persistGuide() {
-  if (!state.videoId) return false;
-  if (state.guideRecovery?.safeToRewriteCurrent === false) {
-    setStatus(
-      "This Guide remains available in this session, but its damaged saved record could not be preserved, so it will not be overwritten.",
-      true
-    );
-    return false;
-  }
-  try {
-    localStorage.setItem(storageKey(), JSON.stringify(guide()));
-    return true;
-  } catch (error) {
-    console.warn("Could not save Guide:", error);
-    setStatus("The browser could not save this Guide locally. The change remains available until this page is closed.", true);
-    return false;
-  }
+// Sessions share immutable Guide snapshots. Keep only pending or failed saves
+// across source switches. A settled, unchanged snapshot needs no write at all.
+const guideDrafts = new Map();
+
+function showGuideWarning(record, fileMessage = "") {
+  const warning = elements["guide-save-warning"];
+  warning.textContent = [record?.warning, fileMessage].filter(Boolean).join(" ");
+  warning.hidden = !warning.textContent;
 }
+
+function persistGuide({ migrate = false } = {}) {
+  const videoId = state.videoId;
+  const record = state.guideRecovery;
+  if (!videoId || !record) return false;
+  const snapshot = guide();
+  if (record.guide === snapshot && !migrate) return true;
+  record.guide = snapshot;
+  guideDrafts.set(videoId, record);
+  if (record.safeToRewriteCurrent === false) {
+    record.warning = "Saved data could not be preserved. Export this Guide from Files before closing this page.";
+    showGuideWarning(record);
+    setStatus(record.warning, true);
+    return false;
+  }
+  return saveGuideSnapshot(record, error => {
+    if (record.guide !== snapshot) return true;
+    if (!error && guideDrafts.get(videoId) === record) guideDrafts.delete(videoId);
+    record.warning = error || (record.copyKey
+      ? "Another tab changed this Guide. Your edits are saved separately in Files."
+      : "");
+    if (record === state.guideRecovery) {
+      showGuideWarning(record);
+      if (record.warning) setStatus(record.warning, true);
+      if (record.copyKey && !elements["guide-files"].hidden) renderGuideCopies();
+    }
+    return !record.warning;
+  });
+}
+
+window.addEventListener("beforeunload", event => {
+  if (!guideDrafts.size) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
 
 function persistPreferences() {
   try {
@@ -785,6 +819,7 @@ function persistPreferences() {
     );
     preferences.panoramaCycle = normalizePanoramaCycle(state.panoramaCycle);
     preferences.nudgeDistance = normalizeNudgeDistance(state.nudgeDistance);
+    preferences.automaticContext = state.automaticContext;
     preferences.contextDuration = state.contextDuration;
     preferences.playbackRate = normalizePlaybackRate(state.playbackRate);
     preferences.texturedPlaybackEnabled = state.texturedPlaybackEnabled === true;
@@ -793,6 +828,7 @@ function persistPreferences() {
     preferences.leadVisible = state.leadVisible;
 
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify({
+      automaticContext: preferences.automaticContext,
       contextDuration: preferences.contextDuration,
       stepDistance: preferences.stepDistance,
       panoramaCycle: preferences.panoramaCycle,
@@ -819,7 +855,7 @@ function quarantineUnreadableGuides(records) {
   const evidence = records.filter(record => typeof record.stored === "string");
   if (!evidence.length) return false;
   try {
-    const suffix = `${Date.now()}:${loadGeneration}`;
+    const suffix = `${Date.now()}:${loadGeneration}:${Math.random().toString(36).slice(2)}`;
     localStorage.setItem(
       `${storageKey(STORAGE_UNREADABLE_PREFIX)}:${suffix}`,
       JSON.stringify(evidence.map(record => ({
@@ -834,10 +870,27 @@ function quarantineUnreadableGuides(records) {
   }
 }
 
+// A parseable but unrelated object must never become an empty Guide that
+// masks a usable older record. Only known schemas may enter repair.
+function recognizableGuide(raw, prefix) {
+  if (!raw || (raw.videoId != null && raw.videoId !== state.videoId)) return false;
+  if (raw.version != null && (!Number.isInteger(raw.version) || raw.version < 1 || raw.version > 10)) return false;
+  if (prefix === STORAGE_V1_PREFIX) return Array.isArray(raw.regions);
+  if (prefix === STORAGE_V2_PREFIX) return Array.isArray(raw.marks) && Array.isArray(raw.spans);
+  const pins = raw.pins ?? raw.marks;
+  return Array.isArray(pins) && Array.isArray(raw.sections)
+    && (raw.version < 8 || raw.version == null || Array.isArray(raw.groups))
+    && [pins, raw.sections].every(rows => rows.every(
+      row => row?.videoId == null || row.videoId === state.videoId
+    ));
+}
+
 function readStoredGuide(duration) {
   const empty = () => createGuide(state.videoId || null);
   const baseResult = {
     guide: empty(),
+    key: storageKey(),
+    revision: null,
     sourcePrefix: null,
     exact: false,
     sanitized: false,
@@ -879,29 +932,35 @@ function readStoredGuide(duration) {
     // it is unreadable JSON and must pass through the same quarantine boundary
     // as every other damaged current-version value.
     if (stored === null) continue;
+    if (prefix === STORAGE_V9_PREFIX) baseResult.revision = stored;
     try {
-      const converted = convert(JSON.parse(stored));
-      const recovered = sanitizeGuide(converted, state.videoId, duration);
-      if (validateGuide(recovered, duration)) {
-        const sanitized = JSON.stringify(converted) !== JSON.stringify(recovered);
-        const quarantineSucceeded = unreadable.length
-          ? quarantineUnreadableGuides(unreadable)
-          : true;
+      const raw = JSON.parse(stored);
+      if (!recognizableGuide(raw, prefix)) {
+        unreadable.push({ prefix, stored });
+        continue;
+      }
+      const valid = validateGuideFile(raw, state.videoId, duration);
+      const recovered = valid ? raw : sanitizeGuide(convert(raw), state.videoId, duration);
+      if (valid || validateGuideFile(recovered, state.videoId, duration)) {
+        // Compare against the original. Normalization alone can drop a row.
+        const discardedCount = Math.max(0, guideEntityCount(raw) - guideEntityCount(recovered));
+        const sanitized = !valid && (raw.version === 10 || discardedCount > 0);
+        const evidence = !valid && prefix === STORAGE_V9_PREFIX
+          ? [...unreadable, { prefix, stored }] : unreadable;
+        const quarantineSucceeded = !evidence.length || quarantineUnreadableGuides(evidence);
         return {
+          ...baseResult,
           guide: recovered,
           sourcePrefix: prefix,
-          exact: prefix === STORAGE_V9_PREFIX,
+          exact: prefix === STORAGE_V9_PREFIX && valid,
           sanitized,
-          discardedCount: Math.max(
-            0,
-            guideEntityCount(converted) - guideEntityCount(recovered)
-          ),
+          discardedCount,
           unreadableHigherPriorityRecords: unreadable.map(record => ({
             sourcePrefix: record.prefix,
             readableEvidence: typeof record.stored === "string"
           })),
           quarantineSucceeded,
-          safeToRewriteCurrent: unreadable.length === 0 || quarantineSucceeded
+          safeToRewriteCurrent: quarantineSucceeded
         };
       }
       unreadable.push({ prefix, stored });
@@ -1212,7 +1271,7 @@ function applyPlayerEffect(result, options = {}) {
     : result?.activeSpan?.arrival;
   if (!Number.isFinite(destination)) return;
 
-  if (observe && state.contextDuration > 0 && result?.activeSpan) {
+  if (observe && state.automaticContext && result?.activeSpan) {
     if (!options.panoramaAligned) {
       panorama?.translateToCurrent(destination, { preserve: true });
     }
@@ -1408,16 +1467,15 @@ function recordPlaybackSpans(transport, current) {
   const range = activeRange();
   const cycles = Math.max(0, Number(transport.cycles) || 0);
   const spans = [];
-  if (cycles > 0) {
-    // The first and last passages can be partial. Only intervening
-    // passages cross the full Range.
-    spans.push({ from: departure, to: range.end });
-    for (let lap = 1; lap < cycles; lap += 1) {
-      spans.push({ from: range.start, to: range.end });
+  let index = 0;
+  for (let lap = 0; lap <= cycles; lap++) {
+    let from = lap === 0 ? departure : range.start;
+    while (transport.jumps[index]?.lap === lap) {
+      const jump = transport.jumps[index++];
+      spans.push({ from, to: jump.from }, { kind: UNIT_KIND.JUMP, from: jump.from, to: jump.to });
+      from = jump.to;
     }
-    spans.push({ from: range.start, to: end });
-  } else {
-    spans.push({ from: departure, to: end });
+    spans.push({ from, to: lap === cycles ? end : range.end });
   }
   return recordTraversalSpans(spans, "playback");
 }
@@ -1489,6 +1547,7 @@ function settleTransport(options = {}) {
     const current = clamp(observed ?? active.entry, activeRange().start, activeRange().end);
     // Voluntary watched source time enters the Trace. A wrapped Range crosses
     // its material more than once, and each crossing remains directed.
+    observePlaybackPosition(active, current);
     recordPlaybackSpans(active, current);
     const result = completePlayback(state.session, {
       ...active,
@@ -1952,7 +2011,7 @@ function traverseHistory(transform, emptyMessage, completedVerb, cause) {
   const currentMoved = !sameAddress(destination, departure);
   const rangeChanged = !sameAddress(previousModel.range.start, activeRange().start)
     || !sameAddress(previousModel.range.end, activeRange().end);
-  if (currentMoved && state.contextDuration > 0) {
+  if (currentMoved && state.automaticContext) {
     if (rangeChanged) panorama?.resetAtCurrent?.();
     else panorama?.translateToCurrent(destination, { preserve: true });
     startContext(destination);
@@ -2108,6 +2167,7 @@ function startNativePlaybackSession(snapshot) {
     actualRate: snapshot.rate
   });
   state.transport.enteredPath = !atKeyframe;
+  observePlaybackPosition(state.transport, current);
   state.transport = withTransportPhase(state.transport, "playing");
   if (playbackAllowsPanorama(state.transport, { offeredRates: offeredRates() })) {
     panorama?.resumeAt?.({ center: current, reason: "native-playback" });
@@ -2406,13 +2466,13 @@ function retainSectionFromSource(event = null, options = {}) {
   const label = options.useFormLabel === false
     ? ""
     : elements["section-label"].value.trim();
-  // Capture an explicit pair of Pins or Panorama Window before settling
-  // playback. The Active Span includes the passage just watched.
+  // Only the Active Span needs the passage just watched. A frozen Window
+  // already has two pictured endpoints. Retaining them leaves Playback live.
   const kind = options.source || elements["section-source"].value || "active-span";
   const captured = kind === "panorama-span"
-    ? panorama?.frozenWindow()
+    ? panorama?.frozenWindow(readCenter())
     : kind === "selected-pins" ? selectedPinExtent(guide(), state.selectedPinIds) : null;
-  if (kind === "active-span" || captured) settleBeforeAction({ center: captured?.center });
+  if (kind === "active-span" || (kind === "selected-pins" && captured)) settleBeforeAction();
   const extent = kind === "active-span" ? currentSpan() : captured;
   if (!extent) return setStatus("Establish the selected Extent before saving a Section.", true);
   const result = kind === "active-span"
@@ -2448,6 +2508,7 @@ function retainSectionFromSource(event = null, options = {}) {
     id: result.value.section.id
   });
   accept(result, {
+    effect: kind !== "panorama-span",
     renderGuide: true,
     status: label
       ? `Saved Section “${label}”.`
@@ -2493,6 +2554,116 @@ function openGuideDialog(config) {
     dialog.dataset.fallbackOpen = "true";
   }
   (config.showInput ? input : elements["guide-dialog-confirm"]).focus?.();
+}
+
+// On narrow screens Guide covers the reader's status line.
+function guideFileMessage(message, error = true) {
+  showGuideWarning(state.guideRecovery, message);
+  setStatus(message, error);
+}
+
+function renderGuideCopies() {
+  const list = elements["guide-copies"];
+  list.replaceChildren();
+  list.hidden = true;
+  try {
+    for (const copy of guideCopies(state.videoId)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "guide-action";
+      const kind = copy.kind === "conflict" ? "Conflict" : "Previous";
+      button.textContent = kind + " · " + new Date(copy.time).toLocaleString();
+      button.addEventListener("click", () => {
+        try {
+          offerGuideImport(localStorage.getItem(copy.key));
+        } catch {
+          guideFileMessage("This copy could not be read.");
+        }
+      });
+      list.append(button);
+      list.hidden = false;
+    }
+  } catch {
+    guideFileMessage("Saved copies could not be read. Export is still available.");
+  }
+}
+
+function setGuideFilesOpen(open) {
+  showGuideWarning(state.guideRecovery);
+  elements["guide-files-toggle"].setAttribute("aria-expanded", String(open));
+  elements["guide-files"].hidden = !open;
+  if (open) renderGuideCopies();
+}
+
+function exportGuide() {
+  if (!state.videoLoaded || directManipulationActive()) return;
+  const blob = new Blob([JSON.stringify(guide(), null, 2)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "Guide-" + state.videoId + ".json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function offerGuideImport(text) {
+  if (!state.videoLoaded || guideDialogOpen() || directManipulationActive()) return;
+  let incoming;
+  try {
+    incoming = JSON.parse(text);
+    if (!validateGuideFile(incoming, state.videoId, model().duration)) throw new Error();
+  } catch {
+    guideFileMessage(incoming?.videoId && incoming.videoId !== state.videoId
+      ? "This Guide belongs to another video."
+      : "Invalid Guide for this video. Check the file version, Pins and Sections.");
+    return;
+  }
+  const record = state.guideRecovery;
+  if (!record.copyKey && JSON.stringify(incoming) === JSON.stringify(guide())) {
+    guideFileMessage("This Guide is already open.", false);
+    return;
+  }
+  // A conflicting tab may explicitly promote a copy. Capture the revision
+  // being confirmed, so a later edit in another tab is still protected.
+  const revision = record.copyKey ? localStorage.getItem(record.key) : record.revision;
+  const count = (rows, noun) => rows.length + " " + noun + (rows.length === 1 ? "" : "s");
+  const summary = [count(incoming.pins, "Pin"), count(incoming.sections, "Section"),
+    count(incoming.groups, "Group")].join(" · ");
+  showGuideWarning(record);
+  openGuideDialog({
+    action: "import-guide",
+    title: "Replace Guide?",
+    message: summary + ". The previous saved Guide will remain in Files.",
+    incoming,
+    revision,
+    confirmLabel: "Replace Guide",
+    danger: true
+  });
+}
+
+function importGuide(action) {
+  const record = state.guideRecovery;
+  closeGuideDialog();
+  try {
+    if (!record.safeToRewriteCurrent) throw new Error();
+    const previous = record.copyKey ? action.revision : JSON.stringify(guide());
+    if (previous && (record.revision !== null || guideDrafts.has(state.videoId))) {
+      localStorage.setItem(copyKey(state.videoId, "previous"), previous);
+    }
+  } catch {
+    guideFileMessage("Could not preserve the previous Guide. Import cancelled.");
+    return;
+  }
+  if (record.copyKey) {
+    state.guideRecovery = { ...record, revision: action.revision, copyKey: null, warning: "" };
+  }
+  state.guideSelection = state.timelineSelection = state.weightRelaxation = null;
+  state.selectedPinIds = [];
+  selectGuideTab(action.incoming.sections.length ? "sections" : "pins");
+  accept(replaceGuide(state.session, action.incoming), {
+    effect: false, renderGuide: true, status: "Imported Guide. Undo restores the previous Guide."
+  });
+  setGuideFilesOpen(false);
+  elements["guide-files-toggle"].focus?.({ preventScroll: true });
 }
 
 function renamePinById(pinId) {
@@ -2685,6 +2856,7 @@ function submitGuideDialog(event) {
   // them stopped playback for an edit that had nothing to do with it. Pending
   // gestures still settle -- those are unwritten transactions either way.
   settleBeforeAction({ transport: !METADATA_ONLY_DIALOGS.has(action.action) });
+  if (action.action === "import-guide") return importGuide(action);
   if (action.action === "rename-pin") {
     result = renameGuidePin(state.session, action.id, value);
     status = result.changed ? "Renamed Pin." : "Pin title is unchanged.";
@@ -2811,13 +2983,20 @@ function goToAdjacentPin(direction, options = {}) {
     setStatus(`There is no ${direction === "backward" ? "previous" : "next"} Pin within the active Range.`);
     return stay();
   }
-  const destinationSelection = pin.stopKind === "range-boundary"
+  // At a tied stop the Address is known. Editing a particular Pin requires
+  // the reader to acquire it in the cluster or Guide.
+  const tied = pin.stopKind === "cluster";
+  const destinationSelection = tied || pin.stopKind === "range-boundary"
     ? null
     : pin.stopKind === "section"
       ? { kind: "section", id: pin.sectionId }
       : { kind: "pin", id: pin.id };
   const carry = options.carryRetained === true || state.carryModifier;
   const hasCarrySelection = carry && Boolean(state.timelineSelection);
+  if (tied && !hasCarrySelection) {
+    selectTimelineRetained(null);
+    focusGuideRetained(null);
+  }
   if (!carry && destinationSelection) selectTimelineRetained(destinationSelection);
   const originModel = snapshotModel(model(), { cloneGuide: carry });
   let result = stepToPinSession(state.session, pin.t, direction, {
@@ -2836,7 +3015,9 @@ function goToAdjacentPin(direction, options = {}) {
   );
   const accepted = accept(result, {
     renderGuide: true,
-    status: pin.stopKind === "range-boundary"
+    status: tied && !hasCarrySelection
+      ? `Multiple Pins at ${formatTime(pin.t)}. Choose a Pin in the cluster or Guide to edit it.`
+      : pin.stopKind === "range-boundary"
       ? `${direction === "backward" ? "Previous" : "Next"} Pin: ${pin.label} at ${formatTime(pin.t)}.${retainedCarryStatus(result)}`
       : `${direction === "backward" ? "Previous" : "Next"} Pin at ${formatTime(pin.t)}.${retainedCarryStatus(result)}`
   });
@@ -2995,6 +3176,8 @@ function resetSourceScopedState() {
   state.directFrame = null;
   state.weightRelaxation = null;
   state.guideRecovery = null;
+  elements["guide-files-toggle"].disabled = true;
+  setGuideFilesOpen(false);
   if (state.nudgeGesture?.timer) window.clearTimeout(state.nudgeGesture.timer);
   state.nudgeGesture = null;
   state.nudgeWheel = null;
@@ -3108,8 +3291,11 @@ function initializeVideo(request = pendingLoad) {
 
   const requestedStart = clamp(request.startSeconds || 0, 0, duration);
   state.videoId = request.videoId;
-  const recovery = readStoredGuide(duration);
+  const draft = guideDrafts.get(state.videoId);
+  const recovery = draft || readStoredGuide(duration);
   state.guideRecovery = recovery;
+  elements["guide-files-toggle"].disabled = false;
+  showGuideWarning(recovery);
   state.session = createSession({
     duration,
     current: requestedStart,
@@ -3131,6 +3317,11 @@ function initializeVideo(request = pendingLoad) {
   state.availableRates = snapshot.availableRates;
   renderPlaybackRateChoices();
   state.playerState = snapshot.state;
+  // Resolve once at load. Saving the first Pin must not move the deck.
+  if (state.railMode === "auto") {
+    state.initialRail = guide().pins.length || guide().sections.length ? "guide" : "controls";
+    applyGuideState();
+  }
   if (currentLoadRequest(request)) pendingLoad = null;
 
   if (!nativeStart) locateAddress(requestedStart);
@@ -3139,12 +3330,14 @@ function initializeVideo(request = pendingLoad) {
   // This keeps the first parent-owned playback gesture synchronous across all
   // ready players instead of racing the polling interval.
   panorama?.tick();
-  const shouldRewrite = Boolean(recovery.sourcePrefix)
+  const shouldRewrite = !draft && Boolean(recovery.sourcePrefix)
     && (!recovery.exact || recovery.sanitized);
-  const guidePersisted = !shouldRewrite || persistGuide();
+  const guidePersisted = !shouldRewrite || persistGuide({ migrate: true });
   view.renderGuide();
   const unreadableCount = recovery.unreadableHigherPriorityRecords.length;
-  if (unreadableCount && recovery.sourcePrefix) {
+  if (draft) {
+    setStatus(draft.warning || "Reopened the Guide being saved.", Boolean(draft.warning));
+  } else if (unreadableCount && recovery.sourcePrefix) {
     setStatus(
       recovery.quarantineSucceeded
         ? `Loaded ${formatTime(duration)} video and recovered its Guide from ${recovery.sourcePrefix} after preserving an unreadable newer record.`
@@ -3495,12 +3688,18 @@ function observeCenter(sample) {
       });
       return;
     }
+  } else if (transport.kind === TRANSPORT_KIND.PLAYBACK && sample.state === YOUTUBE_STATE.BUFFERING) {
+    // A pending seek can already report its destination. Wait for the
+    // confirmed picture and do not credit the stall as watched source time.
+    transport.observedAt = null;
   } else if (transport.kind === TRANSPORT_KIND.PLAYBACK
     && (sample.state === YOUTUBE_STATE.PLAYING || sample.state === YOUTUBE_STATE.ENDED)) {
     if (!transport.enteredPath) {
       const entry = transport.entry;
-      if (playbackPosition(transport, now) !== null) transport.enteredPath = true;
-      else if (missedEntry(transport, now)) {
+      if (playbackPosition(transport, now) !== null) {
+        transport.enteredPath = true;
+        observePlaybackPosition(transport, now);
+      } else if (missedEntry(transport, now)) {
         if (transport.retries) {
           settleTransport({ center: now });
           setStatus("Playback stopped before reaching the requested Address.", true);
@@ -3522,6 +3721,7 @@ function observeCenter(sample) {
       }
       return tickObservation(sample);
     }
+    observePlaybackPosition(transport, clamp(now, activeRange().start, activeRange().end));
     if (now < activeRange().start - EPSILON) {
       placePlayer(activeRange().start);
       return tickObservation();
@@ -4014,7 +4214,9 @@ function updateCurrentDrag(event) {
   drag.candidate = clamp(dragSource(event, drag), range.start, range.end);
   drag.lastSource = drag.candidate;
   if (event.type === "pointerup") return;
-  const context = deriveContextWindow(drag.candidate, range, state.contextDuration);
+  const context = state.automaticContext
+    ? deriveContextWindow(drag.candidate, range, state.contextDuration)
+    : null;
   previewDragFrame(drag, context
     ? { ...context, kind: "current", center: drag.candidate }
     : panoramaStepPreview(drag.candidate, "current"));
@@ -4593,6 +4795,7 @@ function handleNudgeWheel(event) {
 }
 
 function syncContextControl() {
+  elements["automatic-context"].checked = state.automaticContext;
   elements["context-duration"].value = String(state.contextDuration);
   renderPlaybackRateChoices();
 }
@@ -4756,7 +4959,8 @@ function compactGuideLayout() {
 }
 
 function guideIsOpen() {
-  return state.railMode === "guide" || (state.railMode === "auto" && !state.compactGuide);
+  return state.railMode === "guide"
+    || (state.railMode === "auto" && state.initialRail === "guide" && !state.compactGuide);
 }
 
 function compactGuideOpen() {
@@ -4770,7 +4974,7 @@ function applyGuideState({ focus = false } = {}) {
   const rail = elements["command-workspace"];
   const guideVisible = guideIsOpen();
   if (!guideVisible) view.clearPreview();
-  const controlsVisible = compact || state.railMode === "controls";
+  const controlsVisible = compact || (open && !guideVisible);
   panel.classList.toggle("is-open", compact && guideVisible);
   panel.hidden = !compact && !guideVisible;
   panel.inert = !guideVisible;
@@ -4864,7 +5068,7 @@ function toggleGuide() {
 
 function toggleControls() {
   if (state.compactGuide !== compactGuideLayout()) syncGuideLayout();
-  if (!state.compactGuide && state.railMode === "controls") closeRail();
+  if (!state.compactGuide && state.railMode !== null && !guideIsOpen()) closeRail();
   else openRail("controls");
 }
 
@@ -5178,12 +5382,8 @@ elements["current-marker"].addEventListener("pointerdown", beginCurrentDrag);
 // One wheel route owns Shift-wheel everywhere. Only target resolution differs:
 // the object under the Timeline pointer, or the acquired operand/Current away
 // from it. Accumulation, direction, quantum and Undo settlement are identical.
-// Ghost Traversal: hold G and scroll back through where you have been.
-//
-// The gesture is armed by the key and begun by the wheel. Holding G alone must
-// cost nothing -- a reader who taps it, or holds it and changes their mind, has
-// not asked for anything and must not have their playback settled or their
-// history touched. Only a wheel quantum proves the intent.
+// Ghost Traversal. Holding G alone costs nothing. An arrow press or
+// a whole wheel notch begins the read and captures one Anchor.
 function beginGhostGesture() {
   if (!state.videoLoaded || !currentNeighborhood()) return false;
   // Anything still in flight becomes exact first, and is recorded, so the
@@ -5238,9 +5438,6 @@ function handleGhostWheel(event) {
   // Playback, no frozen stream. Arming is free and staying armed is free; only a
   // whole quantum is a request.
   if (!earned) return true;
-  if (!state.ghostGesture
-    && !beginGhostGesture()) return false;
-  const gesture = state.ghostGesture;
   // One turn of the wheel is one occurrence, and the surplus is dropped.
   //
   // Nudge carries its remainder because a Nudge is a quantum of source time and
@@ -5249,9 +5446,15 @@ function handleGhostWheel(event) {
   // mouse detent reports about 100px against a 24px threshold, so sharing
   // Nudge's arithmetic would recall four moments per detent and make it
   // impossible to stop at the one that clicks.
-  state.ghostWheel.accumulator = 0;
+  return moveGhost(earned > 0 ? "forward" : "backward");
+}
+
+function moveGhost(userDirection) {
+  if (!state.ghostGesture && !beginGhostGesture()) return false;
+  // Switching input devices must not inherit a partial wheel notch.
+  state.ghostWheel = null;
+  const gesture = state.ghostGesture;
   // Forward in encounter order can run either way through source time.
-  const userDirection = earned > 0 ? "forward" : "backward";
   const candidate = moveGhostRead(state.traversalTrace, gesture.frozenTraceRead, userDirection);
   if (!candidate.changed) {
     if (candidate.reason === "range-blocked") {
@@ -5283,7 +5486,7 @@ function handleGhostWheel(event) {
 
   // Recognition may need a second of motion and sound. Reuse the existing
   // window across notches. With Context off, scan silently frame by frame.
-  if (state.contextDuration > 0) {
+  if (state.automaticContext) {
     startContext(candidate.address, { retarget: transportIs(TRANSPORT_KIND.CONTEXT) });
   } else {
     locateAddress(candidate.address, { preservePanorama: true });
@@ -5336,8 +5539,8 @@ function settleGhostGesture() {
     view.render();
     return true;
   }
-  // This is the first semantic assignment in the gesture. Every wheel notch
-  // before release lived only in the Ghost Candidate preview above.
+  // This is the first semantic assignment in the gesture. Each earlier
+  // occurrence lived only in the Ghost Candidate preview above.
   state.session = gesture.previewSession;
   const settled = settleGhostSequence(state.session, gesture);
   if (settled.changed) state.session = settled.session;
@@ -5677,20 +5880,27 @@ for (const binding of [
 // the ensuing click. Keyboard focus remains intact for Tab and Enter.
 document.addEventListener("pointerup", releasePointerControlFocus);
 
+elements["automatic-context"].addEventListener("change", event => {
+  state.automaticContext = event.target.checked;
+  persistPreferences();
+  if (!state.automaticContext && transportIs(TRANSPORT_KIND.CONTEXT) && !rippleOwnsContext()) {
+    settleTransport();
+    setStatus("Automatic Context turned off.");
+  } else if (transportIs(TRANSPORT_KIND.IDLE)) panorama?.tick();
+  view.render();
+});
+
 elements["context-duration"].addEventListener("change", event => {
   const previous = state.contextDuration;
   state.contextDuration = normalizeContextDuration(event.target.value, previous);
   event.target.value = String(state.contextDuration);
+  if (state.contextDuration === previous) return;
   persistPreferences();
   if (transportIs(TRANSPORT_KIND.CONTEXT)) {
-    if (state.contextDuration === 0) {
-      settleTransport();
-      setStatus("Automatic Context turned off.");
-    } else {
-      startContext(state.transport.anchor, { retarget: true, ripple: rippleOwnsContext() });
-      setStatus(`Automatic Context updated to ${state.contextDuration}s.`);
-    }
-  } else if (transportIs(TRANSPORT_KIND.IDLE)) panorama?.tick();
+    const ripple = rippleOwnsContext();
+    startContext(state.transport.anchor, { retarget: true, ripple });
+    setStatus(`${ripple ? "Ripple" : "Automatic Context"} updated to ${state.contextDuration}s.`);
+  } else if (state.automaticContext && transportIs(TRANSPORT_KIND.IDLE)) panorama?.tick();
   view.render();
 });
 
@@ -5823,6 +6033,9 @@ for (const control of document.querySelectorAll("[data-step-fraction]")) {
 
 // Guide creation and Range affordances
 elements["section-retain-form"].addEventListener("submit", retainSectionFromSource);
+elements["retain-panorama-window"].addEventListener("click", event => {
+  retainSectionFromSource(event, { source: "panorama-span", useFormLabel: false });
+});
 elements["section-label"].addEventListener("input", view.render);
 elements["section-source"].addEventListener("change", view.render);
 elements["focus-active-span"].addEventListener("click", () => {
@@ -5937,6 +6150,23 @@ elements["chapters-list"].addEventListener("click", event => {
 for (const id of ["guide-tab-sections", "guide-tab-pins", "guide-tab-chapters"]) {
   elements[id].addEventListener("keydown", handleGuideTabKeydown);
 }
+elements["guide-files-toggle"].addEventListener("click", () => {
+  setGuideFilesOpen(elements["guide-files"].hidden);
+});
+elements["guide-export"].addEventListener("click", exportGuide);
+elements["guide-import"].addEventListener("click", () => elements["guide-file"].click());
+elements["guide-file"].addEventListener("change", async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const generation = state.sourceGeneration;
+  try {
+    const text = await file.text();
+    if (generation === state.sourceGeneration) offerGuideImport(text);
+  } catch {
+    if (generation === state.sourceGeneration) guideFileMessage("The Guide file could not be read.");
+  }
+});
 elements["guide-dialog-form"].addEventListener("submit", submitGuideDialog);
 elements["guide-dialog-cancel"].addEventListener("click", () => closeGuideDialog());
 elements["guide-dialog"].addEventListener("cancel", event => {
@@ -6354,7 +6584,7 @@ document.addEventListener("keydown", event => {
     return;
   }
   // G is the held Ghost modifier. Arming costs nothing: no Anchor, no history,
-  // no interrupted playback. Only a wheel quantum proves the reader meant it.
+  // no interrupted playback. An arrow or wheel notch begins the scan.
   if (plain && key === "g" && !compactGuideOpen()) {
     event.preventDefault();
     if (!event.repeat) state.ghostKeyHeld = true;
@@ -6407,6 +6637,14 @@ document.addEventListener("keydown", event => {
     if ((plain || carryChord) && (key === "arrowleft" || key === "arrowright")) {
       event.preventDefault();
     }
+    return;
+  }
+
+  // Each press reads one occurrence. Native repeat has already been
+  // filtered. Only releasing G accepts the Candidate.
+  if (state.ghostKeyHeld && plain && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    event.preventDefault();
+    moveGhost(event.key === "ArrowLeft" ? "backward" : "forward");
     return;
   }
 

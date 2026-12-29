@@ -47,6 +47,11 @@ const moveGhost = async direction => {
   });
   await flush(3);
 };
+const ghostArrow = key => {
+  const event = dispatchDocument("keydown", { key, code: key });
+  assert.equal(event.defaultPrevented, true);
+  dispatchDocument("keyup", { key, code: key });
+};
 const releaseGhost = async () => {
   dispatchDocument("keyup", { key: "g", code: "KeyG" });
   await flush(3);
@@ -158,12 +163,25 @@ await flush(3);
 assert.match(byId.get("status").textContent, /Ripple completed\. Future endpoints are 0:47\.5 and 0:52\.5/);
 assert.equal(currentText(), acceptedCurrent);
 
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
-await flush(2);
+// Automatic Context is off by default. It can be toggled independently
+// without interrupting a deliberate Ripple or changing its return point.
+const automatic = byId.get("automatic-context");
+assert.equal(automatic.checked, false);
 await shiftClickTimeline(500);
+assert.equal(center.currentTime, 47.5);
 assert.equal(currentText(), acceptedCurrent);
-assert.match(byId.get("status").textContent, /positive Context Duration/);
+for (const enabled of [true, false]) {
+  automatic.checked = enabled;
+  automatic.dispatch("change");
+  await poll();
+  assert.equal(center.state, 1);
+  assert.equal(byId.get("panorama-transport-state").textContent, "Context Frame");
+}
+dispatchDocument("keydown", { key: "Escape", code: "Escape" });
+await flush(3);
+await poll();
+assert.equal(center.currentTime, 0);
+assert.notEqual(byId.get("panorama-transport-state").textContent, "Context Frame");
 
 // Forward and backward are two directions in one Ghost stream. The first
 // forward position is the later Ripple's End because the newest endpoint and
@@ -174,9 +192,9 @@ assert.equal(byId.get("active-span-fill").dataset.medium, "ghost",
   "Future and historical positions share one Ghost presentation.");
 assert.match(byId.get("status").textContent, /Ghost forward.*0:52\.5/);
 
-await moveGhost("backward");
+ghostArrow("ArrowLeft");
 assert.equal(currentText(), "Ghost Candidate 0:00",
-  "The same held gesture reverses from Ripple future to its Trace pivot.");
+  "An arrow can reverse a wheel scan from a Ripple future to the Trace pivot.");
 await moveGhost("forward");
 assert.equal(currentText(), "Ghost Candidate 0:52.5",
   "and moves forward into that same future again without switching readers.");
@@ -187,7 +205,11 @@ await flush(3);
 assert.equal(currentText(), acceptedCurrent);
 assert.equal(byId.get("return-meta").textContent, historyBefore);
 
-await beginGhost("forward");
+dispatchDocument("keydown", { key: "g", code: "KeyG" });
+ghostArrow("ArrowRight");
+dispatchDocument("keydown", { key: "ArrowRight", code: "ArrowRight", repeat: true });
+assert.equal(currentText(), "Ghost Candidate 0:52.5", "One press reads exactly one occurrence.");
+assert.equal(byId.get("return-meta").textContent, historyBefore);
 await releaseGhost();
 assert.equal(currentText(), "Current 0:52.5");
 assert.equal(byId.get("return-meta").textContent, "Ghost Traverse",
@@ -227,8 +249,8 @@ assert.equal(byId.get("return-meta").textContent, "Ghost Traverse");
 
 // Escape owns active Ripple cancellation. Publication happens only on
 // successful completion, so there is no incomplete future batch to clean up.
-byId.get("context-duration").value = "5";
-byId.get("context-duration").dispatch("change");
+byId.get("automatic-context").checked = true;
+byId.get("automatic-context").dispatch("change");
 await flush(2);
 const currentBeforeCancel = currentText();
 await shiftClickTimeline(400);

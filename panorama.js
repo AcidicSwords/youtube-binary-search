@@ -5,7 +5,7 @@
 // Guide topology.
 import { setProperty, setAttribute } from "./dom.js";
 import { EPSILON, clamp } from "./range-geometry.js";
-import { playbackAllowsPanorama, resolveCycleStep } from "./transport.js";
+import { hasCenterDiscontinuity, playbackAllowsPanorama, resolveCycleStep } from "./transport.js";
 import { YOUTUBE_STATE, createYouTubePlayer, isYouTubeApiReady } from "./youtube.js";
 import {
   PANORAMA_FRAME_OWNER,
@@ -33,7 +33,6 @@ import {
   derivePanorama,
   normalizePanoramaReach,
   chooseNearestRate,
-  hasCenterDiscontinuity,
   resolvePanoramaPhase,
   deriveObservedPanorama
 } from "./panorama-geometry.js";
@@ -67,7 +66,6 @@ const COMMAND_RETRY_MS = 550;
 const PLACE_RETRY_MS = 260;
 const RECOVERY_SECONDS = 0.4;
 const MAX_RECOVERY_DRIFT = 2;
-const MAX_CENTER_DELTA = 2.5;
 
 // At Inner Offset a fixed allowance could span the entire gap. A side
 // must hold at least half the requested separation before offering a
@@ -178,7 +176,7 @@ export function createPanoramaController({
     "center-meta", "tail-offset-state", "lead-offset-state", "tail-offset-label", "lead-offset-label",
     "tail-bounds", "lead-bounds",
     "panorama-both-toggle", "panorama-both-toggle-label", "panorama-transport-state", "panorama-rate-state",
-    "panorama-span-label", "panorama-cycle-rate"
+    "panorama-span-label", "retain-panorama-window", "panorama-cycle-rate"
   ];
   const elements = Object.fromEntries(ids.map(id => [id, document?.getElementById?.(id) || null]));
 
@@ -392,8 +390,10 @@ export function createPanoramaController({
     snapshot = getSnapshot?.(),
     prefs = preferences()
   ) {
+    // A parked picture is still a Step destination, but cannot cycle.
+    const center = stepCenter(snapshot);
     return ["tail", "lead"].filter(role =>
-      sideIsOperational(role, snapshot, prefs)
+      sideIsOperational(role, snapshot, prefs) && sideCycleBounds(role, center, snapshot).operational
     );
   }
 
@@ -1015,11 +1015,9 @@ export function createPanoramaController({
   // Range-parked sides, which can still hold an old, unrelated Address.
   function attainedCycleOffset() {
     const snapshot = getSnapshot?.();
-    const center = stepCenter(snapshot);
     // The two decoders can stop a frame apart. Resume the shared clock
     // at half their separation without preferring Tail or moving either.
     const offsets = controllableRoles(snapshot)
-      .filter(role => sideCycleBounds(role, center, snapshot).operational)
       .map(role => sides[role].offset).filter(offset => offset > 0);
     return offsets.length ? offsets.reduce((sum, offset) => sum + offset, 0) / offsets.length : null;
   }
@@ -1595,12 +1593,15 @@ export function createPanoramaController({
     return `${Number(value.toFixed(2))}s`;
   }
 
-  // Retain can land between two ticks. Re-read both sides against one
-  // Center before the command settles playback and replaces the Window.
-  function frozenWindow() {
+  // Retain can land between two ticks. Re-read both pictured endpoints
+  // against one Center without seeking or advancing the Cycle.
+  function frozenWindow(sample) {
     const span = runtime.panorama?.span;
-    if (!span?.frozen || !span.available) return null;
-    const snapshot = getSnapshot?.();
+    if (sample === null || !span?.frozen || !span.available) return null;
+    const snapshot = getSnapshot?.(sample);
+    if (!runtime.cycle.frozen || activeFrame(snapshot)
+      || (snapshot.transport?.kind ?? snapshot.transportKind) !== "playback"
+      || snapshot.center?.state !== YOUTUBE_STATE.PLAYING) return null;
     const start = stepSelection("tail", snapshot)?.address;
     const end = stepSelection("lead", snapshot)?.address;
     return end - start > EPSILON ? { start, center: stepCenter(snapshot), end } : null;
@@ -1691,7 +1692,8 @@ export function createPanoramaController({
         && observed.tail.ready && observed.lead.ready
         && (!samples || Boolean(samples.tail && samples.lead))
         && observed.lead.address - observed.tail.address > EPSILON,
-      frozen: !runtime.suspended && runtime.cycle.frozen && observed.tail.frozen && observed.lead.frozen
+      frozen: moving && snapshot.center?.state === YOUTUBE_STATE.PLAYING && !runtime.suspended
+        && runtime.cycle.frozen && observed.tail.frozen && observed.lead.frozen
     };
     const key = JSON.stringify({
       phase: observed.phase,
@@ -1760,8 +1762,6 @@ export function createPanoramaController({
       "is-traversing-backward",
       transitionDirection === FIELD_FRAME_DIRECTION.BACKWARD
     );
-    root.classList.toggle("is-cycling",
-      shown && !runtime.cycle.frozen && !runtime.suspended && !preview);
 
     const toggle = elements["panorama-toggle"];
     if (toggle) {
@@ -1856,18 +1856,23 @@ export function createPanoramaController({
     const availableRoles = controllableRoles(snapshot, prefs);
     // Cycling is one Panorama relation, so the combined control reports one state.
     const frozen = runtime.cycle.frozen;
-    const bothLabel = availableRoles.length === 1
-      ? visibleRoles.length === 1 ? "visible side" : "available side"
-      : "both";
+    const parked = !availableRoles.length && visibleRoles.length > 0
+      && visibleRoles.every(role => !sideCycleBounds(role, stepCenter(snapshot), snapshot).operational);
+    root.classList.toggle("is-cycling",
+      shown && !frozen && !runtime.suspended && !preview && availableRoles.length > 0);
+    const bothLabel = availableRoles.length === 2 ? "both"
+      : availableRoles[0] === "tail" ? "Tail" : "Lead";
     const modeLabel = preview ? "Frame span"
       : runtime.suspended ? "Center only"
+      : parked ? "Parked"
       : frozen ? "Stretch Panorama" : "Freeze Panorama";
     setText(elements["panorama-both-toggle-label"], modeLabel);
     const both = elements["panorama-both-toggle"];
     if (both) {
+      setProperty(both.dataset, "shortLabel", modeLabel.split(" ")[0]);
       setAttribute(both, "aria-pressed", frozen);
       setProperty(both, "disabled", runtime.suspended || !shown || !availableRoles.length);
-      setAttribute(both, "aria-label", preview || runtime.suspended
+      setAttribute(both, "aria-label", preview || both.disabled
         ? modeLabel : `${modeLabel} · ${bothLabel}`);
     }
     const frameLabel = {
@@ -1886,7 +1891,9 @@ export function createPanoramaController({
       ? `${frameLabel} Frame`
       : runtime.suspended
       ? "Panorama suspended"
-      : runtime.cycle.frozen
+      : parked ? "Parked"
+      : !availableRoles.length ? "Waiting"
+      : frozen
         ? "Frozen"
         : runtime.cycle.phase === PANORAMA_DIRECTION.CONTRACTING
           ? "Cycling in"
@@ -1901,6 +1908,15 @@ export function createPanoramaController({
     ].filter(Boolean).join(" · "));
     const span = panoramaState?.span;
     const extent = preview ? { start: preview.tail, end: preview.lead } : span?.available ? span : null;
+    const retain = elements["retain-panorama-window"];
+    if (retain) {
+      const canRetain = shown && !preview && span?.available && span.frozen;
+      const label = canRetain ? "Retain Section · Panorama Window"
+        : preview ? "Frame span" : extent ? "Panorama Window" : "Center";
+      setProperty(retain, "disabled", !canRetain);
+      setAttribute(retain, "aria-label", label);
+      setProperty(retain, "title", canRetain ? label : "");
+    }
     setText(elements["panorama-span-label"], extent
       ? `${clock(extent.start)}–${clock(extent.end)}`
       : `Center ${loaded ? clock(stepCenter(snapshot)) : "—"}`);
@@ -1982,7 +1998,7 @@ export function createPanoramaController({
       && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.BUFFERING].includes(snapshot.center?.state);
     const centerPlaying = !runtime.suspended && snapshot.center?.state === YOUTUBE_STATE.PLAYING;
     const discontinuity = centerPlaying
-      && hasCenterDiscontinuity(runtime.lastCenterTime, center, MAX_CENTER_DELTA);
+      && hasCenterDiscontinuity(runtime.lastCenterTime, center);
     const centerWasRunning = runtime.centerWasRunning;
 
     if (runtime.suspended) {

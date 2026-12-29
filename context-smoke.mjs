@@ -18,6 +18,12 @@ const center = env.center();
 const tail = env.tail();
 const lead = env.lead();
 assert.ok(center && tail && lead, "Center and side players must exist for Context preview coverage.");
+const automatic = byId.get("automatic-context");
+assert.equal(automatic.checked, false);
+assert.equal(byId.get("context-setting-value").textContent, "Off · Ripple 5 s");
+assert.equal(byId.get("context-duration").value, "5");
+automatic.checked = true;
+automatic.dispatch("change");
 assert.equal(byId.get("context-setting-value").textContent, "5 s centered on Current");
 
 // Arm the Panorama while Center is paused. A traversal must run Context only in
@@ -85,15 +91,15 @@ assert.equal(lead.currentTime, 77.5);
 
 // Operator framing is the fallback for a disabled Context, not for a finished
 // one. Turning Context off reveals Refine's next weighted midpoints.
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+automatic.checked = false;
+automatic.dispatch("change");
 await flush();
 await poll();
 assert.equal(byId.get("panorama-transport-state").textContent, "Refine Frame");
 assert.equal(tail.currentTime, 37.5);
 assert.equal(lead.currentTime, 87.5);
-byId.get("context-duration").value = "5";
-byId.get("context-duration").dispatch("change");
+automatic.checked = true;
+automatic.dispatch("change");
 await flush();
 await poll();
 assert.equal(byId.get("panorama-transport-state").textContent, "Context Frame");
@@ -192,14 +198,17 @@ await flush();
 assert.equal(byId.get("context-setting-value").textContent, "0.5 s centered on Current");
 assert.equal(center.currentTime, 84.75, "Changing active Context must immediately retarget its centered window.");
 
-// Subsequent
-// traversal remains paused and does not issue an automatic play command.
-byId.get("context-duration").value = "0";
-byId.get("context-duration").dispatch("change");
+// Subsequent traversal remains paused and does not issue an automatic play command.
+automatic.checked = false;
+automatic.dispatch("change");
 await flush();
 assert.equal(center.currentTime, 85);
 assert.equal(center.state, 2);
-assert.equal(byId.get("context-setting-value").textContent, "Off");
+assert.equal(byId.get("context-setting-value").textContent, "Off · Ripple 0.5 s");
+assert.equal(byId.get("context-duration").value, "0.5");
+const saved = JSON.parse(env.localStorage.values.get("binary-youtube-reader:preferences:v1"));
+assert.equal(saved.automaticContext, false);
+assert.equal(saved.contextDuration, 0.5);
 const playsBeforeOffTraversal = center.commands.filter(command => command[0] === "play").length;
 byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 500 });
 await flush();
@@ -225,6 +234,9 @@ assert.equal(center.currentTime, 85);
 // unchanged, and playback departs from Current, not from the Cursor.
 byId.get("context-duration").value = "5";
 byId.get("context-duration").dispatch("change");
+assert.equal(automatic.checked, false, "Configuring Ripple never arms Automatic Context.");
+automatic.checked = true;
+automatic.dispatch("change");
 await flush();
 byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 400 });
 await flush();
@@ -365,6 +377,22 @@ assert.equal(center.state, 2);
     Date.now = clock;
     center.seekTo = seek;
   }
+}
+
+// Reload both historical and current preferences. Only older saves use
+// Duration as a signal that automatic observation should be on.
+for (const [preferences, enabled, seconds] of [
+  [{ contextDuration: 0 }, false, 5],
+  [{ contextDuration: 3 }, true, 3],
+  [saved, false, 0.5]
+]) {
+  const restored = createSmokeEnvironment({ scheduler: fakeScheduler() });
+  restored.localStorage.values.set("binary-youtube-reader:preferences:v1", JSON.stringify(preferences));
+  await import(`./app.js?context=${seconds}`);
+  window.onYouTubeIframeAPIReady();
+  await restored.flush();
+  assert.equal(restored.byId.get("automatic-context").checked, enabled);
+  assert.equal(restored.byId.get("context-duration").value, String(seconds));
 }
 
 console.log("Context smoke passed: automatic post-traversal observation, held-key Step deferral, delayed placement, Panorama suspension, replacement traversal, Step during Context, reversed-sequence observation and naming, Off, and Undo isolation.");
