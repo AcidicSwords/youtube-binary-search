@@ -1069,9 +1069,23 @@ for (const state of [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.ENDED]) {
     assert.equal(h.lead().time, 71.95);
     assert.equal(h.controller.getStepSelection("tail").address, h.tail().time);
 
+    // A stationary keyframe earns one retry. It stays unconfirmed without
+    // repeatedly interrupting the decoder. A new request still goes through.
+    const lead = h.lead();
+    const place = lead.place;
+    let retries = 0;
+    lead.setTime(71.85);
+    lead.place = () => { retries++; };
+    for (let i = 0; i < 5; i++) {
+      h.clock += 500;
+      h.controller.tick();
+      assert.equal(h.controller.getStepSelection("lead"), null);
+    }
+    assert.equal(retries, 1);
+    lead.place = place;
+
     // A fine Step may be smaller than ordinary decoder drift. The same
-    // tolerance must govern availability and recovery, or the old picture
-    // can be unselectable forever even though parking reports success.
+    // tolerance must govern availability and recovery.
     h.snapshot = {
       ...h.snapshot,
       panoramaFrame: { ...h.snapshot.panoramaFrame, end: 50.1, forwardDistance: .1 }

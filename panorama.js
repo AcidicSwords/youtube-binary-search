@@ -73,6 +73,11 @@ const MAX_RECOVERY_DRIFT = 2;
 function offsetTolerance(offset) {
   return Math.min(PARK_TOLERANCE, Math.abs(offset) / 2);
 }
+
+function pictureState(state) {
+  return state === YOUTUBE_STATE.PLAYING || state === YOUTUBE_STATE.PAUSED || state === YOUTUBE_STATE.ENDED;
+}
+
 // One directional slideshow transition. The semantic commit never waits for it.
 export const PANORAMA_TRANSITION_MS = 180;
 
@@ -235,6 +240,7 @@ export function createPanoramaController({
       desiredAddress: null,
       lastPlacedAddress: null,
       lastPlaceAt: 0,
+      retriedTime: null,
       recovering: false,
       latePlacement: false,
       waiting: false,
@@ -616,8 +622,10 @@ export function createPanoramaController({
   }
 
   function frameTolerance(frame, role) {
+    // Even at a wide Step Distance, a single Nudge distinguishes two
+    // stills. Playback's drift budget would admit the previous picture.
     const separation = Math.abs(frame.center - frame[role]);
-    return separation > EPSILON ? offsetTolerance(separation) : PARK_TOLERANCE;
+    return separation > EPSILON ? Math.min(EPSILON, separation / 2) : EPSILON;
   }
 
   function parkSide(side, address, { force = false, frame = null } = {}) {
@@ -635,17 +643,22 @@ export function createPanoramaController({
     requestRate(side, 1);
     const snapshot = readSide(side);
     const tolerance = frame ? frameTolerance(frame, side.role) : PARK_TOLERANCE;
-    const alreadyThere = Math.abs(snapshot.time - target) <= (sameTarget ? tolerance : 1e-6);
+    const alreadyThere = Math.abs(snapshot.time - target) <= (sameTarget ? tolerance : 1e-6)
+      && (!frame || pictureState(snapshot.state));
+    // Retry a missed still once per stalled clock. A stationary keyframe
+    // must not send the decoder back into buffering on every poll.
     const settling = sameTarget && (at - side.lastPlaceAt < PLACE_RETRY_MS
-      || (frame && snapshot.state === YOUTUBE_STATE.BUFFERING));
+      || (frame && (snapshot.state === YOUTUBE_STATE.BUFFERING || side.retriedTime === snapshot.time)));
     // A seek on an ended player starts it again, even at the same time.
     // Neither an explicit reframe nor settling Playback should restart End.
     const atEnd = snapshot.state === YOUTUBE_STATE.ENDED && Math.abs(snapshot.time - target) <= 1e-6;
     if (atEnd || (!force && (alreadyThere || settling))) {
+      if (alreadyThere) side.retriedTime = null;
       pauseSide(side);
       return snapshot;
     }
 
+    side.retriedTime = frame && sameTarget ? snapshot.time : null;
     side.adapter?.place?.(target);
     side.adapter?.pause?.();
     side.playback = YOUTUBE_STATE.PAUSED;
@@ -1195,7 +1208,7 @@ export function createPanoramaController({
     return snapshot.center?.state !== YOUTUBE_STATE.BUFFERING
       && (snapshot.transport?.phase !== "starting" || snapshot.center?.state === YOUTUBE_STATE.PLAYING)
       && !side.pendingPlay && !side.blocked && !side.error
-      && [YOUTUBE_STATE.PLAYING, YOUTUBE_STATE.PAUSED, YOUTUBE_STATE.ENDED].includes(observed.state)
+      && pictureState(observed.state)
       && side.videoId === snapshot.videoId && ownsSideSource(side, observed)
       && Number.isFinite(observed.time)
       && observed.time >= snapshot.range.start && observed.time <= snapshot.range.end;
@@ -1548,8 +1561,7 @@ export function createPanoramaController({
     const picture = sample ?? readSide(side);
     return !ownsSideSource(side, picture)
       || !Number.isFinite(picture.time)
-      || picture.state === YOUTUBE_STATE.BUFFERING
-      || picture.state === YOUTUBE_STATE.CUED
+      || !pictureState(picture.state)
       || Math.abs(picture.time - frame[side.role]) > frameTolerance(frame, side.role);
   }
 
@@ -1805,8 +1817,9 @@ export function createPanoramaController({
       ? snapshot.center?.time ?? preview.center
       : preview?.center ?? snapshot.center?.time ?? snapshot.current;
     const centerPending = Boolean(loaded && preview && (
-      snapshot.center?.state === YOUTUBE_STATE.BUFFERING
-      || Math.abs(snapshot.center?.time - centerTime) > PARK_TOLERANCE
+      !pictureState(snapshot.center?.state)
+      || !Number.isFinite(snapshot.center?.time)
+      || Math.abs(snapshot.center.time - centerTime) > EPSILON
     ));
     setPaneClock(elements["center-meta"], loaded ? centerClock(centerTime) : "—", centerPending);
 
@@ -2115,6 +2128,7 @@ export function createPanoramaController({
       side.configuredOffset = snapshotCycle(snapshot).outer;
       side.desiredAddress = stepCenter(snapshot);
       side.lastPlacedAddress = null;
+      side.retriedTime = null;
       side.recovering = side.latePlacement = false;
       side.rateAskedAt = side.playAskedAt = -Infinity;
       side.adapter.mute?.();

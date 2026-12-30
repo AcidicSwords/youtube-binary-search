@@ -121,6 +121,8 @@ Proof basis: `timeline-projection-tests.mjs`,
 - Invalid exact edits are refused without partial mutation.
 - Recovery quarantines damaged higher-priority evidence and never overwrites it
   when preservation fails.
+- Reload while a Pin Nudge or carried Step awaits settlement. The edit
+  must reach storage or the unsaved-work warning before leaving the page.
 - Removing the original Group survives movement, Undo and Redo, and recovery.
 - Import validates the video and complete Guide before replacement. Previous
   versions and concurrent edits remain recoverable from Files.
@@ -175,6 +177,9 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - If a paused Frame already shows the two Inner Offsets, start both sides
   without another seek. Require placement for a 20 ms difference, an
   unconfirmed source, a cue or an outstanding move to a different Address.
+- Defer all three clocks by one Nudge. Each requested time must be marked
+  pending. A fresh press on a stale picture cannot start a Step. A side
+  parked on the wrong keyframe gets one retry for that reading.
 - Confirm that one normal poll uses the same Center sample for both offsets,
   Cursor and Retain. A fresh activation rechecks the available pictures.
 - Interrupt a side twice, the second time during correction. Leave its
@@ -191,7 +196,7 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Native YouTube controls remain pointer- and keyboard-accessible.
 
 Proof basis: `transport-tests.mjs`, `youtube-tests.mjs`,
-`transport-coherence-smoke.mjs`, `context-smoke.mjs`, all
+`transport-coherence-smoke.mjs`, `step-gesture-smoke.mjs`, `context-smoke.mjs`, all
 `panorama-*-tests.mjs`, `panorama-render-smoke.mjs`.
 
 ### Traversal, Ghost, and Ripple

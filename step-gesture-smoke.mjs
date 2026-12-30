@@ -70,6 +70,33 @@ assert.equal(currentText(), "Current 0:50");
 
 const forward = byId.get("step-forward");
 
+// A single Nudge is much smaller than the drift allowed during playback.
+// A wide Step Distance cannot make the previous three pictures current.
+{
+  const players = [env.tail(), env.center(), env.lead()];
+  const pending = () => ["tail", "center", "lead"].map(role => byId.get(role + "-meta")["aria-busy"]);
+  const lead = byId.get("lead-player-surface");
+  players.forEach(player => { player.deferNextPlacement = true; });
+  const nudge = { key: ".", code: "Period" };
+  dispatchDocument("keydown", nudge);
+  dispatchDocument("keyup", nudge);
+  assert.deepEqual(players.map(player => player.currentTime), [40, 50, 60]);
+  assert.deepEqual(pending(), ["true", "true", "true"]);
+  assert.equal(lead["aria-disabled"], "true");
+  players.forEach(player => player.applyPendingPlacement());
+  await poll();
+  assert.deepEqual(pending(), ["false", "false", "false"]);
+  assert.equal(lead["aria-disabled"], "false");
+  for (const state of [-1, 5, 3]) {
+    env.lead().state = state;
+    lead.click();
+    assert.equal(env.center().currentTime, 50 + 1 / 24, "The clock alone cannot offer a picture.");
+  }
+  env.lead().state = 2;
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 0:50");
+}
+
 // A new press on a picture needs a matching Frame. Once a Step is under
 // way the hand drives its repeats, even when the next picture is late.
 {
@@ -95,6 +122,10 @@ const forward = byId.get("step-forward");
     await poll();
     await env.delay(300);
     assert.equal(currentText(), "Current 0:30", "A stationary old clock is never a native scrub.");
+    env.center().currentTime = 28.75;
+    await poll();
+    await env.delay(300);
+    assert.equal(currentText(), "Current 0:30", "A late preceding keyframe still belongs to the seek.");
     assert.equal(Number(byId.get("return-action").dataset.depth), before + 1);
   } finally {
     Date.now = now;

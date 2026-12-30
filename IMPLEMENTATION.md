@@ -534,6 +534,12 @@ sides. A completed transport resolves that Frame at the arrival even if
 the decoder has yet to acknowledge Pause. The dormant Cycle cannot seek
 to its own offsets on the way there.
 
+A still needs a player reporting a picture within 0.04 s of the requested
+Address. A distinct side also needs at least half its separation from Center.
+This keeps even one default Nudge distinguishable. If a side remains parked
+on the wrong keyframe, retry once for that reading and leave the cue visible
+until the clock catches up. A new target supersedes the wait immediately.
+
 During ordinary Panorama playback, Frame ownership yields to Panorama Cycle. The
 conservative default is:
 

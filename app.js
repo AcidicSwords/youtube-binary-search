@@ -1078,15 +1078,19 @@ function programmaticPlacementOwns(position) {
   // A paused decoder can stay on an earlier keyframe indefinitely. Waiting
   // there is not a second Go. A subsequent change still belongs to the reader.
   if (atPlacedKeyframe(position)) return true;
-  if (Date.now() <= pending.expiresAt) {
-    if (!isTransportActive(state.transport) && lead > 0 && lead <= KEYFRAME_LEAD_SECONDS) {
-      pending.keyframe = position;
-    }
+  const withinGrace = Date.now() <= pending.expiresAt;
+  // After a stall the first reading near the destination can still be
+  // its preceding keyframe. Attribute that landing once, even when late.
+  const firstApproach = pending.keyframe === undefined
+    && Math.abs(pending.address - pending.initialTime) > KEYFRAME_LEAD_SECONDS;
+  if ((withinGrace || firstApproach) && !isTransportActive(state.transport)
+    && lead > 0 && lead <= KEYFRAME_LEAD_SECONDS) {
+    pending.keyframe = position;
     return true;
   }
   // A slow paused seek can still be showing the old picture after the
   // grace period. Only a changed clock is evidence of a native scrub.
-  if (Math.abs(position - pending.initialTime) <= EPSILON) return true;
+  if (withinGrace || Math.abs(position - pending.initialTime) <= EPSILON) return true;
   clearProgrammaticPlacement();
   return false;
 }
