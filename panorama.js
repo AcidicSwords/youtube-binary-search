@@ -615,8 +615,13 @@ export function createPanoramaController({
     side.recovering = true;
   }
 
-  function parkSide(side, address, { force = false } = {}) {
-    if (!sideCanRun(side) || !side.videoId || !Number.isFinite(address)) return false;
+  function frameTolerance(frame, role) {
+    const separation = Math.abs(frame.center - frame[role]);
+    return separation > EPSILON ? offsetTolerance(separation) : PARK_TOLERANCE;
+  }
+
+  function parkSide(side, address, { force = false, frame = null } = {}) {
+    if (!sideCanRun(side) || !side.videoId || !Number.isFinite(address)) return null;
     side.recovering = side.latePlacement = false;
     const target = Math.max(0, address);
     const at = now();
@@ -626,17 +631,19 @@ export function createPanoramaController({
     side.desiredAddress = target;
     // syncVideo is the only source loader. Until CUED, supersede the
     // pending destination in memory without restarting the iframe.
-    if (!side.sourceReady) return true;
+    if (!side.sourceReady) return null;
     requestRate(side, 1);
     const snapshot = readSide(side);
-    const alreadyThere = Math.abs(snapshot.time - target) <= (sameTarget ? PARK_TOLERANCE : 1e-6);
-    const recentlyPlaced = sameTarget && at - side.lastPlaceAt < PLACE_RETRY_MS;
+    const tolerance = frame ? frameTolerance(frame, side.role) : PARK_TOLERANCE;
+    const alreadyThere = Math.abs(snapshot.time - target) <= (sameTarget ? tolerance : 1e-6);
+    const settling = sameTarget && (at - side.lastPlaceAt < PLACE_RETRY_MS
+      || (frame && snapshot.state === YOUTUBE_STATE.BUFFERING));
     // A seek on an ended player starts it again, even at the same time.
     // Neither an explicit reframe nor settling Playback should restart End.
     const atEnd = snapshot.state === YOUTUBE_STATE.ENDED && Math.abs(snapshot.time - target) <= 1e-6;
-    if (atEnd || (!force && (alreadyThere || recentlyPlaced))) {
+    if (atEnd || (!force && (alreadyThere || settling))) {
       pauseSide(side);
-      return false;
+      return snapshot;
     }
 
     side.adapter?.place?.(target);
@@ -644,7 +651,9 @@ export function createPanoramaController({
     side.playback = YOUTUBE_STATE.PAUSED;
     side.lastPlacedAddress = target;
     side.lastPlaceAt = at;
-    return true;
+    // Only a new placement needs a second read. Some players acknowledge
+    // synchronously, others keep reporting the previous Frame for a while.
+    return frame ? readSide(side) : null;
   }
 
   function parkAtRelation(side, center, snapshot, { force = false } = {}) {
@@ -945,12 +954,6 @@ export function createPanoramaController({
     const prefs = preferences();
     ensurePlayers(snapshot, prefs);
     beginFrameTransition(frame);
-    for (const role of ["tail", "lead"]) {
-      if (!sideIsVisible(role, prefs)) continue;
-      pauseSide(sides[role]);
-      if (place) parkSide(sides[role], frame[role]);
-      else sides[role].desiredAddress = frame[role];
-    }
     const hasVisiblePanorama = ["tail", "lead"].some(role =>
       sideIsVisible(role, prefs)
     );
@@ -988,6 +991,13 @@ export function createPanoramaController({
         offset: reach.forward
       }
     };
+    for (const role of ["tail", "lead"]) {
+      if (!sideIsVisible(role, prefs)) continue;
+      const side = sides[role];
+      pauseSide(side);
+      if (place) sideStates[role].sample = parkSide(side, frame[role], { frame });
+      else side.desiredAddress = frame[role];
+    }
     return publish(snapshot, targets, sideStates);
   }
 
@@ -1533,12 +1543,23 @@ export function createPanoramaController({
     };
   }
 
-  function stepSelection(role, snapshot = getSnapshot?.(), sample = null) {
+  function framePending(side, frame, sample) {
+    if (!frame || !side.sourceReady || side.error || side.blocked) return false;
+    const picture = sample ?? readSide(side);
+    return !ownsSideSource(side, picture)
+      || !Number.isFinite(picture.time)
+      || picture.state === YOUTUBE_STATE.BUFFERING
+      || picture.state === YOUTUBE_STATE.CUED
+      || Math.abs(picture.time - frame[side.role]) > frameTolerance(frame, side.role);
+  }
+
+  function stepSelection(role, snapshot = getSnapshot?.(), sample = null, continuing = false) {
     const preview = activeFrame(snapshot);
     if (preview) {
       if (
         preview.activation?.kind !== PANORAMA_FRAME_ACTIVATION.STEP_TO_ADDRESS
         || !sideIsOperational(role, snapshot)
+        || (!continuing && framePending(sides[role], preview, sample))
       ) return null;
       const address = preview[role];
       const sourceOffset = Math.abs(preview.center - address);
@@ -1725,7 +1746,7 @@ export function createPanoramaController({
       runtime.panoramaKey = key;
       onChange?.(observed, snapshot.sample);
     }
-    render(snapshot, observed, selections);
+    render(snapshot, observed, selections, states);
     return observed;
   }
 
@@ -1733,7 +1754,14 @@ export function createPanoramaController({
     if (element && element.textContent !== value) element.textContent = value;
   }
 
-  function render(snapshot = getSnapshot?.(), panoramaState = runtime.panorama, selections = null) {
+  function setPaneClock(element, value, pending) {
+    if (!element) return;
+    setText(element, value);
+    setAttribute(element, "aria-busy", pending);
+    setProperty(element, "title", pending ? `Requested ${value} · picture unconfirmed` : "");
+  }
+
+  function render(snapshot = getSnapshot?.(), panoramaState = runtime.panorama, selections = null, states = null) {
     if (!snapshot || !elements["panorama"]) return;
     const prefs = preferences();
     const preview = activeFrame(snapshot);
@@ -1773,16 +1801,14 @@ export function createPanoramaController({
     const moving = snapshot.transport?.kind === "playback" || preview?.owner === PANORAMA_FRAME_OWNER.DIRECT;
     const clock = moving ? formatClock : formatTime;
     const centerClock = snapshot.transport?.kind === "context" ? formatClock : clock;
-    setText(
-      elements["center-meta"],
-      loaded
-        ? centerClock(Number(
-            preview?.kind === "context"
-              ? snapshot.center?.time ?? preview.center
-              : preview?.center ?? snapshot.center?.time ?? snapshot.current
-          ))
-        : "—"
-    );
+    const centerTime = preview?.kind === "context"
+      ? snapshot.center?.time ?? preview.center
+      : preview?.center ?? snapshot.center?.time ?? snapshot.current;
+    const centerPending = Boolean(loaded && preview && (
+      snapshot.center?.state === YOUTUBE_STATE.BUFFERING
+      || Math.abs(snapshot.center?.time - centerTime) > PARK_TOLERANCE
+    ));
+    setPaneClock(elements["center-meta"], loaded ? centerClock(centerTime) : "—", centerPending);
 
     const configuredCycle = snapshotCycle(snapshot);
     const rates = {};
@@ -1804,6 +1830,7 @@ export function createPanoramaController({
         ? Math.abs(preview.center - preview[role])
         : selection?.offset ?? actual;
       const meta = sideMeta(role, preview, selection, clock);
+      const pending = loaded && visible && framePending(side, preview, states?.[role].sample);
       // Show the shared clock along the existing seam. The picture and its
       // hit target stay put. A structural Frame has no cycling phase.
       const { inner, outer } = configuredCycle;
@@ -1836,17 +1863,18 @@ export function createPanoramaController({
         setProperty(surface, "tabIndex", canStep ? 0 : -1);
         const label = canStep
           ? `Step ${role === "tail" ? "Backward" : "Forward"} to ${formatTime(selection.address)}`
-          : `${role === "tail" ? "Tail" : "Lead"} · ${meta}`;
+          : `${role === "tail" ? "Tail" : "Lead"} · ${pending ? "Preparing frame at " : ""}${meta}`;
         setAttribute(surface, "aria-label", label);
         setProperty(surface, "title", label);
       }
-      setText(
+      setPaneClock(
         elements[`${role}-meta`],
         !loaded
           ? "—"
           : preview?.owner !== PANORAMA_FRAME_OWNER.DIRECT && availableDistance <= EPSILON
             ? role === "tail" ? "Range start" : "Range end"
-            : meta
+            : meta,
+        pending
       );
     }
 
@@ -2161,7 +2189,7 @@ export function createPanoramaController({
 
   return {
     tick,
-    render,
+    render(sample) { render(getSnapshot?.(sample)); },
     pause(options = {}) {
       pauseSides({ center: options.center, freeze: options.freeze !== false });
       const snapshot = getSnapshot?.();
@@ -2182,7 +2210,9 @@ export function createPanoramaController({
     reconfigureOffset,
     previewExtent,
     clearPreview,
-    getStepSelection: stepSelection,
+    getStepSelection(role, continuing = false) {
+      return stepSelection(role, getSnapshot?.(), null, continuing);
+    },
     frozenWindow,
     freeze,
     stretch,

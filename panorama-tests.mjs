@@ -180,10 +180,10 @@ assert.equal(resolvePanoramaPhase({
   assert.match(panoramaSource, /accessible:\s*false/);
   assert.doesNotMatch(panoramaSource, /\.raw\?\.\(|\.raw\(\)/,
     "Panorama code must request an inaccessible side player without reaching through its adapter.");
-  assert.match(panoramaSource, /function parkSide\(side, address, \{ force = false \} = \{\}\)/);
+  assert.match(panoramaSource, /function parkSide\(side, address, \{ force = false, frame = null \} = \{\}\)/);
   assert.equal(panoramaSource.match(/side\.adapter\??\.prepareVideo\b/g)?.length, 1,
     "Only source synchronization may cue a side player.");
-  assert.match(panoramaSource, /function parkSide\([\s\S]*?side\.desiredAddress = target;[\s\S]*?if \(!side\.sourceReady\) return true;[\s\S]*?side\.adapter\?\.place\?\.\(target\)[\s\S]*?side\.adapter\?\.pause\?\.\(\)/,
+  assert.match(panoramaSource, /function parkSide\([\s\S]*?side\.desiredAddress = target;[\s\S]*?if \(!side\.sourceReady\) return null;[\s\S]*?side\.adapter\?\.place\?\.\(target\)[\s\S]*?side\.adapter\?\.pause\?\.\(\)/,
     "Parking keeps the latest desired Address and waits for CUED to place a paused frame.");
   assert.match(panoramaSource, /function beginStretch\(side, center, snapshot,[\s\S]*?if \(!side\.sourceReady\) return false;[\s\S]*?if \(play\) requestPlay\(side\)/,
     "Trusted side playback must start only after that side source has reached CUED readiness.");

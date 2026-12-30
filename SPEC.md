@@ -601,6 +601,13 @@ One sequencer owns settled Frame identity and revision. A new semantic movement 
 
 Republishing the same Frame does not create another transition. A moving Context Cursor does not change the identity of its fixed-edge Frame. Reduced-motion preference may remove the visual transition without changing any Frame Address.
 
+A Frame is a request to the players. During a seek its Addresses follow
+the current operator immediately. A busy or mismatched side cannot start
+a Step from its picture. A Step already held continues on the same map
+while its pictures catch up. At a fine separation the allowed side drift
+is at most half that separation, for both Step availability and placement
+recovery. No wall-clock deadline proves that a picture has arrived.
+
 #### Persistent Context framing
 
 With Automatic Context enabled, the Context Frame owns Tail and Lead
@@ -758,8 +765,9 @@ current offer. Each pass gets one retry if the decoder misses its entry.
 An unconfirmed Context contributes no Ripple endpoints.
 
 YouTube can return a preceding keyframe for a requested Address. At rest,
-Cursor can show this displacement. Waiting on the same frame creates no
-Native Go. During Playback, frames before entry and a stale End from a
+Cursor can show this displacement. Neither a stationary keyframe nor an
+unchanged clock left over from before a paused seek creates a Native Go.
+During Playback, frames before entry and a stale End from a
 preceding lap contribute no watched passage. While a wrap awaits its first
 sample, Range Start supplies the next operator, rate and Panorama relation.
 Pause before the first Play confirmation cancels that request.

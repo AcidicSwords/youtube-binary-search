@@ -39,10 +39,16 @@ assert.equal(currentText(), "Current 0:50");
   await poll();
   assert.deepEqual(pictures(), [45, 55, 65], "A burst only asks for its first picture immediately.");
   assert.equal(marker.style.left, "68%");
+  const pending = () => ["tail", "center", "lead"].map(role => byId.get(role + "-meta")["aria-busy"]);
+  assert.deepEqual(pending(), ["true", "true", "true"]);
   assert.deepEqual(["tail", "center", "lead"].map(role => byId.get(role + "-meta").textContent),
     ["0:58.00", "1:08.00", "1:18.00"]);
   assert.equal(depth(), before);
+  players.forEach(p => { p.deferNextPlacement = true; });
   await env.delay(180);
+  players.forEach(p => p.applyPendingPlacement());
+  await poll();
+  assert.deepEqual(pending(), ["false", "false", "false"], "A still hand can wait for the picture.");
   assert.deepEqual(pictures(), [58, 68, 78], "A stationary grip finishes on the latest candidate.");
   move(610);
   dispatchDocument("pointerup", { ...pointer, clientX: 600 });
@@ -63,6 +69,69 @@ assert.equal(currentText(), "Current 0:50");
 }
 
 const forward = byId.get("step-forward");
+
+// A new press on a picture needs a matching Frame. Once a Step is under
+// way the hand drives its repeats, even when the next picture is late.
+{
+  const lead = byId.get("lead-player-surface");
+  const clock = role => byId.get(role + "-meta");
+  const pending = role => clock(role)["aria-busy"];
+  const before = Number(byId.get("return-action").dataset.depth);
+  env.lead().deferNextPlacement = env.center().deferNextPlacement = true;
+  byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 300 });
+  await poll();
+  assert.equal(currentText(), "Current 0:30");
+  assert.equal(clock("lead").textContent, "0:40");
+  assert.equal(pending("lead"), "true");
+  assert.equal(pending("center"), "true");
+  assert.equal(pending("tail"), "false");
+  assert.equal(lead["aria-disabled"], "true");
+  lead.click();
+  assert.equal(currentText(), "Current 0:30", "A previous picture cannot place a new Step.");
+  const now = Date.now;
+  try {
+    const start = now();
+    Date.now = () => start + 4000;
+    await poll();
+    await env.delay(300);
+    assert.equal(currentText(), "Current 0:30", "A stationary old clock is never a native scrub.");
+    assert.equal(Number(byId.get("return-action").dataset.depth), before + 1);
+  } finally {
+    Date.now = now;
+  }
+  env.center().applyPendingPlacement();
+  env.lead().applyPendingPlacement();
+  await poll();
+  assert.equal(pending("lead"), "false");
+  assert.equal(pending("center"), "false");
+  assert.equal(lead["aria-disabled"], "false");
+  // The clock can still be right when a picture starts buffering.
+  env.lead().state = 3;
+  lead.click();
+  assert.equal(currentText(), "Current 0:30", "Read again at the press, even between ticks.");
+  env.lead().state = 2;
+  env.lead().deferNextPlacement = true;
+  lead.dispatch("pointerdown", { button: 0, pointerId: 14 });
+  assert.equal(currentText(), "Current 0:40");
+  assert.equal(pending("center"), "false", "An immediate placement needs no cue.");
+  assert.equal(pending("lead"), "true");
+  await env.delay(350);
+  dispatchDocument("pointerup", { pointerId: 14 });
+  assert.equal(currentText(), "Current 1:00");
+  env.lead().applyPendingPlacement();
+  await poll();
+  assert.equal(clock("lead").textContent, "1:10");
+  assert.equal(pending("lead"), "true", "The older 0:50 placement cannot acknowledge 1:10.");
+  env.lead().currentTime = 70;
+  await poll();
+  assert.equal(pending("lead"), "false");
+  assert.equal(Number(byId.get("return-action").dataset.depth), before + 2);
+  assert.equal(pending("center"), "false");
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 0:30");
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 0:50");
+}
 
 // Escape stops the physical hold AND the coalescing window. A later
 // keyup, repeat or timer can't move the reader or start Automatic Context.

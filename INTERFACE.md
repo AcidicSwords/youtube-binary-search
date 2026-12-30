@@ -85,6 +85,13 @@ Timeline without seeking any player. A brief highlight on the arriving
 side’s header shows the direction of travel. The pictures stay visible
 through a reversal. Reduced motion omits the highlight.
 
+A dotted underline on a Frame clock means the picture is still unconfirmed.
+The clock gives the requested Address. The previous picture stays visible.
+An unconfirmed side cannot start a Step. The matrix, shortcuts and a Step
+already under your hand continue at their usual pace. A player can report
+its new time before the image appears, so check the picture itself when
+placing a fine boundary.
+
 Tail and Lead act as Step controls only when their displayed Frame explicitly
 offers a Step-to-Address activation or a live playback relation. Context,
 Refine, Reopen, and direct-edit Frames remain informative; their side images do

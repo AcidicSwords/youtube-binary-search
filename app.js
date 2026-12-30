@@ -1054,6 +1054,7 @@ function placePlayer(address, { playing = isTransportActive(state.transport) } =
   // that placement here prevents a subsequent genuine native scrub from being
   // hidden behind an already-completed programmatic-placement grace period.
   const observed = playerSnapshot().time;
+  if (!playing && state.programmaticPlacement) state.programmaticPlacement.initialTime = observed;
   if (Number.isFinite(observed)) programmaticPlacementOwns(observed);
   return true;
 }
@@ -1080,6 +1081,9 @@ function programmaticPlacementOwns(position) {
     }
     return true;
   }
+  // A slow paused seek can still be showing the old picture after the
+  // grace period. Only a changed clock is evidence of a native scrub.
+  if (Math.abs(position - pending.initialTime) <= EPSILON) return true;
   clearProgrammaticPlacement();
   return false;
 }
@@ -2050,13 +2054,13 @@ function performStep(direction, distance = reachFor(direction), options = {}) {
   state.session = advanceStepSequence(carried.session, state.pendingStep, direction);
   const alignmentChanged = reconcileSelections();
   if (alignmentChanged || previousModel.guide !== model().guide || carried.rangeChanged) view.renderGuide();
-  if (carried.rangeChanged) panorama?.resetAtCurrent?.();
-  else panorama?.translateToCurrent(currentNeighborhood().C, { preserve: true });
   // A pending Step delays only automatic Context and history settlement. Its
   // semantic Current and all three physical panes move immediately, so a held
   // or rapidly tapped sequence remains a visible traversal rather than a marker
   // moving over a stale Center frame.
   placePlayer(currentNeighborhood().C);
+  if (carried.rangeChanged) panorama?.resetAtCurrent?.();
+  else panorama?.translateToCurrent(currentNeighborhood().C, { preserve: true });
 
   clearTimeout(state.pendingStep.timer);
   state.pendingStep.timer = null;
@@ -3520,7 +3524,10 @@ function pollPlayer() {
   if (!sample) return;
   // A drag supplies its own Frame and seeks. Keep Cursor honest if a
   // decoder arrives while the hand is still.
-  if (state.directFrame && pointerDrag()) return view.renderTransport(sample);
+  if (state.directFrame && pointerDrag()) {
+    panorama?.render(sample);
+    return view.renderTransport(sample);
+  }
   // A physical Play can precede (or outlive) its notification. Confirm
   // only an expected start. An unowned sample may be decoding a still.
   const awaitingPlay = pendingPlayEvent || state.transport.phase === "starting"
@@ -5807,7 +5814,10 @@ const directionalStep = (direction, carry = false) => event => {
   };
 };
 const sideStep = role => event => {
-  const selection = panorama?.getStepSelection?.(role) || null;
+  // A new press takes the picture. Repeats belong to the gesture that
+  // already took it and keep the same cadence as the matching matrix key.
+  const holding = stepGesture.isActive(`panorama-surface:${role}`);
+  const selection = panorama?.getStepSelection?.(role, holding) || null;
   if (!selection || !Number.isFinite(selection.address) || !currentNeighborhood()) {
     return null;
   }
