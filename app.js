@@ -811,6 +811,9 @@ function persistGuide({ migrate = false } = {}) {
 }
 
 window.addEventListener("beforeunload", event => {
+  // Reload can precede blur. Settle accepted Nudges and carried Steps
+  // before checking for writes still waiting on a lock or a failed save.
+  stopRepeatingMovement();
   if (!guideDrafts.size) return;
   event.preventDefault();
   event.returnValue = true;
