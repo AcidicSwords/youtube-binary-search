@@ -37,7 +37,9 @@ In a tall compact window the map and controls scroll together below the video.
 The central Play target stays on the picture. A swipe starting on a repeating
 control scrolls without acting. A touch acts once on release or begins repeating
 after a stationary hold. Mouse and keyboard presses act immediately.
-`O` brings the matrix into view. `?` reveals Keyboard in State & Settings.
+`O` brings the matrix into view. On phones with a scrolling tools area it
+keeps a frozen Panorama Window within reach above the keys. The bottom row
+may need a short scroll. `?` reveals Keyboard in State & Settings.
 
 ## Panorama
 
@@ -325,6 +327,10 @@ Hover or Tab to a matrix button or Relax Weights. The Timeline shows the
 proposed point or extent. The status line gives the same consequence as the
 button's accessible name. Errors stay visible. Leaving restores the result
 of the last action. Previewing moves no player and creates no history.
+
+During playback the moving clocks keep both decimal places, including on
+whole seconds. The digits change in place. A fixed endpoint keeps its
+short form so you can follow the moving end while reading the comparison.
 
 - Refine identifies the end it keeps. Hold Shift over the same button to see
   Local Refine start at Current and reach the same midpoint.

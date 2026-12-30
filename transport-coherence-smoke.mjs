@@ -50,8 +50,10 @@ await poll();
     for (const id of ["center-meta", "cursor-time"]) {
       assert.equal(byId.get(id).textContent, "0:50.10");
     }
-    assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.1");
-    assert.match(byId.get("section-at-cursor").textContent, /0:25–0:50\.1$/);
+    assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.10");
+    assert.match(byId.get("section-at-cursor").textContent, /0:25–0:50\.10$/);
+    assert.equal(byId.get("retain-meta").textContent, "0:50.10\nCursor");
+    assert.match(byId.get("step-forward-meta").textContent, /^to 1:00\.10\n/);
     for (const id of ["tail-offset-state", "lead-offset-state"]) {
       assert.equal(byId.get(id).textContent, "0.25s");
     }
@@ -60,7 +62,7 @@ await poll();
       dispatchDocument("keydown", { key: "x", code: "KeyX" });
       dispatchDocument("keyup", { key: "x", code: "KeyX" });
       assert.equal(byId.get("cursor-time").textContent, byId.get("center-meta").textContent);
-      assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.1");
+      assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.10");
     }
   } finally {
     for (const player of players) delete player.getCurrentTime;
@@ -765,8 +767,8 @@ async function watchFromStart(id, seconds) {
   assert.equal(byId.get("return-action").disabled, false);
   assert.equal(byId.get("active-span-fill").dataset.live, "true");
   assert.equal(byId.get("pin-current-position").hidden, true);
-  assert.equal(byId.get("pin-at-cursor").textContent, `Cursor 0:${seconds}`);
-  assert.equal(byId.get("section-at-cursor").textContent, `Live Active Span 0:00–0:${seconds}`);
+  assert.equal(byId.get("pin-at-cursor").textContent, `Cursor 0:${seconds}.00`);
+  assert.equal(byId.get("section-at-cursor").textContent, `Live Active Span 0:00–0:${seconds}.00`);
 }
 
 // A Pause command can take effect immediately while its callback is still
@@ -919,8 +921,9 @@ assert.equal(byId.get("focus-toggle").disabled, false);
 assert.equal(byId.get("save-section").disabled, false);
 byId.get("shift-layer-toggle").click();
 assert.equal(byId.get("retain").disabled, false);
-assert.equal(byId.get("retain-meta").textContent, "0:00–\n0:30");
-assert.match(byId.get("retain").title, /0:00–0:30 → Section/);
+assert.equal(byId.get("retain-meta").textContent, "0:00–\n0:30.00");
+assert.match(byId.get("retain").title, /0:00–0:30\.00 → Section/);
+assert.equal(byId.get("backward-meta").textContent, "to 0:15.00\nfrom 0:30.00");
 byId.get("retain").click();
 await flush();
 assert.equal(currentText(), "Current 0:30");
@@ -937,7 +940,7 @@ assert.equal(currentText(), "Current 0:00", "Undo Playback must restore the depa
 assert.equal(byId.get("return-action").disabled, true);
 
 await watchFromStart("live-refine", 32);
-assert.match(byId.get("backward-meta").textContent, /0:16/);
+assert.equal(byId.get("backward-meta").textContent, "to 0:16.00\nkeep 0:00");
 byId.get("refine-backward").dispatch("focus");
 assert.equal(byId.get("preview-current-marker").style.left, "16%");
 byId.get("refine-backward").click();

@@ -4979,7 +4979,15 @@ function openRail(mode) {
 
 function revealOperators() {
   elements["command-workspace"].scrollTop = 0;
-  if (state.compactGuide) elements["navigation-panel"].scrollIntoView?.({ block: "start" });
+  if (!state.compactGuide) return;
+  elements["navigation-panel"].scrollIntoView?.({ block: "start" });
+  // On short phones scrollIntoView can move both the tools and the page.
+  // Leave the tools where they are and keep the running pair within reach.
+  const capture = elements["retain-panorama-window"];
+  if (!capture.disabled && window.matchMedia?.("(min-height: 40rem)")?.matches) {
+    const top = capture.getBoundingClientRect().top;
+    if (top < 4) window.scrollBy(0, top - 4);
+  }
 }
 
 function closeRail() {

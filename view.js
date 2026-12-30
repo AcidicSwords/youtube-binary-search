@@ -2196,6 +2196,12 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     const frozenWindow = panoramaWindow?.frozen ? panoramaWindow : null;
     const semanticCurrent = presented.neighborhood?.C ?? 0;
     const actionCurrent = currentNeighborhood?.C ?? 0;
+    // Reserve both decimals on moving clocks. Fixed endpoints keep their
+    // short spelling, even while the other end is following Cursor.
+    const running = transportIs(TRANSPORT_KIND.PLAYBACK) && observation.showCursor;
+    const movingTime = running ? formatClock : formatTime;
+    const endTime = time => running && sameAddress(time, actionCurrent) ? formatClock(time) : formatTime(time);
+    const spanTime = currentSpan && `${endTime(currentSpan.start)}–${endTime(currentSpan.end)}`;
     const acceptedCurrent = model().neighborhood?.C ?? 0;
     const ghostCandidateActive = currentState.ghostGesture?.changed === true;
     const configuredReach = model().stepDistance;
@@ -2434,9 +2440,10 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setText("shift-layer-state", shiftLayer ? "On" : "Off");
     const hint = currentState.shiftLayers?.matrix ? "Buttons only. Hold Shift for keys."
       : targetName ? `${currentState.carryModifier ? "Carry" : "Nudge"} · ${targetName}`
-      : "Hover or focus to preview an operator.";
+      : "Hover or focus to preview.";
     setText("matrix-hint", hint);
     setProperty(elements["matrix-hint"], "title", hint);
+    setProperty(elements["matrix-hint"].dataset, "active", String(Boolean(currentState.shiftLayers?.matrix || targetName)));
     for (const { key, letter } of shiftedKeys) {
       setProperty(key, "textContent", shiftLayer ? `⇧${letter}` : letter);
     }
@@ -2483,8 +2490,8 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setProperty(elements["pin-at-cursor"], "hidden", !livePlayback);
     setProperty(elements["section-window"], "hidden", previewSpan);
     setProperty(elements["section-at-cursor"], "hidden", !previewSpan);
-    if (livePlayback) setText("pin-at-cursor", `${pinPosition} ${formatTime(actionCurrent)}`);
-    if (previewSpan) setText("section-at-cursor", `Live Active Span ${formatRange(currentSpan)}`);
+    if (livePlayback) setText("pin-at-cursor", `${pinPosition} ${movingTime(actionCurrent)}`);
+    if (previewSpan) setText("section-at-cursor", `Live Active Span ${spanTime || "—"}`);
     const acceptedExtent = sectionKind === "active-span" ? presented.activeSpan : sectionExtent;
     setText("section-window", acceptedExtent
       ? `${
@@ -2619,7 +2626,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       : null;
     const scale = destinationExtent === null ? null : formatDuration(destinationExtent);
     const shortScale = scale?.length > 9 ? formatTime(destinationExtent) : scale;
-    const switchTarget = currentSpan ? `to ${formatTime(currentSpan.departure)}` : "No Active Span";
+    const switchTarget = currentSpan ? `to ${endTime(currentSpan.departure)}` : "No Active Span";
     setActionMeta(
       "switch-end", "switch-end-meta", "Switch End",
       scale ? `${switchTarget}\n${shortScale.length > 9 ? shortScale : shortScale + " scale"}` : switchTarget,
@@ -2639,8 +2646,8 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
           !loaded ? "—" : blocked === "refinement-limit" ? "Refinement limit" : boundary);
       } else {
         const { departure, relation } = refineActiveSpanRelation(projectedModel, target, shiftLayer);
-        const to = `to ${formatTime(target)}`;
-        const from = formatTime(departure);
+        const to = `to ${movingTime(target)}`;
+        const from = endTime(departure);
         const consequence = relation === "retain"
           ? `keep the other end at ${from}`
           : `start a new Active Span at ${from}`;
@@ -2657,7 +2664,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       const destination = shiftLayer ? pin?.t : step?.destination;
       const limited = !shiftLayer && actionModel?.stepBlocked[direction] === "step-limit";
       const stepMeta = !loaded ? "—" : limited ? `≤ ${formatDuration(EPSILON)}` : destination == null ? boundary
-        : `to ${formatTime(destination)}\n${shiftLayer
+        : `to ${shiftLayer ? formatTime(destination) : movingTime(destination)}\n${shiftLayer
           ? pinLabel(pin) : formatDuration(Math.abs(destination - actionCurrent))}`;
       const stepDetail = limited ? STEP_LIMIT_MESSAGE
         : pin?.stopKind === "range-boundary" && targetName && !currentState.carryModifier
@@ -2677,15 +2684,15 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     const retainLabel = shiftLayer ? "Retain Section" : "Retain Pin";
     const retainMeta = shiftLayer
       ? positiveActiveSpan
-        ? `${formatRange(positiveActiveSpan)} → Section`
+        ? `${spanTime} → Section`
         : "No Active Span"
-      : `${pinPosition} ${formatTime(actionCurrent)} → Pin`;
+      : `${pinPosition} ${movingTime(actionCurrent)} → Pin`;
     setText("retain-label", retainLabel);
-    const twoEnds = extent => `${formatTime(extent.start)}–\n${formatTime(extent.end)}`;
+    const twoEnds = (extent, time = formatTime) => `${time(extent.start)}–\n${time(extent.end)}`;
     setActionMeta("retain", "retain-meta", retainLabel,
       !loaded ? "—" : shiftLayer
-        ? positiveActiveSpan ? twoEnds(positiveActiveSpan) : "No Active Span"
-        : `${formatTime(actionCurrent)}\n${pinPosition}`,
+        ? positiveActiveSpan ? twoEnds(positiveActiveSpan, endTime) : "No Active Span"
+        : `${movingTime(actionCurrent)}\n${pinPosition}`,
       retainMeta);
     const focusMeta = focused ? twoEnds(model().focus.returnRange)
       : selectedSection ? "Selected Section"
@@ -2693,7 +2700,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setActionMeta("focus-toggle", "focus-toggle-meta", focused ? "Unfocus" : "Focus",
       focusMeta, focused ? `restore Range ${formatRange(model().focus.returnRange)}`
         : selectedSection ? sectionScope(selectedSection)
-        : currentSpan ? `Active Span ${formatRange(currentSpan)}` : focusMeta);
+        : currentSpan ? `Active Span ${spanTime}` : focusMeta);
 
     const predicting = loaded && !currentState.directFrame && !ghostCandidateActive;
     let consequence = "";

@@ -1827,7 +1827,7 @@ export function createPanoramaController({
         ? displacement <= EPSILON ? "At Center" : `${formatOffset(displacement)} ${direction}`
         : runtime.suspended ? "Paused"
         : !canStep ? availableDistance > EPSILON ? "" : "At Center"
-        : inCycle ? `${displacement.toFixed(2)}s` : `${formatOffset(displacement)} ${direction}`);
+        : `${displacement.toFixed(2)}s`);
       const surface = elements[`${role}-player-surface`];
       surface?.classList?.toggle("is-unavailable", side.error || side.blocked
         || (!preview && !runtime.suspended && availableDistance > EPSILON && !canStep));

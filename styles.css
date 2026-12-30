@@ -2033,7 +2033,10 @@ kbd {
 
 /* Keep both lines of a two-digit hour Address intact across system fonts. */
 @container keys (max-width: 312px) {
-  .navigation-deck .action-meta { font-size-adjust: ch-width .57; }
+  .navigation-deck .action-meta {
+    font-size-adjust: ch-width .56;
+    letter-spacing: -.015em;
+  }
 }
 
 /* Guide is the only retained-structure surface. */
@@ -2829,10 +2832,10 @@ kbd {
   .panel-heading { margin-bottom: 8px; }
   .compact-heading p,
   .navigation-heading p { display: none; }
-  .navigation-heading-tools:has([aria-pressed="true"]) p {
-    display: block;
+  .navigation-heading-tools p[data-active="true"] {
+    display: -webkit-box;
     font-size: .68rem;
-    max-width: 16ch;
+    max-width: 18ch;
   }
 
   .navigation-heading-tools {
