@@ -525,6 +525,12 @@ assert.equal(byId.get("guide-dialog-title").textContent, "Unlink End Pin");
 byId.get("guide-dialog-form").dispatch("submit");
 await flush();
 assert.equal(byId.get("pins-list-count").textContent, "4");
+const detached = descendants(byId.get("pins-list")).find(node => node.dataset.revealSection);
+assert.equal(detached?.dataset.revealSection, originalSectionMain.dataset.sectionGo,
+  "Unlink leaves the independent Pin and its own Section in view.");
+assert.equal(document.activeElement?.dataset.pinGo, detached.closest(".pin-item").dataset.pinPreviewId);
+assert.notEqual(document.activeElement.dataset.pinGo, revealEnd.dataset.revealPin);
+assert.equal(descendants(byId.get("pins-list")).some(node => node.dataset.unlinkSectionEndpoint), false);
 // Spatial direct manipulation belongs to the Temporal Topography. Guide exposes
 // the same endpoint as an exact address, never as a second drag geometry.
 const quarterSectionId = descendants(guideItemNamed("Quarter to middle"))

@@ -857,6 +857,8 @@ A focused control keeps only the keys it can act on, which is a question about t
 
 ### 9.1 Creation, duplicates, and deletion
 
+Following a Section endpoint in Guide reveals its Pin. Following an ownership entry on a Pin reveals that Section. Both follow identity across Group visibility and leave the Session, Timeline Selection and playback unchanged. Keyboard focus follows the newly revealed row. Unlink opens the new independent Pin for editing.
+
 Retain Pin retains Current as an explicit Pin. Retain Section retains a positive Active Span using existing exact endpoint Pins when available or creates endpoint Pins. Duplicate identity is determined canonically, not by visual proximity. Duplicate Retain selects the existing object.
 
 Guide renames, Weight changes, Group changes, Pin moves, Section moves, unlink/link, and deletion are ordinary Session transactions and use the same operations from every surface. Deleting the Section targeted by weight relaxation clears that bypass presentation. Deleting a focused Section leaves Focus through the same containing-Range law as other exits.

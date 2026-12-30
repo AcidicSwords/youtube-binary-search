@@ -7,7 +7,7 @@
 // parent Section. Nesting is what falls out of that, rather
 // than a feature of its own.
 import assert from "node:assert/strict";
-import { createGuide, createSectionFromTimes, ensurePin, getPin, resolveSection } from "./guide.js";
+import { createGuide, createGroup, createSectionFromTimes, ensurePin, getPin, resolveSection, unlinkSectionEndpoint } from "./guide.js";
 import { createSmokeEnvironment, descendants } from "./smoke-harness.mjs";
 
 const env = createSmokeEnvironment();
@@ -233,6 +233,68 @@ await clickSection("1:00–1:20", { shiftKey: true });
 assert.match(workingWindow(), /0:00–1:20/);
 byId.get("return-action").click();
 assert.match(workingWindow(), /0:00–0:32/);
+
+// Reveal walks the retained identities, even during playback. Identical
+// labels and independent Pins at the same time do not create a relation.
+{
+  const map = createGuide("ownersmap01");
+  const left = createSectionFromTimes(map, 10, 20, { label: "Test" }).section;
+  createGroup(map, "Detail");
+  const right = createSectionFromTimes(map, 20, 40, { label: "Test", weighting: 2 }).section;
+  const other = createSectionFromTimes(map, 20, 60, { label: "Independent" }).section;
+  const split = unlinkSectionEndpoint(map, other.id, "start").pin;
+  const storage = `binary-youtube-reader:v9:${map.videoId}`;
+  env.localStorage.setItem(storage, JSON.stringify(map));
+  byId.get("youtube-url").value = map.videoId;
+  byId.get("load-video").click();
+  await flush(5);
+  await poll();
+  const fields = (kind, key) => descendants(byId.get(kind + "s-list")).filter(node => node.dataset[key]);
+  const reveal = (list, target) => byId.get(list + "s-list").dispatch("click", { target, detail: 0 });
+  const end = role => fields("section", "revealPin").find(node => node.textContent === role);
+  const owners = () => fields("pin", "revealSection");
+  const unlinks = () => fields("pin", "unlinkSectionEndpoint");
+  await clickSection("0:20–0:40");
+  byId.get("center-transport-surface").click();
+  await flush();
+  await poll();
+  byId.get("extend-span-toggle").click();
+  const bearing = () => [
+    ...["range-label", "guide-timeline-selection", "focus-toggle-meta", "weight-relaxation-toggle-meta",
+      "return-meta", "section-window", "center-meta"].map(id => byId.get(id).textContent),
+    byId.get("return-action").dataset.depth, env.currentText(), env.localStorage.getItem(storage),
+    byId.get("extend-span-toggle")["aria-pressed"],
+    ...[env.tail(), env.center(), env.lead()].map(player => [player.state, player.commands.length])
+  ];
+  const before = bearing();
+  assert.equal(env.center().state, 1);
+  reveal("section", end("Start"));
+  assert.equal(document.activeElement?.dataset.pinGo, right.startPinId);
+  assert.equal(owners().length, 2);
+  assert.equal(unlinks().length, 2);
+  const first = owners().find(node => node.dataset.revealSection === left.id);
+  const second = owners().find(node => node.dataset.revealSection === right.id);
+  assert.match(first["aria-label"], /End of Test.*Group 1.*hidden.*0:10–0:20/);
+  assert.match(second["aria-label"], /Start of Test.*Detail.*0:20–0:40/);
+  assert.match(unlinks().find(node => node.dataset.unlinkSectionEndpoint === left.id)["aria-label"],
+    /Unlink.*End of Test.*Group 1.*0:10–0:20/);
+  reveal("pin", first);
+  assert.equal(document.activeElement?.dataset.sectionGo, left.id);
+  assert.equal(end("End").dataset.revealPin, right.startPinId);
+  assert.deepEqual(bearing(), before);
+  reveal("section", end("Start"));
+  assert.equal(owners().length, 1);
+  assert.equal(unlinks().length, 0);
+  reveal("pin", owners()[0]);
+  assert.deepEqual(bearing(), before);
+  byId.get("extend-span-toggle").click();
+  byId.get("center-transport-surface").click();
+  await flush();
+  await clickSection("0:20–1:00");
+  reveal("section", end("Start"));
+  assert.equal(document.activeElement?.dataset.pinGo, split.id);
+  assert.deepEqual(owners().map(node => node.dataset.revealSection), [other.id]);
+}
 
 // Carry composes a navigation and an edit as a single transaction. Its
 // displacement is measured on the map that opened the gesture.

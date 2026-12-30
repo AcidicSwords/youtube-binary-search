@@ -432,7 +432,8 @@ is one Undo step. A warning in Guide stays visible if saving fails.
 Each Section row shows title, source extent, duration, Weighting, and membership
 once. Selecting the row expands exact Start and End Address controls plus Focus,
 Weighting and Group. Rename and Delete remain beside the title. Start and End
-labels reveal their actual Pins in the Pins tab.
+labels reveal their actual Pins in the Pins tab. Hovering or focusing Unfocus
+in either the Guide header or editor shows the Range it will restore.
 
 Groups are a flat Section partition. At most one Group uses **Show on Timeline**,
 and showing none is valid. **Use Weights** is independent: any number of Groups
@@ -450,14 +451,18 @@ refused. The default Group has no special deletion immunity.
 
 Pins are divided into `On Timeline` and `Hidden`, but every Pin remains
 navigable and exactly editable in Guide. A Pin row shows title, Address, Section
-reference count when nonzero, Rename, and Delete. A selected shared Pin offers
-one `Unlink` action per referencing Section, naming the exact Section released.
+reference count when nonzero, Rename, and Delete. Its editor lists every owning
+Section by Start or End and extent. It includes the Group when needed to tell
+owners apart or identify a hidden Section. Choose a name to open that Section
+in the Sections tab. A shared Pin has a separate `Unlink` next to each name.
+Following these links in either direction keeps your place, Timeline Selection
+and Focus. Keyboard focus follows the revealed row. Activate the row to Go.
 
 Hover or focus a Pin to trace its visible Section wires. If two independent
 Pins share one Address, Next Pin and Previous Pin both show the count and
 move there. Choose the individual Pin before editing it.
 
-Unlink gives one Section its own Pin at the same Address. A selected Section’s
+Unlink opens the new independent Pin at the same Address. A selected Section’s
 Active Span follows its own ends through the split. To Link again, drag
 that independent endpoint near a valid Pin. Amber is a candidate; remaining on
 the same target arms a green relation; only release after arming merges identity.

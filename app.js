@@ -2715,19 +2715,19 @@ function deleteGroupById(groupId) {
   });
 }
 
-// A Section's endpoints are Pins. Revealing one selects it where Pins live and
-// are edited, rather than duplicating a second Pin editor inside the Section
-// row: one object, one place it is operated on. Selection is the whole
-// mechanism -- a selected Guide row is an expanded Guide row already -- so this
-// moves nothing and records no transaction.
-function revealPin(pinId) {
-  const pin = getPin(guide(), pinId);
-  if (!pin) return;
-  selectGuideTab("pins");
-  focusGuideRetained({ kind: "pin", id: pin.id });
+// Follow an endpoint in either direction without taking the destination.
+// Guide selection opens the editor. Only activating the row moves Current.
+function revealRetained(kind, id, keyboard) {
+  const target = kind === "pin" ? getPin(guide(), id) : resolveSection(guide(), id);
+  if (!target) return;
+  const tab = `${kind}s`;
+  focusGuideRetained({ kind, id });
+  selectGuideTab(tab);
   view.renderGuide();
   view.render();
-  setStatus(`Showing ${pinNameFor(pin.id)} in Pins.`);
+  if (keyboard) findGuideAction(elements[`${tab}-list`], `${kind}Go`, id)?.focus({ preventScroll: true });
+  setStatus(kind === "pin" ? `Showing ${pinNameFor(id)} in Pins.`
+    : `Showing ${target.label?.trim() || "Section"} · ${view.ownerDetail(target)} in Sections.`);
 }
 
 function confirmSectionEndpointUnlink(sectionId, role) {
@@ -2738,7 +2738,7 @@ function confirmSectionEndpointUnlink(sectionId, role) {
     id: sectionId,
     role,
     title: `Unlink ${role === "start" ? "Start" : "End"} Pin`,
-    message: `Give “${sectionName(section)}” an independent ${role} Pin at the same Address? Its Extent and weight stay unchanged. Drag the new Pin onto another Pin and pause to link it later.`,
+    message: `Give “${section.label?.trim() || "Section"}” (${view.ownerDetail(section)}) an independent ${role} Pin at the same Address? Its Extent and weight stay unchanged. Drag the new Pin onto another Pin and pause to link it later.`,
     showInput: false,
     confirmLabel: "Unlink"
   });
@@ -2756,6 +2756,10 @@ function findGuideAction(container, datasetKey, id) {
 
 function restoreGuideMutationFocus(action) {
   if (!action) return;
+  if (action.action === "unlink-section-endpoint" && state.guideSelection?.kind === "pin") {
+    findGuideAction(elements["pins-list"], "pinGo", state.guideSelection.id)?.focus({ preventScroll: true });
+    return;
+  }
   const pinAction = action.action.endsWith("-pin");
   const container = elements[pinAction ? "pins-list" : "sections-list"];
   const renameKey = pinAction ? "renamePin" : "renameSection";
@@ -2859,7 +2863,9 @@ function submitGuideDialog(event) {
       action.role
     );
     if (result.changed) {
-      focusGuideRetained({ kind: "section", id: action.id });
+      // The two Pins now coincide. Keep the new identity in sight so an
+      // exact edit here affects just the Section the reader chose.
+      focusGuideRetained({ kind: "pin", id: result.value.pin.id });
     }
     status = result.changed
       ? `Unlinked the ${action.role} endpoint. Drag its Pin onto another Pin and pause to link them.`
@@ -5926,6 +5932,8 @@ elements["playback-rate"].addEventListener("change", event => {
 // hover restores the keyboard target, even on a different surface.
 function previewTarget(node) {
   return node?.closest?.("[data-preview-action]")
+    || node?.closest?.("[data-reveal-section]")
+    || node?.closest?.("[data-reveal-pin]")
     || node?.closest?.("[data-section-go]")
     || node?.closest?.("[data-pin-go]")
     || node?.closest?.("[data-pin-preview-id]")
@@ -6379,8 +6387,10 @@ function handleGuideClick(event) {
       { carryRetained: event.altKey === true, surface: "guide" }
     );
   }
-  const reveal = event.target.closest("[data-reveal-pin]");
-  if (reveal) return revealPin(reveal.dataset.revealPin);
+  const pin = event.target.closest("[data-reveal-pin]");
+  if (pin) return revealRetained("pin", pin.dataset.revealPin, event.detail === 0);
+  const section = event.target.closest("[data-reveal-section]");
+  if (section) return revealRetained("section", section.dataset.revealSection, event.detail === 0);
   const focus = event.target.closest("[data-focus-section]");
   if (focus) {
     settleBeforeAction();

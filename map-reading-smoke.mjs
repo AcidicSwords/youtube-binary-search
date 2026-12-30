@@ -89,6 +89,53 @@ try {
   await get("current-marker").focus();
   assert.match(await get("local-weight").innerText(), /1\.5×/);
   await page.evaluate(() => document.activeElement.blur());
+
+  // Follow a shared boundary across a hidden Group. A reveal locates
+  // the editor and keeps the original spatial operand and saved Range.
+  await key("i");
+  const revealPin = page.locator('[data-reveal-pin="' + local.startPinId + '"]');
+  const owner = id => page.locator('[data-reveal-section="' + id + '"]');
+  const checkEditor = async (kind, id) => {
+    const row = page.locator(`#${kind}s-list [data-${kind}-go="${id}"]`);
+    assert.ok(await row.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      const panel = button.closest(".guide-tab-panel").getBoundingClientRect();
+      return document.activeElement === button && box.top >= panel.top && box.bottom <= panel.bottom
+        && !!button.closest(".retained-selected");
+    }), kind + " reveal must focus the visible row.");
+  };
+  const bearings = () => page.evaluate(() => {
+    const by = id => document.getElementById(id);
+    return [
+      by("current-marker").dataset.acceptedAddress, by("section-window").textContent,
+      by("range-label").textContent, by("focused-section-title").textContent,
+      by("guide-timeline-selection").title, by("weight-relaxation-toggle").title,
+      by("return-action").dataset.depth, localStorage.getItem("binary-youtube-reader:v9:" + window.__players.player.videoId),
+      ...Object.values(window.__players).map(p => [p.currentTime, p.commands.length])
+    ];
+  });
+  const returnTo = await get("focus-toggle").getAttribute("aria-label");
+  assert.match(returnTo, /Unfocus · restore Range 0:00–1:40/);
+  for (const control of [get("unfocus"), page.locator("[data-unfocus]")]) {
+    assert.equal(await control.getAttribute("aria-label"), returnTo);
+    await control.focus();
+    assert.equal(await preview.innerText(), returnTo);
+  }
+  const focused = await bearings();
+  await revealPin.focus();
+  assert.equal(await get("pin-preview-marker").isVisible(), true);
+  await key("Enter");
+  await checkEditor("pin", local.startPinId);
+  await owner(earlier.id).focus();
+  assert.match(await owner(earlier.id).textContent(), /End of Prerequisite.*hidden/);
+  await key("Enter");
+  await checkEditor("section", earlier.id);
+  assert.deepEqual(await bearings(), focused);
+  await revealPin.click();
+  await owner(local.id).click();
+  assert.deepEqual(await bearings(), focused);
+  assert.equal(await page.locator('[data-section-weighting="' + local.id + '"]').isVisible(), true);
+  await key("o");
   await key("f");
 
   const tied = createGuide("mapcheck002");
@@ -129,6 +176,21 @@ try {
   assert.deepEqual(await pos(get("compact-span")), await pos(get("active-span-fill")));
   await page.locator(".reader-tools").evaluate(el => { el.scrollTop = 0; });
   await get("compact-map").waitFor({ state: "hidden" });
+  await key("i");
+  await get("guide-tab-sections").click();
+  await page.locator('#sections-list [data-section-go="' + left.id + '"]').click();
+  await key("i");
+  const compactBefore = await bearings();
+  await page.locator('[data-reveal-pin="' + left.endPinId + '"]').focus();
+  await key("Enter");
+  await checkEditor("pin", left.endPinId);
+  assert.equal(await page.locator("[data-reveal-section]").count(), 1);
+  await owner(left.id).focus();
+  await key("Space");
+  await checkEditor("section", left.id);
+  assert.deepEqual(await bearings(), compactBefore);
+  assert.equal(await get("guide-panel").getAttribute("aria-modal"), "true");
+  await key("Escape");
   assert.deepEqual(failures, []);
   console.log("Map reading passed. Local factors, sign, shared Pins, tied stops, rail choice and compact marks agree.");
 } finally {

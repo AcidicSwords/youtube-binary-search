@@ -465,8 +465,9 @@ const unlinks = descendants(byId.get("pins-list"))
 assert.equal(unlinks.length, 2,
   "A shared Pin offers to release each Section it holds, named.");
 assert.ok(
-  unlinks.every(node => /Unlink Section \d+:\d\d–\d+:\d\d/.test(node.textContent)),
-  "Each button names the Section rather than a Start/End role."
+  unlinks.every(node => node.textContent === "Unlink" &&
+    /Unlink.*Section (Start|End).*\d+:\d\d–\d+:\d\d/.test(node["aria-label"])),
+  "Each Unlink has an accessible name identifying its own role and extent."
 );
 
 const pinsBeforeUnlink = pinRows().length;

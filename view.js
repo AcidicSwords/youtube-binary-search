@@ -288,6 +288,12 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     return value ? retainedName(target.kind, value) : "Current";
   }
 
+  function endpointName(pinId, section) {
+    const role = section.startPinId === pinId ? "Start" : "End";
+    const named = section.label?.trim();
+    return named ? `${role} of ${named}` : `Section ${role}`;
+  }
+
   function pinLabel(pin) {
     if (pin?.stopKind === "range-boundary") return pin.label;
     if (pin.label?.trim()) return pin.label.trim();
@@ -302,14 +308,9 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     // so is what makes the seam legible.
     // The Address is a field of its own, so an unnamed Section contributes its
     // role alone rather than the range `sectionDisplayName` would fall back to.
-    const roleOf = section => {
-      const role = section.startPinId === pin.id ? "Start" : "End";
-      const named = section.label?.trim();
-      return named ? `${role} of ${named}` : `Section ${role}`;
-    };
-    if (references.length === 1) return roleOf(references[0]);
+    if (references.length === 1) return endpointName(pin.id, references[0]);
     if (references.length > 1) {
-      const named = references.map(roleOf);
+      const named = references.map(section => endpointName(pin.id, section));
       return named.length <= 2
         ? named.join(" · ")
         : `${named.slice(0, 2).join(" · ")} · +${named.length - 2} more`;
@@ -473,7 +474,8 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       name.type = "button";
       name.className = "guide-address-reveal";
       name.dataset.revealPin = revealPinId;
-      name.title = `Show this endpoint's Pin in Pins`;
+      name.title = `Show ${label} Pin in Pins`;
+      name.setAttribute("aria-label", name.title);
     } else {
       name = document.createElement("small");
     }
@@ -1288,7 +1290,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       };
     }
     const key = [
-      "nudgeTarget", "addressInput", "revealPin", "sectionWeighting",
+      "nudgeTarget", "addressInput", "revealPin", "revealSection", "sectionWeighting",
       "sectionGroup", "sectionGo", "pinGo", "chapterGo", "groupToggle",
       "renameGroup", "deleteGroup", "focusControl", "renameSection", "deleteSection",
       "renamePin", "deletePin", "unlinkSectionEndpoint"
@@ -1468,6 +1470,14 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     renderTimelinePins();
   }
 
+  const returnDetail = () => `restore Range ${formatRange(model().focus.returnRange)}`;
+
+  function describeUnfocus(button) {
+    const description = model().focus ? `Unfocus · ${returnDetail()}` : "Unfocus";
+    setProperty(button, "title", description);
+    setAttribute(button, "aria-label", description);
+  }
+
   function appendSectionEditor({ item, section }, focusedId) {
     const actions = document.createElement("div");
     actions.className = "guide-item-actions";
@@ -1477,7 +1487,9 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     focus.dataset.focusControl = section.id;
     if (section.id === focusedId) {
       focus.dataset.unfocus = "true";
+      focus.dataset.previewAction = "focus";
       focus.textContent = "Unfocus";
+      describeUnfocus(focus);
     } else {
       focus.dataset.focusSection = section.id;
       focus.textContent = "Focus";
@@ -1535,30 +1547,43 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
   }
 
   function appendPinEditor({ item, pin }) {
-    const shared = ownersOf(pin);
-    // Unlink acts on a shared Pin. Name each Section it holds separately.
-    if (shared.length > 1) {
-      const unlinks = document.createElement("div");
-      unlinks.className = "guide-item-actions pin-unlink-actions";
-      for (const section of shared) {
-        const role = section.startPin?.id === pin.id ? "start" : "end";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "guide-action guide-action-link";
-        button.dataset.sectionEndpoint = role;
-        button.dataset.unlinkSectionEndpoint = section.id;
-        unlinks.appendChild(button);
-      }
-      item.append(unlinks);
-    }
     const addresses = document.createElement("div");
     addresses.className = "guide-addresses";
     addresses.append(addressControl("pin", pin.id, "Address"));
     item.append(addresses);
+    const owners = ownersOf(pin);
+    for (const section of owners) {
+      const row = document.createElement("div");
+      row.className = "guide-item-actions pin-owner";
+      const reveal = document.createElement("button");
+      reveal.type = "button";
+      reveal.dataset.revealSection = section.id;
+      reveal.textContent = endpointName(pin.id, section);
+      reveal.appendChild(document.createElement("small"));
+      row.appendChild(reveal);
+      if (owners.length > 1) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.textContent = "Unlink";
+        unlink.dataset.sectionEndpoint = section.startPinId === pin.id ? "start" : "end";
+        unlink.dataset.unlinkSectionEndpoint = section.id;
+        row.appendChild(unlink);
+      }
+      item.appendChild(row);
+    }
   }
 
-  // Keep the held button and the other Address field in place. Unnamed
-  // Sections also use their current extent to identify an Unlink or Group.
+  // The same title can occur in different Groups or at different extents.
+  // Resolve from the Pin identity, even for coincident independent Pins.
+  function ownerDetail(section) {
+    const group = resolveGroup(guide(), section.groupId);
+    const hidden = !groupIsShown(guide(), group);
+    const where = guide().groups.length > 1 || hidden
+      ? `${groupDisplayName(group)}${hidden ? " (hidden)" : ""} · ` : "";
+    return where + formatRange(section);
+  }
+
+  // Keep held controls in place while their Addresses change.
   function updateEditorAddresses({ item, pin, section }) {
     for (const input of item.querySelectorAll("[data-address-input]")) {
       const address = pin ? pin.t
@@ -1571,13 +1596,19 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     if (section) {
       setAttribute(item.querySelector("[data-section-group]"), "aria-label", `Group for ${sectionDisplayName(section)}`);
     } else {
-      const buttons = item.querySelectorAll("[data-unlink-section-endpoint]");
-      if (!buttons.length) return;
-      const names = new Map(ownersOf(pin).map(owner => [owner.id, sectionDisplayName(owner)]));
-      for (const button of buttons) {
-        const name = names.get(button.dataset.unlinkSectionEndpoint);
-        setProperty(button, "textContent", `Unlink ${name}`);
-        setProperty(button, "title", `Give ${name} its own ${button.dataset.sectionEndpoint} Pin at this Address; drag it onto another Pin to link again`);
+      const owners = new Map(ownersOf(pin).map(owner => [owner.id, owner]));
+      for (const reveal of item.querySelectorAll("[data-reveal-section]")) {
+        const owner = owners.get(reveal.dataset.revealSection);
+        const detail = ownerDetail(owner);
+        const name = `${endpointName(pin.id, owner)} · ${detail}`;
+        setProperty(reveal.querySelector("small"), "textContent", detail);
+        setProperty(reveal, "title", `Show ${name} in Sections`);
+        setAttribute(reveal, "aria-label", reveal.title);
+        const unlink = reveal.parentElement.querySelector("[data-unlink-section-endpoint]");
+        if (unlink) {
+          setProperty(unlink, "title", `Unlink ${name}`);
+          setAttribute(unlink, "aria-label", unlink.title);
+        }
       }
     }
   }
@@ -1684,6 +1715,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
         title.className = "guide-item-title";
         title.textContent = pinLabel(pin);
         title.title = title.textContent;
+        title.classList.toggle("derived-endpoint", references > 0 && !pin.label?.trim());
         const time = document.createElement("span");
         time.className = "guide-item-time";
         time.textContent = pinTime(pin, references);
@@ -1974,11 +2006,11 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     if (held || !videoLoaded || previewTarget?.isConnected === false
       || previewTarget?.closest?.("[hidden]")) previewTarget = null;
     const data = previewTarget?.dataset;
-    const pinId = held?.kind === "pin" ? held.id : data?.pinPreviewId || data?.pinGo || data?.pinDrag;
+    const pinId = held?.kind === "pin" ? held.id : data?.pinPreviewId || data?.pinGo || data?.pinDrag || data?.revealPin;
     // Capture transfers to the Timeline. Keep the grabbed wire and its
     // extent in sight even after the pointer leaves the original control.
     const sectionId = (held?.kind === "section" ? held.id : held?.sectionId)
-      || data?.sectionPreviewId || data?.sectionGo;
+      || data?.sectionPreviewId || data?.sectionGo || data?.revealSection;
     const section = sectionId && resolveSection(guide(), sectionId);
     const pin = pinId && getPin(guide(), pinId);
     setProperty(fill, "hidden", !section || !timelineProjection().overlapsView(section));
@@ -2518,6 +2550,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setText("focused-section-title", focusTitle || "—");
     setProperty(elements["focused-section-title"], "title", focusTitle);
     setText("focused-section-range", focused ? formatRange(focused) : "—");
+    describeUnfocus(elements.unfocus);
 
     const interactionLocked = !loaded || ghostCandidateActive;
     for (const id of [
@@ -2698,7 +2731,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       : selectedSection ? "Selected Section"
       : currentSpan ? "Active Span" : "No target";
     setActionMeta("focus-toggle", "focus-toggle-meta", focused ? "Unfocus" : "Focus",
-      focusMeta, focused ? `restore Range ${formatRange(model().focus.returnRange)}`
+      focusMeta, focused ? returnDetail()
         : selectedSection ? sectionScope(selectedSection)
         : currentSpan ? `Active Span ${spanTime}` : focusMeta);
 
@@ -2824,6 +2857,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setStatus,
     timeFromPointer,
     editTarget,
+    ownerDetail,
     readMapAction,
     readRuler,
     render,

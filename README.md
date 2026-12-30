@@ -98,6 +98,11 @@ Hover or focus a Pin to trace its visible Sections. If several Pins share
 the same Address, `Shift+A` and `Shift+D` take you there from either side.
 Choose a Pin in the cluster or Guide to edit it.
 
+To inspect a boundary without leaving your place, open a Section in Guide
+and choose **Start** or **End**. Its Pin lists the Sections that meet there.
+Choose a Section in that list to open its editor, even in a hidden Group.
+Only activating the main row takes you there.
+
 ### Keep a Guide
 
 The browser saves a separate Guide for each video. Open **Guide → Files →

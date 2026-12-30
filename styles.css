@@ -2344,12 +2344,23 @@ kbd {
   background: rgba(255, 255, 255, 0.025);
 }
 
+.guide-item-main:focus-visible {
+  outline-offset: -3px;
+}
+
 .guide-item-title {
   overflow: hidden;
   font-size: .9rem;
   font-weight: 630;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Only the item being read needs the whole title. A derived Pin title
+   already has its full list of Sections immediately below the Address. */
+.retained-selected .guide-item-title:not(.derived-endpoint) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .guide-item-time {
@@ -2414,6 +2425,30 @@ kbd {
   min-height: var(--guide-control);
   padding: 3px 7px;
   font-size: 0.69rem;
+}
+
+.pin-owner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.pin-owner [data-reveal-section] {
+  min-width: 0;
+  text-align: left;
+  color: var(--accent-strong);
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+
+.pin-owner small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: .71rem;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
 }
 
 .section-item .guide-item-actions {
