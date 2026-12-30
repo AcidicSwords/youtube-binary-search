@@ -120,7 +120,7 @@ await flush();
 await poll();
 
 assert.equal(currentText(), "Current 0:58");
-assert.match(byId.get("section-window").textContent, /0:25–0:58/);
+assert.equal(byId.get("section-window").textContent, "Active Span 0:25–0:58");
 assert.equal(byId.get("active-span-fill").dataset.live, "false");
 assert.equal(
   center.commands.filter(command => command[0] === "pause").length,
@@ -908,6 +908,17 @@ for (const role of ["lead", "tail", "window", "guide"]) {
       assert.equal(byId.get("section-label").value, "Draft");
       assert.equal(byId.get("section-source").value, "selected-pins");
       assert.deepEqual(media(), before);
+    } else {
+      // Freeze holds the relation. Both clocks keep moving in Guide too.
+      byId.get("section-source").value = "panorama-span";
+      byId.get("section-source").dispatch("change");
+      tail.currentTime = 51;
+      center.currentTime = 51.25;
+      lead.currentTime = 51.5;
+      await poll();
+      const pair = byId.get("panorama-span-label").textContent;
+      assert.equal(pair, "0:51.00–0:51.50");
+      assert.equal(byId.get("section-window").textContent, "Panorama " + pair);
     }
     center.currentTime = 52;
     byId.get("return-action").click();

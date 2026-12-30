@@ -2539,22 +2539,15 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     setProperty(elements["section-at-cursor"], "hidden", !previewSpan);
     if (livePlayback) setText("pin-at-cursor", `${pinPosition} ${movingTime(actionCurrent)}`);
     if (previewSpan) setText("section-at-cursor", `Live Active Span ${spanTime || "—"}`);
-    const acceptedExtent = sectionKind === "active-span" ? presented.activeSpan : sectionExtent;
-    setText("section-window", acceptedExtent
-      ? `${
-          sectionKind === "panorama-span"
-            ? "Panorama"
-            : sectionKind === "selected-pins"
-              ? "Selected Pins"
-              : "Active Span"
-        } ${formatRange(acceptedExtent)}`
-      : `No ${
-          sectionKind === "panorama-span"
-            ? "Panorama Window"
-            : sectionKind === "selected-pins"
-              ? "two selected Pins"
-              : "Active Span"
-        }`);
+    if (sectionKind === "panorama-span") {
+      setText("section-window", frozenWindow
+        ? `Panorama ${movingTime(frozenWindow.start)}–${movingTime(frozenWindow.end)}`
+        : "No Panorama Window");
+    } else if (sectionKind === "selected-pins") {
+      setText("section-window", pair ? `Selected Pins ${formatRange(pair)}` : "No two selected Pins");
+    } else {
+      setText("section-window", presented.activeSpan ? `Active Span ${formatRange(presented.activeSpan)}` : "No Active Span");
+    }
 
     const hideFocus = !focused;
     if (elements["focused-section"].hidden !== hideFocus) revealedSelection = null;
