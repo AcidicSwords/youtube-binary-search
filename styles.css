@@ -2511,12 +2511,21 @@ kbd {
 
 .guide-dialog form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 12px;
   padding: 16px;
 }
 
 .dialog-heading { display: grid; gap: 2px; }
 .guide-dialog label { color: var(--muted); font-size: 0.76rem; }
+#guide-target { min-width: 0; text-overflow: ellipsis; }
+#guide-target-detail { color: var(--accent); font-size: .85rem; }
+@media (max-height: 480px) {
+  .guide-dialog form { gap: 7px; padding: 12px; }
+  .guide-dialog p { font-size: .875rem; }
+  .guide-dialog .eyebrow { display: none; }
+}
 
 .dialog-actions {
   display: flex;

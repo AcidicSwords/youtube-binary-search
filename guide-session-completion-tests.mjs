@@ -4,6 +4,8 @@ import {
   createGuide,
   createGroup,
   createSectionFromTimes,
+  ensurePin,
+  renamePin,
   groupDeletionPlan,
   deleteGroup
 } from "./guide.js";
@@ -14,9 +16,11 @@ import {
   planGuideGroupDeletion,
   deleteGuideGroup,
   goToGuideSection,
+  focusSection,
   moveGuidePin,
   moveGuideSection,
   retainActiveSpanAsSection,
+  linkGuidePins,
   unlinkGuideSectionEndpoint,
   workFromExtent,
   step,
@@ -61,6 +65,44 @@ assert.deepEqual(
   const switched = switchActiveEnd(right).session;
   assert.equal(moveGuidePin(switched, rightPin, 21).session.model.activeSpan.start, 21);
   assert.equal(moveGuidePin(switched, a.endPinId, 18).session.model.activeSpan.start, 20);
+
+  // A deliberate Link is one transaction, even from a different Address.
+  // The working Section must follow its source Pin before that id is retired.
+  const moved = moveGuidePin(right, rightPin, 24).session;
+  const joined = linkGuidePins(moved, rightPin, a.endPinId);
+  assert.ok(joined.changed);
+  assert.equal(joined.value.pin.id, a.endPinId);
+  assert.equal(joined.session.model.activeSpan.start, 20);
+  assert.equal(joined.session.model.activeSpan.sectionId, b.id);
+  assert.equal(joined.session.history.length, moved.history.length + 1);
+  assert.deepEqual(undo(joined.session).session.model, moved.model);
+  const refused = linkGuidePins(moved, rightPin, b.endPinId);
+  assert.equal(refused.changed, false);
+  assert.equal(refused.session, moved);
+  assert.equal(linkGuidePins(edit.session, rightPin, a.endPinId).session.model.activeSpan.end, 20);
+}
+
+// Guide accepts an exact edit within Focus. A failed Link must discard
+// even the move that would have put the two Pins at the same Address.
+{
+  const guide = createGuide("link-focus");
+  const section = createSectionFromTimes(guide, 20, 35, { label: "Detail" }).section;
+  const inside = ensurePin(guide, 24).pin;
+  const outside = ensurePin(guide, 12).pin;
+  const conflict = ensurePin(guide, 27, { label: "Other" }).pin;
+  renamePin(guide, section.startPinId, "First");
+  const session = focusSection(createSession({ duration: 70, current: 21, guide }), section.id).session;
+  const join = pin => linkGuidePins(session, section.startPinId, pin.id);
+  assert.equal(join(outside).reason, "outside-range");
+  assert.equal(join(conflict).reason, "label-conflict");
+  assert.equal(join(conflict).session, session);
+  assert.equal(session.model.guide.pins.find(pin => pin.id === section.startPinId).t, 20);
+  const joined = join(inside);
+  assert.ok(joined.rangeChanged);
+  assert.equal(joined.place, 24);
+  assert.equal(joined.value.pin.label, "First");
+  assert.deepEqual(joined.session.model.range, { start: 24, end: 35 });
+  assert.deepEqual(undo(joined.session).session.model, session.model);
 }
 
 function buildGroups() {

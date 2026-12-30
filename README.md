@@ -88,8 +88,10 @@ This comparison is transient and never edits retained Section Weightings.
 
 A Pin owns one Address and one identity. A Section connects two Pin identities and
 owns one Group and Section Weighting. Shared endpoint identity moves connected
-Sections together; Unlink makes an independent Pin, and a deliberate armed snap
-can link it again. One Group may be shown on the Timeline; independently, any
+Sections together. **Unlink** gives one Section its own Pin at the same Address.
+To join it again, choose **Link** in the Pin editor and confirm the target.
+You can also drag the endpoint to a Pin and pause until the link turns green.
+One Group may be shown on the Timeline. Independently, any
 number may **Use Weights**. New Guides begin at `Group 1`.
 **Show on Timeline** governs presentation; **Use Weights** governs projection
 participation.

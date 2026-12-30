@@ -540,6 +540,9 @@
         <p id="guide-dialog-message"></p>
         <label id="guide-dialog-label" for="guide-dialog-input">Title</label>
         <input id="guide-dialog-input" type="text" maxlength="100" autocomplete="off">
+        <label id="guide-target-label" for="guide-target" hidden>Target Pin</label>
+        <select id="guide-target" hidden disabled aria-describedby="guide-target-detail"></select>
+        <p id="guide-target-detail" hidden></p>
         <div class="dialog-actions">
           <button id="guide-dialog-cancel" type="button">Cancel</button>
           <button id="guide-dialog-confirm" class="primary" type="submit">Save</button>

@@ -46,7 +46,7 @@ This reader-facing glossary is derived from the normative naming authority in
 - **Retain Pin / Retain Section** — `T` retains Current as a Pin; `Shift+T`
   retains a positive Active Span as a Section.
 - **Unlink / Link** — split one shared endpoint identity at the same Address /
-  merge an independent endpoint into a deliberately armed snap target.
+  merge an independent endpoint into a Pin chosen in Guide or armed by a drag.
 - **Refine** — move to a projected midpoint on one side of Current.
 - **Local Refine** — shifted Refine retaining only the immediate movement.
 - **Reopen** — restore the Current Neighborhood to Range.

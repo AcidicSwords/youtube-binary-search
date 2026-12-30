@@ -2479,6 +2479,24 @@ function openGuideDialog(config) {
   input.hidden = !config.showInput;
   input.required = Boolean(config.showInput);
   input.value = config.value || "";
+  const target = elements["guide-target"];
+  target.hidden = elements["guide-target-label"].hidden = !config.targets;
+  target.disabled = !config.targets?.length;
+  target.replaceChildren();
+  if (config.targets) {
+    const option = (id, name) => {
+      const item = document.createElement("option");
+      item.value = id;
+      item.textContent = name;
+      target.appendChild(item);
+    };
+    option("", target.disabled ? "No compatible Pin in Range" : "Choose a Pin…");
+    for (const pin of config.targets) option(pin.id, view.linkDescription(pin));
+    // Offer the inverse of Unlink only if the Address identifies one target.
+    const same = config.targets.filter(pin => sameAddress(pin.t, config.sourceTime));
+    target.value = same.length === 1 ? same[0].id : "";
+  }
+  describeGuideTarget();
   elements["guide-dialog-confirm"].textContent = config.confirmLabel || "Save";
   elements["guide-dialog-confirm"].classList.toggle("danger-action", config.danger === true);
   elements["guide-dialog-confirm"].classList.toggle("primary", config.danger !== true);
@@ -2488,7 +2506,20 @@ function openGuideDialog(config) {
     dialog.open = true;
     dialog.dataset.fallbackOpen = "true";
   }
-  (config.showInput ? input : elements["guide-dialog-confirm"]).focus?.();
+  const initial = config.targets
+    ? target.disabled ? elements["guide-dialog-cancel"] : target
+    : config.showInput ? input : elements["guide-dialog-confirm"];
+  initial.focus?.();
+}
+
+// Native selects can truncate a long Section name. Show the complete identity
+// before confirmation, including any Group that is hidden from the Timeline.
+function describeGuideTarget() {
+  const target = elements["guide-target"];
+  const detail = elements["guide-target-detail"];
+  detail.hidden = target.hidden || !target.value;
+  detail.textContent = detail.hidden ? "" : target.selectedOptions[0].textContent;
+  elements["guide-dialog-confirm"].disabled = !target.hidden && !target.value;
 }
 
 // On narrow screens Guide covers the reader's status line.
@@ -2730,6 +2761,28 @@ function revealRetained(kind, id, keyboard) {
     : `Showing ${target.label?.trim() || "Section"} · ${view.ownerDetail(target)} in Sections.`);
 }
 
+function confirmPinLink(pinId) {
+  const source = getPin(guide(), pinId);
+  const owners = sectionsForPin(guide(), pinId);
+  if (!source || owners.length !== 1) return;
+  const section = resolveSection(guide(), owners[0]);
+  const role = section.startPinId === pinId ? "Start" : "End";
+  const title = section.label?.trim() ? `“${section.label.trim()}”` : `Section ${formatRange(section)}`;
+  const targets = guide().pins.filter(pin => contains(activeRange(), pin.t)
+    && canLinkPins(guide(), pinId, pin.id).allowed);
+  openGuideDialog({
+    action: "link-pins",
+    id: pinId,
+    sourceTime: source.t,
+    targets,
+    title: `Link ${role} Pin`,
+    message: targets.length
+      ? `The ${role} of ${title} (${formatTime(source.t, 3)}) will take the chosen Pin’s Address and move with it.`
+      : "Link needs another Pin in Range that preserves the Section and has no conflicting name.",
+    confirmLabel: "Link"
+  });
+}
+
 function confirmSectionEndpointUnlink(sectionId, role) {
   const section = resolveSection(guide(), sectionId);
   if (!section || !["start", "end"].includes(role)) return;
@@ -2738,7 +2791,7 @@ function confirmSectionEndpointUnlink(sectionId, role) {
     id: sectionId,
     role,
     title: `Unlink ${role === "start" ? "Start" : "End"} Pin`,
-    message: `Give “${section.label?.trim() || "Section"}” (${view.ownerDetail(section)}) an independent ${role} Pin at the same Address? Its Extent and weight stay unchanged. Drag the new Pin onto another Pin and pause to link it later.`,
+    message: `Give “${section.label?.trim() || "Section"}” (${view.ownerDetail(section)}) an independent ${role} Pin at the same Address? Its Extent and weight stay unchanged. Choose Link on the new Pin to join it again.`,
     showInput: false,
     confirmLabel: "Unlink"
   });
@@ -2756,7 +2809,7 @@ function findGuideAction(container, datasetKey, id) {
 
 function restoreGuideMutationFocus(action) {
   if (!action) return;
-  if (action.action === "unlink-section-endpoint" && state.guideSelection?.kind === "pin") {
+  if (["unlink-section-endpoint", "link-pins"].includes(action.action) && state.guideSelection?.kind === "pin") {
     findGuideAction(elements["pins-list"], "pinGo", state.guideSelection.id)?.focus({ preventScroll: true });
     return;
   }
@@ -2856,6 +2909,18 @@ function submitGuideDialog(event) {
         : result.reason === "last-group"
           ? "The last Group cannot be removed."
         : "Group could not be removed.";
+  } else if (action.action === "link-pins") {
+    const targetId = elements["guide-target"].value;
+    result = linkGuidePins(state.session, action.id, targetId);
+    if (result.changed) {
+      const linked = { kind: "pin", id: targetId };
+      if (state.timelineSelection?.kind === "pin" && state.timelineSelection.id === action.id) {
+        selectTimelineRetained(linked);
+      } else focusGuideRetained(linked);
+    }
+    status = result.changed
+      ? `Linked at ${formatTime(result.value.pin.t, 3)}. The endpoint now follows this Pin.`
+      : "Those Pins could not be linked. Both are unchanged.";
   } else if (action.action === "unlink-section-endpoint") {
     result = unlinkGuideSectionEndpoint(
       state.session,
@@ -2868,7 +2933,7 @@ function submitGuideDialog(event) {
       focusGuideRetained({ kind: "pin", id: result.value.pin.id });
     }
     status = result.changed
-      ? `Unlinked the ${action.role} endpoint. Drag its Pin onto another Pin and pause to link them.`
+      ? `Unlinked the ${action.role} endpoint. Choose Link or drag its Pin onto another Pin and pause to join them.`
       : result.reason === "unshared-pin"
         ? `This ${action.role} endpoint is already independent.`
         : `The ${action.role} endpoint could not be unlinked.`;
@@ -4038,43 +4103,14 @@ function finishGuideDrag(event, options = {}) {
 
   let linkedTargetPinId = null;
   if (willLink) {
-    const targetPin = getPin(drag.originModel.guide, drag.snapTargetPinId);
     const baseSession = {
       model: drag.originModel,
       history: drag.originHistory,
       future: drag.originFuture
     };
-    const snapped = targetPin
-      ? moveGuidePin(
-          baseSession,
-          drag.id,
-          targetPin.t,
-          { amend: true, exact: true }
-        )
-      : { changed: false, reason: "missing-target-pin" };
-    if (!snapped.changed && snapped.reason !== "unchanged-pin") {
-      state.session = baseSession;
-      restoreCurrent();
-      syncActiveSpanPinSelection();
-      view.renderGuide();
-      view.render();
-      setStatus("That Pin can no longer be linked at this Address.", true);
-      return false;
-    }
-    state.session = snapped.changed ? snapped.session : baseSession;
-    drag.rangeChanged = Boolean(snapped.rangeChanged);
-    const linked = linkGuidePins(
-      state.session,
-      drag.id,
-      drag.snapTargetPinId,
-      { amend: true }
-    );
+    const linked = linkGuidePins(baseSession, drag.id, drag.snapTargetPinId, { amend: true });
     if (!linked.changed) {
-      state.session = {
-        model: drag.originModel,
-        history: drag.originHistory,
-        future: drag.originFuture
-      };
+      state.session = baseSession;
       restoreCurrent();
       syncActiveSpanPinSelection();
       view.renderGuide();
@@ -4083,6 +4119,7 @@ function finishGuideDrag(event, options = {}) {
       return false;
     }
     state.session = linked.session;
+    drag.rangeChanged = Boolean(linked.rangeChanged);
     linkedTargetPinId = drag.snapTargetPinId;
     if (!drag.sectionId) {
       const linkedSelection = { kind: "pin", id: linkedTargetPinId };
@@ -6143,6 +6180,7 @@ elements["guide-file"].addEventListener("change", async event => {
   }
 });
 elements["guide-dialog-form"].addEventListener("submit", submitGuideDialog);
+elements["guide-target"].addEventListener("change", describeGuideTarget);
 elements["guide-dialog-cancel"].addEventListener("click", () => closeGuideDialog());
 elements["guide-dialog"].addEventListener("cancel", event => {
   event.preventDefault?.();
@@ -6402,6 +6440,8 @@ function handleGuideClick(event) {
   if (renamePinButton) return renamePinById(renamePinButton.dataset.renamePin);
   const deletePinButton = event.target.closest("[data-delete-pin]");
   if (deletePinButton) return deletePinById(deletePinButton.dataset.deletePin);
+  const linkPin = event.target.closest("[data-link-pin]");
+  if (linkPin) return confirmPinLink(linkPin.dataset.linkPin);
   const unlinkEndpoint = event.target.closest("[data-unlink-section-endpoint]");
   if (unlinkEndpoint) {
     return confirmSectionEndpointUnlink(

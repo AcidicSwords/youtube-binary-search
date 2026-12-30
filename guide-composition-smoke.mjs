@@ -243,6 +243,7 @@ assert.match(workingWindow(), /0:00–0:32/);
   const right = createSectionFromTimes(map, 20, 40, { label: "Test", weighting: 2 }).section;
   const other = createSectionFromTimes(map, 20, 60, { label: "Independent" }).section;
   const split = unlinkSectionEndpoint(map, other.id, "start").pin;
+  const unrelated = ensurePin(map, 20, { label: "Separate observation" }).pin;
   const storage = `binary-youtube-reader:v9:${map.videoId}`;
   env.localStorage.setItem(storage, JSON.stringify(map));
   byId.get("youtube-url").value = map.videoId;
@@ -294,6 +295,14 @@ assert.match(workingWindow(), /0:00–0:32/);
   reveal("section", end("Start"));
   assert.equal(document.activeElement?.dataset.pinGo, split.id);
   assert.deepEqual(owners().map(node => node.dataset.revealSection), [other.id]);
+  reveal("pin", fields("pin", "linkPin")[0]);
+  const targets = byId.get("guide-target");
+  assert.equal(targets.value, "", "Two coincident targets cannot be guessed.");
+  assert.ok(byId.get("guide-dialog-confirm").disabled);
+  const option = id => targets.options.find(o => o.value === id).textContent;
+  assert.match(option(unrelated.id), /Separate observation/);
+  assert.match(option(right.startPinId), /End of Test.*hidden.*Start of Test.*Detail/);
+  byId.get("guide-dialog-cancel").click();
 }
 
 // Carry composes a navigation and an edit as a single transaction. Its

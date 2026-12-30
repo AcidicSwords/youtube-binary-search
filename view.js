@@ -1293,7 +1293,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       "nudgeTarget", "addressInput", "revealPin", "revealSection", "sectionWeighting",
       "sectionGroup", "sectionGo", "pinGo", "chapterGo", "groupToggle",
       "renameGroup", "deleteGroup", "focusControl", "renameSection", "deleteSection",
-      "renamePin", "deletePin", "unlinkSectionEndpoint"
+      "renamePin", "deletePin", "unlinkSectionEndpoint", "linkPin"
     ].find(name => data[name] !== undefined);
     if (!key) return null;
     const attribute = key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
@@ -1568,6 +1568,14 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
         unlink.dataset.sectionEndpoint = section.startPinId === pin.id ? "start" : "end";
         unlink.dataset.unlinkSectionEndpoint = section.id;
         row.appendChild(unlink);
+      } else if (guide().pins.length > 2) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.dataset.linkPin = pin.id;
+        link.textContent = "Link";
+        link.title = `Link ${endpointName(pin.id, section)} to another Pin`;
+        link.setAttribute("aria-label", link.title);
+        row.appendChild(link);
       }
       item.appendChild(row);
     }
@@ -1581,6 +1589,14 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     const where = guide().groups.length > 1 || hidden
       ? `${groupDisplayName(group)}${hidden ? " (hidden)" : ""} · ` : "";
     return where + formatRange(section);
+  }
+
+  function linkDescription(pin) {
+    const owners = ownersOf(pin);
+    const name = pin.label?.trim() || (owners.length ? "" : "Pin");
+    return [formatTime(pin.t, 3), name, ...owners.map(section =>
+      `${endpointName(pin.id, section)} · ${ownerDetail(section)}`
+    )].filter(Boolean).join(" · ");
   }
 
   // Keep held controls in place while their Addresses change.
@@ -2858,6 +2874,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     timeFromPointer,
     editTarget,
     ownerDetail,
+    linkDescription,
     readMapAction,
     readRuler,
     render,

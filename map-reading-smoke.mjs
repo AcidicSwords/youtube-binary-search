@@ -190,7 +190,58 @@ try {
   await checkEditor("section", left.id);
   assert.deepEqual(await bearings(), compactBefore);
   assert.equal(await get("guide-panel").getAttribute("aria-modal"), "true");
+
+  // Join the nudged endpoint by identity, entirely from the keyboard.
+  // Looking through the targets is inert. Link moves only on confirmation.
+  await page.locator('[data-reveal-pin="' + left.endPinId + '"]').focus();
+  await key("Enter");
+  const link = page.locator("[data-link-pin]");
+  await link.focus();
+  const beforeLink = await bearings();
+  await key("Enter");
+  const target = get("guide-target");
+  const confirm = get("guide-dialog-confirm");
+  assert.ok(await target.evaluate(el => el === document.activeElement));
+  assert.equal(await confirm.isDisabled(), true);
+  assert.equal(await target.locator("option").count(), 3, "Exclude the source and the opposite endpoint.");
+  await key("ArrowDown");
+  assert.equal(await target.inputValue(), split.startPinId);
+  assert.match(await get("guide-target-detail").innerText(), /Start of After/);
   await key("Escape");
+  assert.ok(await link.evaluate(el => el === document.activeElement));
+  assert.deepEqual(await bearings(), beforeLink);
+  await key("Enter");
+  await key("ArrowDown");
+  await key("Tab");
+  await key("Tab");
+  assert.ok(await confirm.evaluate(el => el === document.activeElement));
+  await key("Enter");
+  await checkEditor("pin", split.startPinId);
+  assert.equal(await page.locator("[data-reveal-section]").count(), 2);
+  const saved = async count => {
+    await page.waitForFunction(n =>
+      JSON.parse(localStorage.getItem("binary-youtube-reader:v9:mapcheck002")).pins.length === n, count);
+    return JSON.parse((await bearings())[7]);
+  };
+  const afterLink = await saved(3);
+  assert.equal(afterLink.sections.find(s => s.id === left.id).endPinId, split.startPinId);
+  assert.equal(afterLink.pins.some(p => p.id === left.endPinId), false);
+  const unlink = page.locator('[data-unlink-section-endpoint="' + left.id + '"]');
+  await unlink.focus();
+  await key("Enter");
+  await key("Enter");
+  const detached = (await saved(4)).sections.find(s => s.id === left.id).endPinId;
+  await checkEditor("pin", detached);
+  await link.focus();
+  await key("Enter");
+  assert.equal(await target.inputValue(), split.startPinId, "Only one possible exact inverse.");
+  await key("Escape");
+  await key("Escape");
+  assert.equal(await get("guide-toggle").getAttribute("aria-expanded"), "false");
+  await key("z");
+  assert.deepEqual(await saved(3), afterLink);
+  await key("z");
+  assert.deepEqual(await saved(4), JSON.parse(beforeLink[7]));
   assert.deepEqual(failures, []);
   console.log("Map reading passed. Local factors, sign, shared Pins, tied stops, rail choice and compact marks agree.");
 } finally {

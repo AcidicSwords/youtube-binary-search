@@ -463,8 +463,13 @@ Pins share one Address, Next Pin and Previous Pin both show the count and
 move there. Choose the individual Pin before editing it.
 
 Unlink opens the new independent Pin at the same Address. A selected Section’s
-Active Span follows its own ends through the split. To Link again, drag
-that independent endpoint near a valid Pin. Amber is a candidate; remaining on
+Active Span follows its own ends through the split. To join a single Section
+endpoint to another Pin, choose **Link**, inspect the Target Pin and confirm.
+Only compatible Pins in Range are offered, including those in hidden Groups.
+A single match at the exact same Address is offered first. When more than
+one matches, choose explicitly. One Undo reverses both movement and Link.
+
+On the Timeline, drag the independent endpoint near a valid Pin. Amber is a candidate; remaining on
 the same target arms a green relation; only release after arming merges identity.
 Passing through or releasing early performs ordinary movement.
 

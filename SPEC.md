@@ -194,6 +194,8 @@ Deleting a referenced Pin requires an explicit cascade that dissolves all refere
 
 Pointer proximity alone never links. A visible snap candidate must remain inside the threshold until its arm delay completes, and release then commits movement and linking as one semantic consequence.
 
+In Guide, confirming Link explicitly chooses a target identity in Range. Hidden Pins belong to Guide and remain eligible. Only a unique compatible Pin at the source Address may be preselected. A choice by itself does nothing. Both routes make the source coincident with the target and join in one transaction. Failure discards both changes.
+
 ### 4.2 Groups
 
 Every Section belongs to exactly one ordinary Group. Group labels are unique. A new Guide begins with one Group. Any nonempty valid partition survives edits and reloads, including a partition whose original Group was removed.

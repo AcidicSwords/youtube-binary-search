@@ -1768,20 +1768,21 @@ export function unlinkGuideSectionEndpoint(session, sectionId, role) {
 
 export function linkGuidePins(session, sourcePinId, targetPinId, options = {}) {
   const perform = draft => {
+    // Both Guide confirmation and armed release choose a Pin identity. Put
+    // the endpoint exactly there and merge in the same disposable draft.
+    const source = getPin(draft.guide, sourcePinId)?.t;
+    const target = getPin(draft.guide, targetPinId);
+    if (!target) return { changed: false, reason: "missing-target-pin" };
+    const move = movePin(draft.guide, sourcePinId, target.t, draft.duration, {
+      exact: true, range: draft.range
+    });
+    if (!move.changed && move.reason !== "unchanged-pin") return move;
     const value = linkPins(draft.guide, sourcePinId, targetPinId);
     if (!value.changed) return value;
-    if (!validateGuide(draft.guide, draft.duration)) {
-      return { changed: false, reason: "invalid-guide-geometry" };
-    }
-    const focus = rebaseFocusedGuideSection(draft);
-    return {
-      changed: true,
-      guideChanged: true,
-      value,
-      rangeChanged: focus.rangeChanged,
-      activeSpanCleared: focus.activeSpanCleared,
-      ...(focus.moved ? { place: draft.neighborhood.C } : {})
-    };
+    // The Section now refers to the surviving Pin. Its old bound is still
+    // at source. A Section already using the target has no bound to move.
+    return finishGuideMovement(draft, value, move.changed
+      ? [{ pinId: target.id, source, destination: target.t }] : []);
   };
   return options.amend
     ? amend(session, perform, { guideEdit: true })

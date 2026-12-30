@@ -108,6 +108,12 @@ Proof basis: `timeline-projection-tests.mjs`,
 - Show on Timeline and Use Weights remain independent.
 - At most one Group is shown; showing none is valid.
 - Pin identity, coincidence, Link, and Unlink remain distinct.
+- Reveal a Section’s End, inspect its Pin, follow the Start of a hidden
+  Section and return. Check Current, Range, Active Span, Focus, Timeline
+  Selection, visibility, playback and Undo. Keyboard focus follows the row.
+- Unlink, choose Link in the Pin editor and cancel. Confirm a valid target
+  at a different Address. One Undo must restore the separate identities,
+  both Addresses and the original working passage.
 - Unlink B’s Start at A’s End. With A selected, move B and verify that
   A’s working end holds. Traverse the tied stop from both sides and
   explicitly acquire one Pin before nudging.

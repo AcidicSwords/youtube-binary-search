@@ -202,7 +202,11 @@ route and no press-and-hold gesture; every edit calls the one Session
 The spatial Link gesture uses the same Pin drag as ordinary movement. A target
 within 16 pixels is only a candidate until the pointer remains on it for 450 ms;
 release before arming performs movement only. Once armed, release calls the
-canonical Pin-link transaction. Undo restores the complete pre-drag state.
+canonical `linkGuidePins` transaction. The expanded Pin editor also offers
+Link for a single owner. It filters targets through `canLinkPins` and Range
+membership, including hidden Pins. The transaction moves exactly, joins on
+identity and rebases the working Section in one disposable draft. A rejected
+join discards the move. Undo restores the complete pre-edit state.
 
 Groups form a flat Section partition. `shownGroupId` is nullable, so zero or
 one Group may be shown on the Timeline; any number of Groups may independently
