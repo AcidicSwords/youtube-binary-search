@@ -1022,7 +1022,7 @@ try {
   await page.waitForFunction(() => document.getElementById("cursor-time").textContent === "19:38:17.00");
   await page.tap("#panorama-both-toggle");
   await page.waitForFunction(() => !document.getElementById("retain-panorama-window").disabled);
-  for (const [width, height] of [[320, 650], [375, 667], [390, 844]]) {
+  for (const [width, height] of [[320, 650], [375, 667], [390, 844], [667, 375], [720, 390], [844, 390]]) {
     await page.setViewportSize({ width, height });
     const picture = await boxOf(page, "#center-player-wrap");
     await page.keyboard.press("o");
@@ -1042,6 +1042,13 @@ try {
     assert.deepEqual(clipped, [], `Running clocks at ${width}px`);
     await page.keyboard.up("Shift");
   }
+  await page.tap("#panorama-toggle");
+  assert.equal(await page.getAttribute("#panorama-toggle", "aria-pressed"), "false");
+  await page.keyboard.press("o");
+  const row = await boxOf(page, "#step-forward");
+  assert.ok(row.y >= 0 && row.y + row.height <= 390, "Operators remain reachable with Panorama off in landscape");
+  await page.tap("#panorama-toggle");
+  assert.equal(await page.getAttribute("#panorama-toggle", "aria-pressed"), "true");
   assert.deepEqual(phone.failures, []);
 } finally {
   await phone.close();

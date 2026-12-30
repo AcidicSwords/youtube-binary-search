@@ -456,27 +456,6 @@ kbd {
 
 #compact-map { display: none; }
 
-@media (max-width: 900px) and (min-height: 40rem) {
-  .reader-column:not(.awaiting-video) #compact-map {
-    display: block;
-    position: absolute;
-    inset: auto 28px 0;
-    height: 5px;
-    background: var(--line-strong);
-    pointer-events: none;
-  }
-  #compact-map i { position: absolute; inset-block: 0; }
-  #compact-map #compact-span { background: var(--pin); }
-  #compact-map #compact-current, #compact-map #compact-cursor {
-    width: 3px;
-    inset-block-start: -4px;
-    background: #fff;
-    box-shadow: 0 0 0 1px var(--bg);
-    transform: translateX(-50%);
-  }
-  #compact-map #compact-cursor { background: var(--accent); width: 2px; }
-}
-
 @container (min-width: 820px) {
   .status { height: calc(1lh + 13px); padding-block: 6px; }
 }
@@ -2808,23 +2787,37 @@ kbd {
 }
 
 /* Keep the pictures above one scrolling surface for the map and controls.
-   In portrait, let the source bar scroll away before sacrificing a row of
-   the square. A short window keeps the ordinary document flow. */
-@media (max-width: 900px) and (min-height: 40rem) {
+   When the three pictures fit side by side, the Window and the first
+   two key rows can stay together even on a short landscape screen. */
+@media (max-width: 900px) and (min-height: 40rem),
+       (min-width: 560px) and (max-width: 900px) and (min-height: 20rem) {
+  .reader-column:not(.awaiting-video) #compact-map {
+    display: block;
+    position: absolute;
+    inset: auto 28px 0;
+    height: 5px;
+    background: var(--line-strong);
+    pointer-events: none;
+  }
+  #compact-map i { position: absolute; inset-block: 0; }
+  #compact-map #compact-span { background: var(--pin); }
+  #compact-map #compact-current, #compact-map #compact-cursor {
+    width: 3px;
+    inset-block-start: -4px;
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--bg);
+    transform: translateX(-50%);
+  }
+  #compact-map #compact-cursor { background: var(--accent); width: 2px; }
+
   .app-shell:has(.reader-column:not(.awaiting-video)) {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
   }
 
+  .app-shell:has(.reader-column:not(.awaiting-video)) .load-bar { position: static; }
   .reader-column:not(.awaiting-video) {
-    height: 100%;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .app-shell:has(.panorama:not(.panorama-off)) .load-bar { position: static; }
-  .reader-column:not(.awaiting-video):has(.panorama:not(.panorama-off)) {
-    height: auto;
     min-height: 100%;
     grid-template-rows: max-content minmax(22rem, 1fr);
   }

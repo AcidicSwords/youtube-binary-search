@@ -5034,7 +5034,7 @@ function revealOperators() {
   // On short phones scrollIntoView can move both the tools and the page.
   // Leave the tools where they are and keep the running pair within reach.
   const capture = elements["retain-panorama-window"];
-  if (!capture.disabled && window.matchMedia?.("(min-height: 40rem)")?.matches) {
+  if (!capture.disabled && elements["reader-tools"].clientHeight > 0) {
     const top = capture.getBoundingClientRect().top;
     if (top < 4) window.scrollBy(0, top - 4);
   }

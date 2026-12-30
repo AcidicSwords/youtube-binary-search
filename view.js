@@ -423,7 +423,6 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
   // The map scrolls away from the pictures on compact screens. Keep its
   // three moving marks at the seam, with no new input or independent clock.
   const compactMap = elements["compact-map"];
-  const compact = document.defaultView?.matchMedia?.("(max-width: 900px) and (min-height: 40rem)");
   if (typeof IntersectionObserver === "function") {
     const observer = new IntersectionObserver(([entry]) => {
       compactMap.hidden = entry.isIntersecting || !state().videoLoaded;
@@ -433,7 +432,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
   }
 
   function syncCompactMap() {
-    if (compactMap.hidden || !compact?.matches) return;
+    if (compactMap.hidden || !state().compactGuide) return;
     for (const [copy, original] of [
       ["compact-current", "current-marker"], ["compact-span", "active-span-fill"], ["compact-cursor", "cursor-marker"]
     ]) {
