@@ -15,6 +15,8 @@ settings, volume, and fullscreen stay accessible.
 
 ## Start
 
+[Open Video Cartography](https://acidicswords.github.io/youtube-binary-search/).
+
 Paste a YouTube URL or video ID and choose **Load**. URL start times are honored.
 YouTube may show a poster at first. Even before Play, a movement requests
 a still picture at the new Address.
@@ -121,6 +123,18 @@ To inspect a boundary without leaving your place, open a Section in Guide
 and choose **Start** or **End**. Its Pin lists the Sections that meet there.
 Choose a Section in that list to open its editor, even in a hidden Group.
 Only activating the main row takes you there.
+
+### Start from Chapters
+
+Open **Guide → Chapters**, paste the timestamped video description and choose
+**Offer**. Hover or tab to a Chapter to see its extent on the Timeline.
+Choose it to work inside that Active Span. Shift-click a second Chapter
+or use **Extend Span** to include the passage between them. Press `F` to
+focus the result.
+
+**Show on timeline** draws the whole list. Use **Retain Section** to keep
+one Chapter with its title, or `Shift+T` to keep the Active Span you made.
+The offer itself clears when you load a video.
 
 ### Keep a Guide
 

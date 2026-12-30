@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-This document specifies Video Cartography package release **9.4.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
+This document specifies Video Cartography package release **9.4.1**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
 
 The objective is a stable video-comprehension instrument, not an editing suite or framework. Completion preserves these laws:
 
@@ -871,6 +871,9 @@ Chapters are transient candidates parsed from offered text. They may be
 previewed, navigated with Go, composed into an Active Span, or explicitly
 retained with their title. They never enter Guide persistence, Section
 Weighting, Effective Projection, or Pin traversal before retention.
+The Chapter containing Cursor, or Current at rest, owns the location mark.
+A cut belongs to the Chapter it starts. The last Chapter includes the source
+end. A rejected offer leaves the previous partition intact.
 
 ### 9.3 Recovery result
 

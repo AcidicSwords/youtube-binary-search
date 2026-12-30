@@ -9,6 +9,7 @@
 // the projection, and nothing is traversable until the reader retains it as a
 // Pin or a Section. This module is pure — no DOM, no I/O, no Session.
 
+import { EPSILON } from "./range-geometry.js";
 import { parseAddress } from "./format.js";
 
 // A chapter list is a contiguous partition, so every Chapter owns an extent: it
@@ -76,4 +77,15 @@ export function parseChapters(text, { duration = 0 } = {}) {
 // name for it would make a candidate look like something retained.
 export function chapterTitle(chapter) {
   return chapter?.label?.trim() || null;
+}
+
+export function chapterSpans(chapter) {
+  return chapter.end - chapter.start > EPSILON;
+}
+
+// Each cut opens the next Chapter. The last one includes the source end.
+export function chapterAtTime(chapters, time) {
+  if (!chapters.length || time < chapters[0].start) return null;
+  const chapter = chapters.findLast(entry => entry.start <= time);
+  return chapter && time <= chapter.end ? chapter : null;
 }

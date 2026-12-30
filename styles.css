@@ -73,13 +73,13 @@ button {
   transition: border-color 120ms ease, background 120ms ease, transform 80ms ease, opacity 120ms ease;
 }
 
-button:hover:not(:disabled, .marker, .timeline-pin, .timeline-section-body),
+button:hover:not(:disabled, .guide-scrim, .marker, .timeline-pin, .timeline-section-body),
 summary:hover {
   border-color: var(--line-strong);
   background: var(--surface-3);
 }
 
-button:active:not(:disabled, .marker, .timeline-pin, .timeline-section-body) {
+button:active:not(:disabled, .guide-scrim, .marker, .timeline-pin, .timeline-section-body) {
   transform: translateY(1px);
 }
 button:disabled { cursor: default; opacity: 0.42; }
@@ -1086,7 +1086,7 @@ kbd {
   inset: var(--chapter-top, 138px) 0 auto;
   height: 14px;
   color: var(--faint);
-  font: 600 0.56rem system-ui, sans-serif;
+  font: 550 .66rem/1.2 system-ui, sans-serif;
   pointer-events: none;
 }
 
@@ -1108,7 +1108,6 @@ kbd {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  opacity: 0.72;
   pointer-events: none;
 }
 
@@ -3163,7 +3162,23 @@ kbd {
   opacity: 0.88;
 }
 
-.chapter-item .guide-item-title { color: var(--muted); }
+.chapter-item .guide-item-header { align-items: center; }
+.chapter-item-actions { padding: 0 5px 0 0; }
+.chapter-item .guide-item-title {
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.chapter-item [aria-current="time"] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.chapter-item [aria-current="time"] .guide-item-title { color: var(--accent-strong); }
+#chapter-error { color: var(--danger); }
+.chapter-create-form textarea[aria-invalid="true"] { border-color: var(--danger); }
+.chapter-lane-actions { grid-template-columns: 1fr; padding-bottom: 0; }
 
 .chapter-item:hover,
 .chapter-item:focus-within {
@@ -3233,8 +3248,10 @@ kbd {
 
 .guide-group-name {
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .guide-group-name,
@@ -3318,6 +3335,8 @@ kbd {
 /* Forced colours suppress gradients and can turn a painted mark into
    its own ground. Use system inks for the marks, native colours for text. */
 @media (forced-colors: active) {
+  .chapter-item [aria-current="time"] .guide-item-title { text-decoration: underline; }
+
   .center-transport-icon::before,
   .timeline .current-marker,
   .timeline .neighborhood-marker,

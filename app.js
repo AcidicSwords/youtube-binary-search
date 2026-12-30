@@ -148,7 +148,7 @@ import {
   bindStepPress,
   createStepGestureController
 } from "./step-gesture.js";
-import { parseChapters, chapterTitle } from "./chapters.js";
+import { parseChapters, chapterTitle, chapterSpans } from "./chapters.js";
 import { sectionDisplayName, formatClock, formatRate, parseAddress } from "./format.js";
 import { carryText, createView, presentationModel, STEP_LIMIT_MESSAGE } from "./view.js";
 
@@ -325,8 +325,7 @@ const state = {
   leadVisible: preferences.leadVisible,
   dragHandle: null,
   guideTab: "sections",
-  // Offered candidates. Never persisted, never projected, never traversed --
-  // a Chapter is structure only once the reader retains it.
+  // A Chapter can be drawn on the map. Only Retain gives it an identity.
   chapters: [],
   // Whether the offered Chapters are drawn on the map. A drawing only: it changes
   // what is visible and nothing about what any operator can reach.
@@ -3176,6 +3175,8 @@ function resetSourceScopedState() {
   elements["section-source"].value = "active-span";
   state.chapters = [];
   state.chaptersShownOnTimeline = false;
+  clearChapterError();
+  elements["chapter-entry"].open = true;
   for (const id of ["pin-label", "section-label", "chapter-source"]) elements[id].value = "";
   state.timelineSelection = null;
   state.guideSelection = null;
@@ -4811,8 +4812,10 @@ function chapterLabelFor(chapter) {
   return chapterTitle(chapter) || `Chapter at ${formatTime(chapter.time)}`;
 }
 
-function chapterSpans(chapter) {
-  return chapter.end - chapter.start > EPSILON;
+function clearChapterError() {
+  elements["chapter-source"].removeAttribute("aria-invalid");
+  elements["chapter-error"].hidden = true;
+  elements["chapter-error"].textContent = "";
 }
 
 function offerChapters(event = null) {
@@ -4821,15 +4824,30 @@ function offerChapters(event = null) {
   const chapters = parseChapters(elements["chapter-source"].value, {
     duration: model().duration
   });
+  // A rejected draft leaves the last offer and its map marks intact.
+  if (!chapters.length) {
+    const message = elements["chapter-error"];
+    message.textContent = `Use timestamps from 0:00 to ${formatTime(model().duration)}, one per line.`;
+    message.hidden = false;
+    elements["chapter-source"].setAttribute("aria-invalid", "true");
+    elements["chapter-source"].focus();
+    return;
+  }
+  const keyboard = event?.submitter && event.submitter === document.activeElement;
+  clearChapterError();
   state.chapters = chapters;
+  elements["chapter-entry"].open = false;
+  elements["guide-chapters-panel"].scrollTop = 0;
   view.renderGuide();
   view.render();
-  setStatus(chapters.length
-    ? `Offered ${chapters.length} Chapter${chapters.length === 1 ? "" : "s"}. Nothing is retained until you say so.`
-    : "No Addresses found in that text.", !chapters.length);
+  if (keyboard) {
+    findGuideAction(elements["chapters-list"], "chapterGo", "0")?.focus({ preventScroll: true });
+  }
+  setStatus(`Offered ${chapters.length} Chapter${chapters.length === 1 ? "" : "s"}.`);
 }
 
 function clearChapters() {
+  clearChapterError();
   state.chapters = [];
   state.chaptersShownOnTimeline = false;
   elements["chapter-source"].value = "";
@@ -4847,9 +4865,7 @@ function toggleChapterLane() {
   state.chaptersShownOnTimeline = !state.chaptersShownOnTimeline;
   view.renderGuide();
   view.render();
-  setStatus(state.chaptersShownOnTimeline
-    ? `Drawing ${state.chapters.length} Chapter${state.chapters.length === 1 ? "" : "s"} on the map. They mark, they do not act.`
-    : "Chapters are no longer drawn on the map.");
+  setStatus(state.chaptersShownOnTimeline ? "Chapter marks shown on the Timeline." : "Chapter marks hidden.");
 }
 
 function goToChapter(index, { composing = false, consumeShiftOwner = null } = {}) {
@@ -4885,51 +4901,38 @@ function goToChapter(index, { composing = false, consumeShiftOwner = null } = {}
 // Retention is the moment a candidate becomes structure, and it is the ordinary
 // save -- so a retained Chapter is indistinguishable afterwards from one the reader
 // drew. The creator's title comes across because it is the thing worth keeping.
-function retainChapter(index) {
+function retainChapter(index, keyboard) {
   const chapter = chapterAt(index);
   if (!chapter) return;
   settleBeforeAction();
   const label = chapterTitle(chapter) || "";
-  if (!chapterSpans(chapter)) {
-    goToChapter(index);
-    const pinned = pinSessionCurrent(state.session, label);
-    if (!pinned.changed) return setStatus("That Address already holds a Pin.");
-    // Retention is an ordinary Guide transaction, so it goes through the one
-    // path that saves. Assigning the Session directly reported a retained Chapter
-    // that no reload could find.
-    const pinId = pinned.value.pin.id;
-    if (!accept(pinned, {
-      effect: false,
-      renderGuide: true,
-      status: `Retained ${chapterLabelFor(chapter)} as a Pin.`
-    })) return;
-    selectTimelineRetained({ kind: "pin", id: pinId });
+  const point = !chapterSpans(chapter);
+  if (point) goToChapter(index);
+  const kind = point ? "pin" : "section";
+  const saved = point ? pinSessionCurrent(state.session, label, state.guideSelection)
+    : saveExtentAsSection(state.session, chapter, label, "chapter");
+  const target = saved.value?.[kind];
+  if (saved.reason === "ambiguous-pin") {
     selectGuideTab("pins");
+    return setStatus("Several Pins share this Address. Select one in Guide.");
+  }
+  if (!target) return setStatus("Could not retain this Chapter.", true);
+  selectTimelineRetained({ kind, id: target.id });
+  if (saved.changed) {
+    accept(saved, {
+      effect: false,
+      status: `Retained ${chapterLabelFor(chapter)} as a ${point ? "Pin" : "Section"}.`
+    });
+  } else {
+    reconcileSelections();
     view.renderGuide();
     view.render();
-    return;
+    setStatus(point ? "That Address already holds a Pin." : "That extent is already a retained Section.");
   }
-  const saved = saveExtentAsSection(state.session, chapter, label, "chapter");
-  if (!saved.changed) {
-    const existing = saved.value?.section;
-    if (existing) {
-      selectTimelineRetained({ kind: "section", id: existing.id });
-      selectGuideTab("sections");
-      view.renderGuide();
-      view.render();
-    }
-    return setStatus("That extent is already a retained Section.");
+  selectGuideTab(`${kind}s`);
+  if (keyboard && guideIsOpen()) {
+    findGuideAction(elements[`${kind}s-list`], `${kind}Go`, target.id)?.focus({ preventScroll: true });
   }
-  const sectionId = saved.value.section.id;
-  if (!accept(saved, {
-    effect: false,
-    renderGuide: true,
-    status: `Retained ${chapterLabelFor(chapter)} as a Section.`
-  })) return;
-  selectTimelineRetained({ kind: "section", id: sectionId });
-  selectGuideTab("sections");
-  view.renderGuide();
-  view.render();
 }
 
 const GUIDE_TABS = ["sections", "pins", "chapters"];
@@ -5987,6 +5990,7 @@ function previewTarget(node) {
   return node?.closest?.("[data-preview-action]")
     || node?.closest?.("[data-reveal-section]")
     || node?.closest?.("[data-reveal-pin]")
+    || node?.closest?.("[data-chapter-go]")
     || node?.closest?.("[data-section-go]")
     || node?.closest?.("[data-pin-go]")
     || node?.closest?.("[data-pin-preview-id]")
@@ -6163,12 +6167,13 @@ elements["extend-span-toggle"].addEventListener("click", () => {
   view.render();
 });
 
+elements["chapter-source"].addEventListener("input", clearChapterError);
 elements["chapter-capture"].addEventListener("submit", offerChapters);
 elements["chapter-clear"].addEventListener("click", clearChapters);
 elements["chapter-lane-toggle"].addEventListener("click", toggleChapterLane);
 elements["chapters-list"].addEventListener("click", event => {
   const retain = event.target.closest("[data-chapter-retain]");
-  if (retain) return retainChapter(retain.dataset.chapterRetain);
+  if (retain) return retainChapter(retain.dataset.chapterRetain, event.detail === 0);
   const go = event.target.closest("[data-chapter-go]");
   if (go) return goToChapter(go.dataset.chapterGo, {
     composing: composingGuideClick(event),
@@ -6471,7 +6476,7 @@ function handleGuideClick(event) {
   if (deleteSectionButton) return deleteSectionById(deleteSectionButton.dataset.deleteSection);
 }
 
-for (const id of ["pins-list", "sections-list", "pin-lane", "section-lane", "pin-cluster-menu"]) {
+for (const id of ["pins-list", "sections-list", "chapters-list", "pin-lane", "section-lane", "pin-cluster-menu"]) {
   const surface = elements[id];
   surface.addEventListener("pointerover", showPreview);
   surface.addEventListener("pointerout", leavePreview);
