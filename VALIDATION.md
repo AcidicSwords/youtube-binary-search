@@ -145,7 +145,9 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Requested and actual rates remain distinct; adapter events own actual rate.
 - Retry and proper-Range wrap preserve active observation and rate policy.
   The first watched passage begins at the actual departure. Later laps
-  begin at Range Start.
+  begin at Range Start. Request Pause just before Range End and delay
+  confirmation past the final playing sample. Playback settles once at
+  Range End without a seek or a new Play.
 - Watch 0–2 s, scrub to 72 s while playing, and stop at 74 s. With a 10 s
   Step, Ghost goes back to 72, 2 and 0. Playback settles once.
 - A paused native seek followed immediately by Play or an operator has one

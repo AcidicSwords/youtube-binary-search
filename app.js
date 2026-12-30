@@ -3742,7 +3742,9 @@ function observeCenter(sample) {
       placePlayer(activeRange().start);
       return tickObservation();
     } else if (now >= activeRange().end || sample.state === YOUTUBE_STATE.ENDED) {
-      if (wrapPlaybackRange()) return;
+      // The final playing sample can beat the Pause acknowledgement.
+      // Starting another lap here would replace the reader's command.
+      if (!pauseRequestOwns(transport) && wrapPlaybackRange()) return;
       settleTransport({ center: now });
       setStatus("Playback reached Range End.");
       return;

@@ -590,6 +590,39 @@ for (const wraps of [1, 2]) {
   assert.equal(currentText(), "Current 1:00", "All laps settle in one transaction.");
 }
 
+// A requested Pause can precede the last playing sample of this lap.
+// The player may still be running until it acknowledges the command.
+{
+  const space = () => dispatchDocument("keydown", { key: " ", code: "Space" });
+  const before = historyDepth();
+  space();
+  await flush();
+  await poll();
+  center.currentTime = 79.98;
+  await poll();
+  const pause = center.pauseVideo;
+  const first = center.commands.length;
+  center.pauseVideo = () => center.commands.push(["pause"]);
+  try {
+    space();
+    center.currentTime = 80;
+    await poll();
+    const issued = center.commands.slice(first).map(([name]) => name);
+    assert.equal(issued[0], "pause");
+    assert.ok(!issued.includes("play") && !issued.includes("place"),
+      "A pending Pause at Range End must win over starting another lap.");
+  } finally {
+    center.pauseVideo = pause;
+  }
+  center.state = 2;
+  center.emitState(2);
+  await poll();
+  assert.equal(currentText(), "Current 1:20");
+  assert.equal(historyDepth(), before + 1, "A delayed Pause still settles exactly once.");
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 1:00");
+}
+
 // A native scrub is a jump within one live transport. Ghost can return to
 // the two passages but must never offer a grid across their unseen gap.
 {
