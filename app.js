@@ -53,6 +53,7 @@ import {
   goTo,
   goToGuidePin as goToSessionGuidePin,
   goToGuideSection as goToSessionGuideSection,
+  extendSpan,
   workFromExtent,
   setGuideGroupState,
   createGuideGroup,
@@ -63,6 +64,7 @@ import {
   assignGuideSectionGroup,
   refine as refineSession,
   localRefine as localRefineSession,
+  carryRetainedThrough,
   beginStepSequence,
   stepInSequence,
   stepToPin as stepToPinSession,
@@ -148,7 +150,7 @@ import {
 } from "./step-gesture.js";
 import { parseChapters, chapterTitle } from "./chapters.js";
 import { sectionDisplayName, formatClock, formatRate, parseAddress } from "./format.js";
-import { createView, presentationModel, STEP_LIMIT_MESSAGE } from "./view.js";
+import { carryText, createView, presentationModel, STEP_LIMIT_MESSAGE } from "./view.js";
 
 const STORAGE_V9_PREFIX = "binary-youtube-reader:v9:";
 // Where a stored Guide that could not be read is kept, so a save cannot be the
@@ -749,11 +751,14 @@ function observationSnapshot(center = playerSnapshot()) {
     : center;
 }
 
+let mapPoint = null;
 const view = createView({
   document,
   getState: () => state,
   getPlayerTime: safeCurrentTime,
   getProjection: timelineProjection,
+  getWheelTarget: () => mapPoint && !pointerDrag() && !state.ghostKeyHeld
+    ? timelineNudgeTarget(mapPoint) : undefined,
   minRangeSeconds: MIN_RANGE_SECONDS
 });
 const { elements, formatTime, formatRange, setStatus, timeFromPointer } = view;
@@ -1372,79 +1377,8 @@ function accept(result, options = {}) {
   return true;
 }
 
-function carryRetainedThrough(result, originModel, enabled, selection = state.timelineSelection) {
-  if (
-    !enabled
-    || !selection
-    || !result?.changed
-    || !originModel
-    || !Number.isFinite(result.session?.model?.neighborhood?.C)
-  ) return result;
-
-  const projection = timelineProjection();
-  const originCurrent = originModel.neighborhood.C;
-  const destination = result.session.model.neighborhood.C;
-  const delta = projection.displacement(originCurrent, destination);
-  const move = { amend: true, carry: true, projection };
-  let carried = null;
-  let carryClamped = false;
-
-  function carriedAddress(source) {
-    const edge = delta < 0 ? 0 : projection.duration;
-    carryClamped = Math.abs(delta) > projection.timelineDistance(source, edge);
-    return projection.sourceAtOffset(source, delta);
-  }
-
-  if (selection.kind === "pin") {
-    const originPin = getPin(originModel.guide, selection.id);
-    if (!originPin) return { ...result, carryFailed: "missing-pin" };
-    const target = carriedAddress(originPin.t);
-    carried = moveGuidePin(result.session, selection.id, target, move);
-    carryClamped ||= carried.changed && Math.abs((carried.value?.destination ?? target) - target) > EPSILON;
-  } else if (selection.kind === "section") {
-    const originSection = resolveSection(originModel.guide, selection.id);
-    const currentSection = resolveSection(result.session.model.guide, selection.id);
-    if (!originSection || !currentSection) {
-      return { ...result, carryFailed: "missing-section" };
-    }
-    const targetStart = carriedAddress(originSection.start);
-    const requestedDelta = targetStart - currentSection.start;
-    carried = moveGuideSection(result.session, selection.id, requestedDelta, move);
-    carryClamped ||= carried.changed && Math.abs((carried.value?.delta ?? requestedDelta) - requestedDelta) > EPSILON;
-  }
-
-  if (!carried?.changed) {
-    if (
-      ["unchanged-pin", "unchanged-section"].includes(carried?.reason)
-      && Math.abs(destination - originCurrent) <= EPSILON
-    ) {
-      return result;
-    }
-    return {
-      ...result,
-      carryFailed: carried?.reason || "unavailable"
-    };
-  }
-  return {
-    ...result,
-    session: carried.session,
-    guideChanged: true,
-    rangeChanged: Boolean(result.rangeChanged || carried.rangeChanged),
-    ...(Number.isFinite(carried.place) ? { place: carried.place } : {}),
-    carriedRetained: { ...selection },
-    carryClamped
-  };
-}
-
 function retainedCarryStatus(result) {
-  if (result?.carriedRetained) {
-    return result.carryClamped
-      ? " Carried the selected retained object to its structural boundary."
-      : " Carried the selected retained object with Current.";
-  }
-  return result?.carryFailed
-    ? " The selected retained object could not follow Current beyond its structural boundary."
-    : "";
+  return result.carry ? ` ${carryText(result.carry, true)}.` : "";
 }
 
 // What the reader voluntarily watched in ordinary Playback, as directed spans.
@@ -1621,9 +1555,7 @@ function flushPendingStep(options = {}) {
     flushed: true,
     direction,
     guidePersisted,
-    carriedRetained: pending.carriedRetained,
-    carryClamped: pending.carryClamped,
-    carryFailed: pending.carryFailed
+    carry: pending.carry
   };
 }
 
@@ -1782,10 +1714,7 @@ function moveToAddress(destination, options = {}) {
   closeCompactGuideAfterSelection();
   const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
-  const carrySelection = state.timelineSelection
-    ? { ...state.timelineSelection }
-    : null;
-  const originModel = snapshotModel(model(), { cloneGuide: carry });
+  const originModel = model();
   const departure = currentNeighborhood().C;
   const operationProjection = options.projection || timelineProjection();
   let result = typeof options.transaction === "function"
@@ -1807,8 +1736,8 @@ function moveToAddress(destination, options = {}) {
   result = carryRetainedThrough(
     result,
     originModel,
-    carry,
-    carrySelection
+    carry ? state.timelineSelection : null,
+    operationProjection
   );
   const resolvedDestination = result.destination;
   const baseStatus = options.status
@@ -1831,7 +1760,7 @@ function refine(direction, options = {}) {
   if (!state.videoLoaded) return;
   const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
-  const originModel = snapshotModel(model(), { cloneGuide: carry });
+  const originModel = model();
   const local = options.local === true;
   const projection = timelineProjection();
   let result = local
@@ -1852,7 +1781,7 @@ function refine(direction, options = {}) {
     );
     return stay();
   }
-  result = carryRetainedThrough(result, originModel, carry);
+  result = carryRetainedThrough(result, originModel, carry ? state.timelineSelection : null, projection);
   const activeSpanDescription = result.activeSpan
     ? formatRange(result.activeSpan)
     : `cleared at ${formatTime(result.destination)}`;
@@ -1882,16 +1811,15 @@ function switchActiveEnd(options = {}) {
   if (!state.videoLoaded) return;
   const stay = prepareMovement();
   const carry = options.carryRetained === true || state.carryModifier;
-  const originModel = snapshotModel(model(), { cloneGuide: carry });
+  const originModel = model();
   const activeSpan = currentSpan();
-  let result = switchSessionEndpoint(state.session, {
-    projection: timelineProjection()
-  });
+  const projection = timelineProjection();
+  let result = switchSessionEndpoint(state.session, { projection });
   if (!result.changed) {
     setStatus("There is no Active End to switch.");
     return stay();
   }
-  result = carryRetainedThrough(result, originModel, carry);
+  result = carryRetainedThrough(result, originModel, carry ? state.timelineSelection : null, projection);
   accept(result, {
     status: `Switched to ${formatTime(result.session.model.neighborhood.C)}; Active Span remains ${formatRange(activeSpan)} in its restored refinement frame.${retainedCarryStatus(result)}`
   });
@@ -2088,19 +2016,14 @@ function performStep(direction, distance = reachFor(direction), options = {}) {
   const stay = state.pendingStep ? () => false : prepareMovement(options.center);
   if (options.address === undefined && !(Number.isFinite(distance) && distance > 0)) return stay();
   if (!state.pendingStep) {
-    const originModel = snapshotModel(model(), { cloneGuide: carry });
+    const originModel = model();
     state.pendingStep = {
       ...beginStepSequence(originModel, timelineProjection()),
       timer: null,
       waitForGestureEnd: options.waitForGestureEnd === true,
       carryRetained: carry,
-      carrySelection: state.timelineSelection
-        ? { ...state.timelineSelection }
-        : null,
-      guideChanged: false,
-      carriedRetained: false,
-      carryClamped: false,
-      carryFailed: null
+      carrySelection: carry ? state.timelineSelection : null,
+      guideChanged: false
     };
   } else {
     state.pendingStep.waitForGestureEnd ||= options.waitForGestureEnd === true;
@@ -2119,13 +2042,11 @@ function performStep(direction, distance = reachFor(direction), options = {}) {
   const carried = carryRetainedThrough(
     result,
     state.pendingStep.originModel,
-    state.pendingStep.carryRetained,
-    state.pendingStep.carrySelection
+    state.pendingStep.carrySelection,
+    state.pendingStep.projection
   );
   state.pendingStep.guideChanged ||= carried.guideChanged === true;
-  state.pendingStep.carriedRetained = Boolean(carried.carriedRetained);
-  state.pendingStep.carryClamped = carried.carryClamped === true;
-  state.pendingStep.carryFailed = carried.carryFailed || null;
+  state.pendingStep.carry = carried.carry;
   state.session = advanceStepSequence(carried.session, state.pendingStep, direction);
   const alignmentChanged = reconcileSelections();
   if (alignmentChanged || previousModel.guide !== model().guide || carried.rangeChanged) view.renderGuide();
@@ -3008,7 +2929,7 @@ function goToAdjacentPin(direction, options = {}) {
     focusGuideRetained(null);
   }
   if (!carry && destinationSelection) selectTimelineRetained(destinationSelection);
-  const originModel = snapshotModel(model(), { cloneGuide: carry });
+  const originModel = model();
   let result = stepToPinSession(state.session, pin.t, direction, {
     stepSeconds: reachFor(direction),
     projection
@@ -3020,17 +2941,18 @@ function goToAdjacentPin(direction, options = {}) {
   result = carryRetainedThrough(
     result,
     originModel,
-    carry,
-    hasCarrySelection ? state.timelineSelection : null
+    hasCarrySelection ? state.timelineSelection : null,
+    projection
   );
-  const accepted = accept(result, {
-    renderGuide: true,
-    status: tied && !hasCarrySelection
-      ? `Multiple Pins at ${formatTime(pin.t)}. Choose a Pin in the cluster or Guide to edit it.`
-      : pin.stopKind === "range-boundary"
-      ? `${direction === "backward" ? "Previous" : "Next"} Pin: ${pin.label} at ${formatTime(pin.t)}.${retainedCarryStatus(result)}`
-      : `${direction === "backward" ? "Previous" : "Next"} Pin at ${formatTime(pin.t)}.${retainedCarryStatus(result)}`
-  });
+  const boundary = pin.stopKind === "range-boundary";
+  const name = boundary ? pin.label : direction === "backward" ? "Previous Pin" : "Next Pin";
+  const edit = boundary && state.timelineSelection && !result.carry
+    ? ` Nudge still targets ${view.editTarget(state.timelineSelection)}.`
+    : retainedCarryStatus(result);
+  const status = tied && !hasCarrySelection
+    ? `Multiple Pins at ${formatTime(pin.t)}. Choose a Pin in the cluster or Guide to edit it.`
+    : `${name} at ${formatTime(pin.t)}.${edit}`;
+  const accepted = accept(result, { renderGuide: true, status });
   if (!hasCarrySelection && carry && destinationSelection) {
     selectTimelineRetained(destinationSelection);
     view.renderGuide();
@@ -3105,13 +3027,8 @@ function extendIntervalToRetained(kind, id, name, options = {}) {
 function extendIntervalToExtent(extent, name, selection = null, options = {}) {
   // Extend the passage that would settle now, including fresh playback.
   settleBeforeAction({ replacingContext: true });
-  const activeSpan = currentSpan();
-  if (!activeSpan || !extent) return false;
-  const span = {
-    start: Math.min(activeSpan.start, extent.start),
-    end: Math.max(activeSpan.end, extent.end)
-  };
-  if (span.end - span.start <= EPSILON) return false;
+  const span = extendSpan(currentSpan(), extent);
+  if (!span) return false;
   const label = `Extend Span to ${name}`;
   if (selection) focusGuideRetained(selection);
   moveToAddress((span.start + span.end) / 2, {
@@ -3180,6 +3097,7 @@ function resetSourceScopedState() {
   state.selectedPinIds = [];
   state.shiftLayers = { matrix: false, guide: false };
   state.shiftKeyHeld = false;
+  state.carryModifier = false;
   state.guideDrag = null;
   state.suppressDragClick = false;
   state.currentDrag = null;
@@ -3204,7 +3122,7 @@ function resetSourceScopedState() {
   state.ghostWheel = null;
   state.panorama = null;
   timelineRelease = null;
-  view.readRuler(null);
+  leaveMap();
   view.clearPreview();
 }
 
@@ -5361,12 +5279,25 @@ elements.timeline.addEventListener("pointerup", event => {
     timelineRelease = { id: event.pointerId, x: event.clientX };
   }
 });
-elements.timeline.addEventListener("pointermove", event => {
+// Remember the hand, not a previous operand. Shift can arrive after the
+// pointer stops. A moving grip is resolved by the same rule as a wheel turn.
+function readMap(event) {
   if (event.pointerType === "touch" || event.buttons || !event.isPrimary) return;
-  view.readRuler(bareTimeline(event) ? event.clientX : null);
-});
+  const { target, clientX, clientY } = event;
+  mapPoint = { target, clientX, clientY };
+  view.readRuler(bareTimeline(event) ? clientX : null);
+  if (state.shiftKeyHeld || state.carryModifier) view.readMapAction();
+}
+function leaveMap() {
+  mapPoint = null;
+  view.readRuler(null);
+  if (state.shiftKeyHeld || state.carryModifier) view.readMapAction();
+}
+for (const type of ["pointerover", "pointermove", "pointerup"]) {
+  elements.timeline.addEventListener(type, readMap);
+}
 for (const type of ["pointerdown", "pointerleave", "pointercancel"]) {
-  elements.timeline.addEventListener(type, () => view.readRuler(null));
+  elements.timeline.addEventListener(type, leaveMap);
 }
 function moveTimelineGrip(event) {
   const drag = pointerDrag();
@@ -5977,10 +5908,10 @@ elements["playback-rate"].addEventListener("change", event => {
 // hover restores the keyboard target, even on a different surface.
 function previewTarget(node) {
   return node?.closest?.("[data-preview-action]")
-    || node?.closest?.("[data-pin-preview-id]")
-    || node?.closest?.("[data-section-preview-id]")
     || node?.closest?.("[data-section-go]")
     || node?.closest?.("[data-pin-go]")
+    || node?.closest?.("[data-pin-preview-id]")
+    || node?.closest?.("[data-section-preview-id]")
     || node?.closest?.("[data-pin-drag]");
 }
 
@@ -6505,8 +6436,9 @@ function stepKeyId(event) {
 // the user had deliberately focused as well. Focus on the reader background --
 // which is where it sits after any traversal -- still observes.
 document.addEventListener("keydown", event => {
-  if (event.key === "Alt") {
+  if (event.key === "Alt" && !state.carryModifier) {
     state.carryModifier = true;
+    view.render();
   }
   if (event.key === "Shift" && !state.shiftKeyHeld) {
     state.shiftKeyHeld = true;
@@ -6775,6 +6707,7 @@ document.addEventListener("keyup", event => {
   }
   if (event.key === "Alt") {
     state.carryModifier = false;
+    view.render();
     return;
   }
   if (event.key === "Shift") {
@@ -6801,10 +6734,10 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("blur", () => {
-  view.readRuler(null);
+  leaveMap();
   stopRepeatingMovement();
-  state.carryModifier = false;
-  if (state.shiftKeyHeld) {
+  if (state.carryModifier || state.shiftKeyHeld) {
+    state.carryModifier = false;
     state.shiftKeyHeld = false;
     view.render();
   }

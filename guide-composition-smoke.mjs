@@ -240,7 +240,7 @@ assert.match(workingWindow(), /0:00–0:32/);
   const saved = createGuide("carrytest01");
   const pin = ensurePin(saved, 20, { label: "Here" }).pin;
   const section = createSectionFromTimes(saved, 40, 60, { weighting: 2 }).section;
-  const storage = `binary-youtube-reader:v9:${saved.videoId}`;
+  let storage = `binary-youtube-reader:v9:${saved.videoId}`;
   const read = () => JSON.parse(env.localStorage.getItem(storage));
   env.localStorage.setItem(storage, JSON.stringify(saved));
   byId.get("youtube-url").value = saved.videoId;
@@ -256,9 +256,25 @@ assert.match(workingWindow(), /0:00–0:32/);
     const target = descendants(byId.get(lane)).find(n => n.dataset[attr] === id);
     byId.get(lane).dispatch("click", { target });
   };
+  const forward = byId.get("step-forward");
+  const prediction = byId.get("operator-preview-text");
+  const previewCarry = (pattern, control = forward) => {
+    const before = [env.currentText(), workingWindow(), acquiredName(), read()];
+    control.dispatch("pointerenter");
+    env.dispatchDocument("keydown", { key: "Alt", altKey: true });
+    assert.equal(prediction.hidden, false);
+    assert.match(prediction.textContent, pattern);
+    assert.match(control["aria-description"], pattern);
+    env.dispatchDocument("keyup", { key: "Alt" });
+    assert.doesNotMatch(prediction.textContent, /Carry/);
+    assert.ok(!control["aria-description"]);
+    control.dispatch("pointerleave");
+    assert.deepEqual([env.currentText(), workingWindow(), acquiredName(), read()], before);
+  };
   acquire("pin-lane", "pinGo", pin.id);
   assert.equal(acquiredName(), "Pin “Here”");
   assert.match(byId.get("guide-context").title, /Relax Weights · Complete map/);
+  previewCarry(/Carry Pin “Here” to 0:30/);
   byId.get("timeline").dispatch("click", { target: byId.get("timeline"), clientX: 250, altKey: true });
   assert.equal(getPin(read(), pin.id).t, 30);
   assert.match(workingWindow(), /0:20–0:30/, "Moving the departure Pin cannot erase the passage.");
@@ -276,7 +292,9 @@ assert.match(workingWindow(), /0:00–0:32/);
   assert.equal(env.currentText(), "Current 0:20");
   assert.equal(getPin(read(), pin.id).t, 20);
   acquire("section-lane", "sectionGo", section.id);
+  previewCarry(/Carry Section 0:40–1:00 to 0:45–1:05/);
   tap("d", true);
+  previewCarry(/Carry Section 0:45–1:05 to 0:50–1:10/);
   tap("d", true);
   await env.delay(320);
   const moved = resolveSection(read(), section.id);
@@ -287,6 +305,73 @@ assert.match(workingWindow(), /0:00–0:32/);
   assert.equal(acquiredName(), "Section 0:40–1:00");
   assert.equal(env.currentText(), "Current 0:50");
   assert.equal(resolveSection(read(), section.id).start, 40);
+  tap("f");
+  previewCarry(/Section 0:40–1:00 stays.*Focus/);
+  tap("d", true);
+  await env.delay(300);
+  assert.equal(env.currentText(), "Current 0:55");
+  assert.match(byId.get("status").textContent, /Section 0:40–1:00 stays.*Focus/);
+  assert.equal(resolveSection(read(), section.id).start, 40);
+  tap("z");
+  assert.equal(env.currentText(), "Current 0:50");
+  // Walk to both synthetic edges. A full translation fits exactly. One
+  // Undo returns both the selection's geometry and the point of view.
+  const edges = createGuide("bothedges01");
+  const middle = createSectionFromTimes(edges, 40, 60).section;
+  storage = `binary-youtube-reader:v9:${edges.videoId}`;
+  env.localStorage.setItem(storage, JSON.stringify(edges));
+  byId.get("youtube-url").value = edges.videoId;
+  byId.get("load-video").click();
+  await flush(5);
+  await poll();
+  for (const [key, control, edge, expectedStart, expectedEnd] of [
+    ["a", "step-backward", "Range Start", 0, 20],
+    ["d", "step-forward", "Range End", 80, 100]
+  ]) {
+    acquire("section-lane", "sectionGo", middle.id);
+    const endpoint = key === "a" ? "startPinId" : "endPinId";
+    acquire("pins-list", "pinGo", middle[endpoint]);
+    env.dispatchDocument("keydown", { key: "Shift", shiftKey: true });
+    assert.match(byId.get(control).title, new RegExp(edge + ".*Nudge.*Section"));
+    previewCarry(key === "a" ? /Carry Section 0:40–1:00 to 0:00–0:20/ : /Carry Section 0:40–1:00 to 1:20–1:40/, byId.get(control));
+    env.dispatchDocument("keydown", { key, code: "Key" + key.toUpperCase(), altKey: true, shiftKey: true });
+    env.dispatchDocument("keyup", { key, code: "Key" + key.toUpperCase() });
+    env.dispatchDocument("keyup", { key: "Shift" });
+    const shifted = resolveSection(read(), middle.id);
+    assert.deepEqual([shifted.start, shifted.end], [expectedStart, expectedEnd]);
+    assert.match(byId.get("status").textContent, /Carried Section 0:40–1:00/);
+    tap("z");
+    assert.equal(resolveSection(read(), middle.id).start, 40);
+    assert.equal(env.currentText(), "Current " + (key === "a" ? "0:40" : "1:00"));
+  }
 }
+
+// A synthetic stop has no Pin to acquire. The surviving edit target must
+// remain legible with the Guide closed, even when Current has moved away.
+byId.get("youtube-url").value = "stoptest001";
+byId.get("load-video").click();
+await flush(5);
+await poll();
+byId.get("refine-forward").click();
+byId.get("shift-layer-toggle").click();
+byId.get("retain").click();
+byId.get("shift-layer-toggle").click();
+assert.match(byId.get("step-forward").title, /Range End.*Nudge.*Section 0:00–0:50/);
+byId.get("step-forward").click();
+assert.equal(env.currentText(), "Current 1:40");
+assert.match(byId.get("status").textContent, /Range End.*Nudge.*Section 0:00–0:50/);
+assert.match(byId.get("matrix-hint").textContent, /Nudge.*Section 0:00–0:50/);
+env.dispatchDocument("keydown", { key: ".", code: "Period" });
+env.dispatchDocument("keyup", { key: ".", code: "Period" });
+assert.equal(env.currentText(), "Current 1:40");
+assert.match(acquiredName(), /^Section 0:00\.04–0:50\.04/);
+env.dispatchDocument("keydown", { key: "Escape" });
+byId.get("return-action").click();
+assert.equal(acquiredName(), "Section 0:00–0:50");
+// A subsequent real stop takes acquisition back from the Section.
+byId.get("shift-layer-toggle").click();
+byId.get("step-backward").click();
+assert.equal(env.currentText(), "Current 0:50");
+assert.equal(acquiredName(), "Pin 0:50");
 
 console.log("Guide composition smoke passed: a plain click replaces, Shift extends across Pins and Sections alike, extension is monotonic, the one-shot Shift layer composes and is consumed, and Retain retains a composed span as a parent Section containing its children.");

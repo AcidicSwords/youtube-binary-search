@@ -742,6 +742,13 @@ export function goToGuidePin(session, pinId, options = {}) {
   });
 }
 
+export function extendSpan(activeSpan, extent) {
+  if (!activeSpan || !extent) return null;
+  const start = Math.min(activeSpan.start, extent.start);
+  const end = Math.max(activeSpan.end, extent.end);
+  return end - start > EPSILON ? { start, end } : null;
+}
+
 export function workFromExtent(session, extent, options = {}) {
   const start = Number(extent?.start);
   const end = Number(extent?.end);
@@ -1702,6 +1709,43 @@ export function moveGuideSection(session, sectionId, requestedDelta, options = {
       perform,
       { guideEdit: true }
     );
+}
+
+// Navigation and Carry form one transition. A dry run amends only the
+// proposed Session. Success keeps the navigation checkpoint, and a blocked
+// edit leaves the ordinary move intact. Repeats use the opening projection
+// and origin, even while the Guide changes the distribution of Weight.
+export function carryRetainedThrough(result, originModel, selection, projection) {
+  if (!selection || !result?.changed) return result;
+
+  const { kind, id } = selection;
+  const resolve = kind === "pin" ? getPin : resolveSection;
+  const origin = resolve(originModel.guide, id);
+  const source = resolve(result.session.model.guide, id);
+  if (!origin || !source) return result;
+  const delta = projection.displacement(originModel.neighborhood.C, result.session.model.neighborhood.C);
+  const anchor = kind === "pin" ? origin.t : origin.start;
+  const target = projection.sourceAtOffset(anchor, delta);
+  const move = { amend: true, carry: true, projection };
+  const carried = kind === "pin"
+    ? moveGuidePin(result.session, id, target, move)
+    : moveGuideSection(result.session, id, target - source.start, move);
+  if (!carried.changed) {
+    if (["unchanged-pin", "unchanged-section"].includes(carried.reason)
+      && sameAddress(originModel.neighborhood.C, result.session.model.neighborhood.C)) return result;
+    return { ...result, carry: { kind, source, reason: carried.reason } };
+  }
+  const destination = kind === "pin" ? carried.value.pin : carried.value.section;
+  const actual = kind === "pin" ? destination.t : destination.start;
+  const edge = delta < 0 ? 0 : projection.duration;
+  const clamped = Math.abs(delta) > projection.timelineDistance(anchor, edge)
+    || !sameAddress(actual, target);
+  return {
+    ...result,
+    session: carried.session,
+    guideChanged: true,
+    carry: { kind, source, destination, clamped }
+  };
 }
 
 export function unlinkGuideSectionEndpoint(session, sectionId, role) {

@@ -355,7 +355,7 @@ Each canonical term carries:
 - **Forbidden synonyms** Extend (naked), `guideCompose`, guide-compose-toggle.
 
 ### Carry
-- **Class** operator modifier · **Owner** `app.js` · **Key** `Alt`
+- **Class** operator modifier · **Owner** `app.js`, `session.js` · **Key** `Alt`
 - **Definition** While held, carries the current Timeline Selection through a
   traversal (Step, Refine, Go, Pin traversal), so the acquired Pin or Section
   moves with Current instead of being left behind.

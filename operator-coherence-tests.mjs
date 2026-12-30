@@ -134,6 +134,33 @@ assert.deepEqual(
   "Moving beyond the guard must restore exactly one Step of midpoint headroom."
 );
 
+// Two readings of the same cut. E followed by Q or Shift+Q has the same
+// arrival. The other end, its frame, and the next refinement can differ.
+for (const [weighting, half, quarter, eighth] of [[1, 50, 25, 12.5], [2, 40, 15, 7.5]]) {
+  const guide = createGuide("refinetest1");
+  createSectionFromTimes(guide, 0, 20, { weighting });
+  const initial = createSession({ duration: 100, guide });
+  const first = refine(initial, "forward").session;
+  assert.equal(first.model.neighborhood.C, half);
+  for (const [action, move, opposite] of [
+    ["refineBackward", refine, initial], ["localRefineBackward", localRefine, first]
+  ]) {
+    const result = move(first, "backward");
+    const second = result.session;
+    assert.deepEqual(transitionGeometry(previewTransition(first, action)), transitionGeometry(result));
+    const span = second.model.activeSpan;
+    assert.equal(span.arrival, quarter);
+    assert.equal(span.departure, opposite.model.neighborhood.C);
+    const switched = switchActiveEnd(second).session;
+    assert.deepEqual(switched.model.neighborhood, opposite.model.neighborhood);
+    assert.deepEqual(switchActiveEnd(switched).session.model.neighborhood, second.model.neighborhood);
+    const third = refine(second, "backward").session;
+    assert.equal(third.model.neighborhood.C, eighth);
+    assert.equal(third.model.neighborhood.R, move === refine ? quarter : half);
+    assert.deepEqual(undo(second).session.model, first.model);
+  }
+}
+
 // Plain Refine is retained-anchor refinement. Shift+Refine draws only the
 // Current-to-midpoint traversal; alternating the two remains deterministic.
 let retained = createSession({ duration: 100, current: 50 });

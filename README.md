@@ -155,7 +155,13 @@ Use `Z` after the second Refine to try the other reading. `S` twice returns
 to the same end with its local scale. `F` fills the Timeline with the Active
 Span. `Shift+T` keeps it as a Section.
 
-Now give the first 25 seconds a Weight of `4×`. In Full Video they occupy
+Weight changes where the cut falls. Give just the first 20 seconds a
+Weight of `2×` and start again. Both routes now reach 0:15. The end you
+kept is either 0:00 or 0:40. Try another `Q` on each route. Both reach
+0:07.5, but the second route still needs 0:40 in the Neighborhood.
+The next forward midpoint depends on how much you kept.
+
+Replace that Section with one covering the first 25 seconds at `4×`. In Full Video they occupy
 100 of 175 Timeline units. From 0:00 with the Neighborhood reopened, `E`
 lands at 0:21.875, halfway across that map. At the 25-second boundary, equal
 intervals immediately before and after Current occupy four times as much

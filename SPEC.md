@@ -393,6 +393,8 @@ Shifted Step traverses to the previous or next visible Pin stop or synthetic Ran
 Visible Pins at one Address provide one stop in either direction. The matrix
 shows their count. Arrival chooses no Pin identity. To edit one, choose it in
 the cluster or Guide. An explicit Carry keeps its acquired operand.
+At a synthetic Range stop there is no new Pin. Keep the Timeline Selection
+and name it as the continuing Nudge target alongside the boundary.
 
 Selecting or retaining an Active Span as a Section records the identity
 that owns its two ends. Extending to an already enclosed passage preserves
@@ -556,6 +558,10 @@ extent containing the selected Chapter, Pin, or Section. Composition stores the
 resulting extent, not an object set.
 
 Alt with a spatial navigation operator may Carry the acquired Timeline Pin or Section by the same effective Timeline-space displacement as Current. Structural and source bounds clip or refuse the retained-object movement without changing the underlying navigation law. Carry is optional and creates no second operator family.
+
+Predictions and committed moves apply the same Carry transition to the
+proposed Session. Repeated Steps translate from their opening map and object.
+A refusal preserves the navigation. A successful edit shares its Undo.
 
 ## 7. Panorama
 

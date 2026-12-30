@@ -232,7 +232,9 @@ scrolls the other surface or changes history.
 - Shift-wheel and drag use the same grips. Turn over either end to Nudge
   its Pin or over the middle to Nudge the entire Section. A steady pointer
   keeps its target for one wheel series even when the object moves away.
-  Open a Pin cluster to reach an individual Pin.
+  Hold Shift over the map to see that target and any shared or hidden owners.
+  Open a Pin cluster to reach an individual Pin. Punctuation still acts on
+  Timeline Selection or, with none, Current.
 - Current drag is Step, not Go. It preserves the traversal relation and commits
   only on release.
 - Range handles face outwards below the track. The Current grip sits above
@@ -326,6 +328,9 @@ of the last action. Previewing moves no player and creates no history.
 
 - Refine identifies the end it keeps. Hold Shift over the same button to see
   Local Refine start at Current and reach the same midpoint.
+- Operators names the acquired Nudge target. A bare Range stop keeps it.
+  With Alt held, point at a destination or focus a movement to read where
+  Carry would put it, including a limit or a boundary held by Focus.
 - Reopen moves the two Refine ticks to their proposed positions. Current and
   the Active Span stay put.
 - Switch End names the other endpoint and the scale it would restore.

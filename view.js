@@ -48,7 +48,11 @@ import {
   focusOwnsRangeBoundaries,
   effectiveStepDistance,
   projectPlayback,
+  goTo,
+  extendSpan,
+  workFromExtent,
   refineActiveSpanRelation,
+  carryRetainedThrough,
   previewTransition
 } from "./session.js";
 import { YOUTUBE_STATE } from "./youtube.js";
@@ -198,12 +202,39 @@ export function presentationModel({ ghostGesture: ghost, session }) {
   return ghost?.changed ? ghost.previewSession.model : session.model;
 }
 
-export function createView({ document, getState, getPlayerTime, getProjection: timelineProjection, minRangeSeconds }) {
+function retainedName(kind, object) {
+  const title = object.label?.trim();
+  if (title) return `${kind === "pin" ? "Pin" : "Section"} “${title}”`;
+  return kind === "pin" ? `Pin ${formatTime(object.t)}` : sectionDisplayName(object);
+}
+
+export function carryText({ kind, source, destination, clamped, reason }, completed = false) {
+  const name = retainedName(kind, source);
+  if (!destination) {
+    const why = reason === "focused-boundary" ? "held by Focus" : "at its limit";
+    return `${name} stays · ${why}`;
+  }
+  const to = kind === "pin" ? formatTime(destination.t) : formatRange(destination);
+  return `${completed ? "Carried" : "Carry"} ${name} to ${to}${clamped ? " · at its limit" : ""}`;
+}
+
+export function createView({ document, getState, getPlayerTime, getProjection: timelineProjection, getWheelTarget, minRangeSeconds }) {
   const elements = Object.fromEntries(
     [...document.querySelectorAll("[id]")].map(node => [node.id, node])
   );
 
   let previewTarget = null;
+  let describedTarget;
+  function describeCarry(target, message) {
+    if (describedTarget && (target !== describedTarget || !message)) {
+      describedTarget.removeAttribute("aria-description");
+      describedTarget = null;
+    }
+    if (target && message) {
+      setAttribute(target, "aria-description", message);
+      describedTarget = target;
+    }
+  }
   let reopenTargets = null;
   const shiftedKeys = [...document.querySelectorAll('.navigation-deck [aria-keyshortcuts*="Shift+"] kbd')]
     .map(key => ({ key, letter: key.textContent }));
@@ -251,13 +282,10 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
 
   // The open Guide row can differ from the Pin or Section in hand.
   // Only a Section scopes X. A Pin still owns Carry and Nudge.
-  function timelineSelectionText(section) {
-    const { timelineSelection, guideSelection } = state();
-    const pin = timelineSelection?.kind === "pin" ? getPin(guide(), timelineSelection.id) : null;
-    if (!section && !pin) return guideSelection ? "None" : "";
-    const label = (section || pin).label?.trim();
-    if (label) return `${section ? "Section" : "Pin"} “${label}”`;
-    return section ? sectionDisplayName(section) : `Pin ${formatTime(pin.t)}`;
+  function editTarget(target) {
+    if (!target || target.kind === "current") return "Current";
+    const value = target.kind === "pin" ? getPin(guide(), target.id) : resolveSection(guide(), target.id);
+    return value ? retainedName(target.kind, value) : "Current";
   }
 
   function pinLabel(pin) {
@@ -341,10 +369,12 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     if (isError) showOperatorPreview();
   }
 
-  // The preview is visual only. The control's accessible name carries the
-  // consequence. Never overwrite the last result or announce pointer travel.
-  function showOperatorPreview(message) {
-    message ||= weightDetail;
+  // One reserved line, from the most specific consequence to the local
+  // reading. Never overwrite the last result or announce pointer travel.
+  let actionDetail = "";
+  let mapDetail = "";
+  function showOperatorPreview() {
+    const message = mapDetail || actionDetail || weightDetail;
     const visible = Boolean(message) && !elements.status.classList.contains("error");
     setProperty(elements.status, "hidden", visible);
     setProperty(elements["operator-preview-text"], "hidden", !visible);
@@ -579,6 +609,53 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
   }
 
   const ownersOf = pin => guideIndex().owners.get(pin.id) || [];
+
+  function sharedEnds(target) {
+    if (!target || target.kind === "current") return "";
+    const section = target.kind === "section" && resolveSection(guide(), target.id);
+    const affected = section
+      ? [...new Set([...ownersOf(section.startPin), ...ownersOf(section.endPin)])]
+      : ownersOf(target);
+    if (affected.length < 2) return "";
+    const hidden = affected.filter(owner => !sectionIsVisible(guide(), owner)).length;
+    return ` · ${affected.length} Sections${hidden ? ` (${hidden} hidden)` : ""}`;
+  }
+
+  function mapAction(projectedModel) {
+    const { shiftKeyHeld, carryModifier, timelineSelection, shiftLayers, directFrame,
+      stepGestureActive, ghostGesture, videoLoaded, session } = state();
+    if (!videoLoaded || directFrame || stepGestureActive || ghostGesture || state().currentDrag || state().guideDrag) return "";
+    const target = shiftKeyHeld ? getWheelTarget() : undefined;
+    if (target !== undefined && !carryModifier) {
+      return target ? `Shift + wheel · Nudge ${editTarget(target)}${sharedEnds(target)}`
+        : "Open the cluster to Nudge one Pin.";
+    }
+    if (!carryModifier || !timelineSelection) return "";
+
+    // A bare pixel, a Guide row and a Timeline mark use the same destinations
+    // as activation. A Guide extension uses the whole resulting passage.
+    const { pinGo, sectionGo } = rulerX === null && previewTarget?.dataset || {};
+    const pin = pinGo && getPin(guide(), pinGo);
+    const section = sectionGo && resolveSection(guide(), sectionGo);
+    const source = rulerX !== null && !shiftKeyHeld ? timeFromPointer(rulerX) : null;
+    if (!pin && !section && !contains(range(), source)) return "";
+    const origin = projectedModel || observeTransport().projectedModel;
+    const projection = timelineProjection();
+    const base = { ...session, model: origin };
+    const composing = (shiftKeyHeld || shiftLayers.guide) && elements["guide-panel"].contains(previewTarget);
+    const extended = composing && extendSpan(origin.activeSpan, pin ? { start: pin.t, end: pin.t } : section);
+    const move = extended || section
+      ? workFromExtent(base, extended || section, { projection, sectionId: extended ? null : section.id })
+      : goTo(base, pin ? pin.t : source, { projection, amend: true });
+    if (!move.changed) return "";
+    const { carry } = carryRetainedThrough(move, origin, timelineSelection, projection);
+    return carry ? `${extended ? "Extend Span" : "Go"} to ${formatTime(move.destination)} · ${carryText(carry)}${sharedEnds(timelineSelection)}` : "";
+  }
+
+  function readMapAction(projectedModel) {
+    mapDetail = mapAction(projectedModel);
+    showOperatorPreview();
+  }
 
   function sectionColor(sectionId) {
     const hue = sectionHues.get(sectionId);
@@ -2203,6 +2280,9 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     // targets and Cursor do.
     const performingStepGesture = currentState.stepGestureActive === true;
     const armedPreviewAction = performingStepGesture ? null : resolvedPreviewAction;
+    const carrying = currentState.carryModifier && currentState.timelineSelection;
+    const continuing = currentState.pendingStep?.carryRetained === Boolean(carrying)
+      ? currentState.pendingStep : null;
     const previewResult = dragAction
       ? previewTransition(currentState.session, dragAction, {
           address: activeCurrentDrag.candidate,
@@ -2213,9 +2293,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
             seconds: effectiveReach[previewDirection],
             address: sideAddress,
             destination: previewPin?.t,
-            pendingStep: currentState.pendingStep?.carryRetained === Boolean(
-              currentState.timelineSelection && currentState.carryModifier
-            ) ? currentState.pendingStep : null,
+            pendingStep: continuing,
             projection
           })
         : null;
@@ -2334,7 +2412,8 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       ? sectionDisplayName(weightRelaxationTarget)
       : "Complete map";
     // The Guide occupies the same rail as the X control.
-    const operand = timelineSelectionText(weightRelaxationTarget);
+    const targetName = currentState.timelineSelection && editTarget(currentState.timelineSelection);
+    const operand = targetName || (currentState.guideSelection ? "None" : "");
     setText("guide-context-label", operand ? "Timeline Selection" : "Structure and Chapters");
     setText("guide-timeline-selection", operand);
     setProperty(elements["guide-context"], "title", operand
@@ -2353,9 +2432,11 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     }
     setAttribute(elements["shift-layer-toggle"], "aria-pressed", shiftLayer);
     setText("shift-layer-state", shiftLayer ? "On" : "Off");
-    setText("matrix-hint", currentState.shiftLayers?.matrix
-      ? "Buttons only. Hold Shift for keys."
-      : "Hover or focus to preview an operator.");
+    const hint = currentState.shiftLayers?.matrix ? "Buttons only. Hold Shift for keys."
+      : targetName ? `${currentState.carryModifier ? "Carry" : "Nudge"} · ${targetName}`
+      : "Hover or focus to preview an operator.";
+    setText("matrix-hint", hint);
+    setProperty(elements["matrix-hint"], "title", hint);
     for (const { key, letter } of shiftedKeys) {
       setProperty(key, "textContent", shiftLayer ? `⇧${letter}` : letter);
     }
@@ -2578,7 +2659,10 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       const stepMeta = !loaded ? "—" : limited ? `≤ ${formatDuration(EPSILON)}` : destination == null ? boundary
         : `to ${formatTime(destination)}\n${shiftLayer
           ? pinLabel(pin) : formatDuration(Math.abs(destination - actionCurrent))}`;
-      setActionMeta(stepId, `${stepId}-meta`, stepLabel, stepMeta, limited ? STEP_LIMIT_MESSAGE : stepMeta);
+      const stepDetail = limited ? STEP_LIMIT_MESSAGE
+        : pin?.stopKind === "range-boundary" && targetName && !currentState.carryModifier
+          ? `${stepMeta} · Nudge still targets ${targetName}` : stepMeta;
+      setActionMeta(stepId, `${stepId}-meta`, stepLabel, stepMeta, stepDetail);
     }
     const rangeDuration = formatDuration(activeRange.end - activeRange.start);
     const reopenMeta = !loaded ? "—" : actionModel?.reopen ? `Full Range\n${rangeDuration}` : "Already open";
@@ -2611,8 +2695,20 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
         : selectedSection ? sectionScope(selectedSection)
         : currentSpan ? `Active Span ${formatRange(currentSpan)}` : focusMeta);
 
-    showOperatorPreview(loaded && armedPreviewAction && !previewSide && !dragAction
-      && !currentState.directFrame && !ghostCandidateActive && previewTarget.title);
+    const predicting = loaded && !currentState.directFrame && !ghostCandidateActive;
+    let consequence = "";
+    if (predicting && carrying && previewResult?.changed && (dragAction
+      || !["release", "reopen"].includes(armedPreviewAction))) {
+      const sequence = armedPreviewAction?.startsWith("step") && !dragAction && continuing;
+      const { carry } = carryRetainedThrough(previewResult,
+        sequence?.originModel || projectedModel, sequence?.carrySelection || carrying, projection);
+      if (carry) consequence = carryText(carry) + sharedEnds(carrying);
+    }
+    describeCarry(dragAction ? null : previewTarget, consequence);
+    const action = predicting && armedPreviewAction && !dragAction && (!previewSide || consequence)
+      ? previewTarget.title : "";
+    actionDetail = consequence && action ? `${action} · ${consequence}` : action || consequence;
+    readMapAction(projectedModel);
     if (!loaded || !currentNeighborhood) {
       for (const id of [
         "range-start-handle", "range-end-handle", "neighborhood-backward-bound",
@@ -2720,6 +2816,8 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     formatRange,
     setStatus,
     timeFromPointer,
+    editTarget,
+    readMapAction,
     readRuler,
     render,
     renderGuide,
@@ -2738,11 +2836,16 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       const action = previewTarget?.dataset?.previewAction || target?.dataset?.previewAction;
       previewTarget = target;
       if (action) render();
-      else renderRetainedPreview();
+      else {
+        renderRetainedPreview();
+        if (state().carryModifier) readMapAction();
+      }
     },
     clearPreview() {
       if (!previewTarget) return;
       previewTarget = null;
+      describeCarry(null);
+      actionDetail = mapDetail = "";
       showOperatorPreview();
       if (reopenTargets) render();
       elements["action-preview-fill"].hidden = true;

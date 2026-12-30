@@ -1770,6 +1770,11 @@ kbd {
   max-width: 20ch;
   font-size: .7rem;
   line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .shift-layer-toggle {
