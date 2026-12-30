@@ -2409,6 +2409,9 @@ function retainSectionFromSource(event = null, options = {}) {
     : kind === "selected-pins" ? selectedPinExtent(guide(), state.selectedPinIds) : null;
   if (kind === "active-span" || (kind === "selected-pins" && captured)) settleBeforeAction();
   const extent = kind === "active-span" ? currentSpan() : captured;
+  if (!extent && kind === "panorama-span") {
+    return setStatus("No Section saved. Retain when both Window times are visible.", true);
+  }
   if (!extent) return setStatus("Establish the selected Extent before saving a Section.", true);
   const result = kind === "active-span"
     ? retainSessionActiveSpanAsSection(state.session, label, state.timelineSelection)

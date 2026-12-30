@@ -1936,17 +1936,19 @@ export function createPanoramaController({
     ].filter(Boolean).join(" · "));
     const span = panoramaState?.span;
     const extent = preview ? { start: preview.tail, end: preview.lead } : span?.available ? span : null;
+    const missingWindow = !extent && shown && moving && frozen && !runtime.suspended && visibleRoles.length === 2;
     const retain = elements["retain-panorama-window"];
     if (retain) {
       const canRetain = shown && !preview && span?.available && span.frozen;
       const label = canRetain ? "Retain Section · Panorama Window"
-        : preview ? "Frame span" : extent ? "Panorama Window" : "Center";
+        : preview ? "Frame span" : extent || missingWindow ? "Panorama Window" : "Center";
       setProperty(retain, "disabled", !canRetain);
       setAttribute(retain, "aria-label", label);
       setProperty(retain, "title", canRetain ? label : "");
     }
     setText(elements["panorama-span-label"], extent
       ? `${clock(extent.start)}–${clock(extent.end)}`
+      : missingWindow ? "Window unavailable"
       : `Center ${loaded ? clock(stepCenter(snapshot)) : "—"}`);
   }
 

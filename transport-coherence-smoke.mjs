@@ -853,6 +853,21 @@ for (const role of ["lead", "tail", "window", "guide"]) {
   const before = media();
   const span = () => [byId.get("active-span-fill").style.width, byId.get("active-span-fill").dataset.live];
   const liveSpan = span();
+  if (role === "window" || role === "guide") {
+    // The last painted pair was valid, but Lead has slipped behind Center
+    // between ticks. Refuse the capture without moving or saving anything.
+    lead.currentTime = 50.98;
+    if (role === "window") readout.click();
+    else {
+      byId.get("section-source").value = "panorama-span";
+      byId.get("section-retain-form").dispatch("submit");
+    }
+    assert.match(byId.get("status").textContent, /No Section saved.*Window/);
+    assert.equal(historyDepth(), 0);
+    assert.deepEqual(media(), before);
+    assert.deepEqual(span(), liveSpan);
+    lead.currentTime = 51.25;
+  }
   let first = true;
   center.getCurrentTime = () => {
     if (!first) return 51.23;

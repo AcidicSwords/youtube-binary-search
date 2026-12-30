@@ -33,7 +33,8 @@ reader behind it is inert until Guide closes. Narrowing the window hides
 the default side rail without covering the reader. An explicit choice to open
 or close Guide survives resizing, as does an edit in progress. Operators
 remain in the reading flow.
-In a tall compact window the map and controls scroll together below the video.
+On compact screens with enough height or room for three pictures side by
+side, the map and controls scroll together below the video.
 The central Play target stays on the picture. A swipe starting on a repeating
 control scrolls without acting. A touch acts once on release or begins repeating
 after a stationary hold. Mouse and keyboard presses act immediately.
@@ -185,7 +186,9 @@ Each layer also has a cue independent of colour.
 - Cursor follows physical observation, including Ripple.
 - Ripple adds no Address, Context Window or prospect marker.
 - Panorama Window joins the two observed Addresses. Its edges open during
-  the Cycle and close into a striped band on Freeze.
+  the Cycle and close into a striped band on Freeze. If either visible
+  side loses its destination on Freeze, the pair reads **Window unavailable**
+  until both return. A failed Retain leaves the Guide untouched.
 - Pins and Section wires show the retained topology.
 - Previews of operators and direct manipulation are transient.
 
