@@ -504,23 +504,25 @@
               </section>
 
               <section id="guide-chapters-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-chapters" hidden>
-                <details class="guide-create-disclosure">
+                <p id="chapter-empty" class="empty-state">Load a video, then paste its description.</p>
+                <details id="chapter-entry" class="guide-create-disclosure" hidden>
                   <summary><span>Offer chapters</span></summary>
                   <form id="chapter-capture" class="guide-create-form chapter-create-form">
                     <label for="chapter-source">Paste a video description
-                      <textarea id="chapter-source" rows="4" placeholder="0:00 Intro&#10;1:23 The setup&#10;…" disabled></textarea>
+                      <textarea id="chapter-source" rows="4" aria-describedby="chapter-error" placeholder="0:00 Intro&#10;1:23 The setup&#10;…" disabled></textarea>
                     </label>
-                    <p class="setting-note">Chapters a creator wrote are a partition someone who understood the video already drew. They are offered here, never placed: nothing enters the Guide, the map, or traversal until you retain it.</p>
+                    <p id="chapter-error" class="setting-note" role="alert" hidden></p>
+                    <p class="setting-note">Choose a Chapter to set the Active Span. Use Extend Span to include another. Only retained Pins and Sections are saved.</p>
                     <div class="compact-actions chapter-actions">
                       <button id="chapter-parse" class="primary" type="submit" disabled>Offer</button>
                       <button id="chapter-clear" type="button" disabled>Clear</button>
                     </div>
                   </form>
                 </details>
-                <div class="compact-actions chapter-lane-actions">
-                  <button id="chapter-lane-toggle" type="button" class="guide-action" aria-pressed="false" disabled>Show on timeline</button>
+                <div id="chapter-lane-actions" class="compact-actions chapter-lane-actions" hidden>
+                  <button id="chapter-lane-toggle" title="Show or hide Chapter marks without changing the Guide" type="button" class="guide-action" aria-pressed="false" disabled>Show on timeline</button>
                 </div>
-                <div id="chapters-list" class="guide-list"><p class="empty-state">No Chapters offered. Paste a description to navigate its chapters.</p></div>
+                <div id="chapters-list" class="guide-list"></div>
               </section>
 
             </div>

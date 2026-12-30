@@ -479,11 +479,19 @@ Passing through or releasing early performs ordinary movement.
 ### Chapters
 
 Chapters are chapter Addresses offered from pasted text, not retained structure.
-They have no persistence, Weight, topology, or traversal identity. A Chapter click
-navigates or establishes its derived extent; Shift/Extend Span composes it like any
-other extent. `Retain` creates an ordinary Pin or Section carrying the offered
-title. `Show on timeline` adds inert marks only: they cannot be clicked, dragged,
-or clustered.
+After a video loads, **Offer chapters** opens for a timestamped description.
+A successful offer folds the form away. An invalid replacement leaves the
+previous list and its marks in place. **Clear** withdraws them.
+
+The Chapter at Cursor, or Current at rest, has a blue edge. The list keeps its
+scroll position as playback crosses a cut. Hover or keyboard focus previews
+the visible portion of a Chapter using the same Timeline marks as Sections
+and Pins. **Show on timeline** draws the list without adding controls.
+
+A Chapter click establishes its Active Span or goes to its single Address.
+Shift or **Extend Span** composes it like any other extent. **Retain** keeps
+the title and opens the resulting Section or Pin in Guide. Keyboard focus
+follows that row. Only retained objects participate in Weight and traversal.
 
 ### Exact Address controls
 

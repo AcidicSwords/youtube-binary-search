@@ -1,6 +1,6 @@
 // DOM projection layer. It derives presentation from state and does not own semantic transactions.
 import { setProperty, setAttribute } from "./dom.js";
-import { chapterTitle } from "./chapters.js";
+import { chapterTitle, chapterSpans, chapterAtTime } from "./chapters.js";
 import { formatTime, formatClock, formatRange, sectionDisplayName } from "./format.js";
 // Re-exported so the presentation layer stays the single import site for text
 // formatting, while the kernel takes them from the shared module directly.
@@ -174,7 +174,7 @@ export function projectChapterExtent(chapter, projection) {
   if (!Number.isFinite(sourceStart) || !Number.isFinite(sourceEnd)) return null;
   const start = Math.max(projection.viewExtent.start, Math.min(sourceStart, sourceEnd));
   const end = Math.min(projection.viewExtent.end, Math.max(sourceStart, sourceEnd));
-  if (end < start) return null;
+  if (end < start || (end === start && sourceEnd !== sourceStart)) return null;
   return {
     start: projection.sourceToTimeline(start),
     end: projection.sourceToTimeline(end),
@@ -622,6 +622,12 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     return ` · ${affected.length} Sections${hidden ? ` (${hidden} hidden)` : ""}`;
   }
 
+  // A Chapter and its Retain action agree about whether it supplies an
+  // interval or a single Address. Both previews use that same distinction.
+  function chapterPreview(data) {
+    return data?.chapterGo === undefined ? null : state().chapters[data.chapterGo];
+  }
+
   function mapAction(projectedModel) {
     const { shiftKeyHeld, carryModifier, timelineSelection, shiftLayers, directFrame,
       stepGestureActive, ghostGesture, videoLoaded, session } = state();
@@ -635,19 +641,24 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
 
     // A bare pixel, a Guide row and a Timeline mark use the same destinations
     // as activation. A Guide extension uses the whole resulting passage.
-    const { pinGo, sectionGo } = rulerX === null && previewTarget?.dataset || {};
+    const data = rulerX === null && previewTarget?.dataset;
+    const { pinGo, sectionGo } = data || {};
+    const chapter = chapterPreview(data);
     const pin = pinGo && getPin(guide(), pinGo);
     const section = sectionGo && resolveSection(guide(), sectionGo);
+    const extent = section || (chapter && chapterSpans(chapter) ? chapter : null);
+    const address = pin?.t ?? chapter?.time;
     const source = rulerX !== null && !shiftKeyHeld ? timeFromPointer(rulerX) : null;
-    if (!pin && !section && !contains(range(), source)) return "";
+    if (!extent && address === undefined && !contains(range(), source)) return "";
     const origin = projectedModel || observeTransport().projectedModel;
     const projection = timelineProjection();
     const base = { ...session, model: origin };
     const composing = (shiftKeyHeld || shiftLayers.guide) && elements["guide-panel"].contains(previewTarget);
-    const extended = composing && extendSpan(origin.activeSpan, pin ? { start: pin.t, end: pin.t } : section);
-    const move = extended || section
-      ? workFromExtent(base, extended || section, { projection, sectionId: extended ? null : section.id })
-      : goTo(base, pin ? pin.t : source, { projection, amend: true });
+    const extended = composing && extendSpan(origin.activeSpan,
+      section || chapter || { start: address, end: address });
+    const move = extended || extent
+      ? workFromExtent(base, extended || extent, { projection, sectionId: extended ? null : section?.id })
+      : goTo(base, address ?? source, { projection, amend: true });
     if (!move.changed) return "";
     const { carry } = carryRetainedThrough(move, origin, timelineSelection, projection);
     return carry ? `${extended ? "Extend Span" : "Go"} to ${formatTime(move.destination)} · ${carryText(carry)}${sharedEnds(timelineSelection)}` : "";
@@ -1035,7 +1046,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     const pinTop = 17;
     const trackTop = 44;
     const rulerTop = trackTop + 58;
-    const chapterBand = elements["chapter-lane"]?.children.length ? 15 : 0;
+    const chapterBand = elements["chapter-lane"]?.children.length ? 20 : 0;
     const sectionTop = rulerTop + 42 + chapterBand;
     const timelineHeight = sectionTop + sectionBandHeight + 4;
     setStyleProperty(elements.timeline, "--track-top", `${trackTop}px`);
@@ -1458,11 +1469,14 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     }
     if (editor && (openEditor || moving)) updateEditorAddresses(editor);
     rows.projection = projection;
-    if (rows.chapters !== chapters || rows.shown !== chaptersShownOnTimeline) {
-      renderChapters();
-      rows.chapters = chapters;
-      rows.shown = chaptersShownOnTimeline;
-    }
+    // Only a new offer or source replaces Chapter buttons. Drawing the lane
+    // and editing retained objects must preserve focus and scroll position.
+    setProperty(elements["chapter-empty"], "hidden", videoLoaded);
+    setProperty(elements["chapter-entry"], "hidden", !videoLoaded);
+    const toggle = elements["chapter-lane-toggle"];
+    setAttribute(toggle, "aria-pressed", chaptersShownOnTimeline);
+    setText("chapter-lane-toggle", chaptersShownOnTimeline ? "Hide on timeline" : "Show on timeline");
+    if (offeredChapters !== chapters) renderChapters(chapters);
     const composing = state().shiftLayers?.guide === true;
     setAttribute(elements["extend-span-toggle"], "aria-pressed", composing);
     elements["extend-span-toggle"].classList.toggle("active", composing);
@@ -1909,30 +1923,30 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
     return containers;
   }
 
-  // Chapters are offered, never placed. They render as candidates: the creator's
-  // own title and extent, one action that turns a candidate into structure, and
-  // nothing that edits anything — because there is nothing yet to edit.
-  function renderChapters() {
-    const chapters = state().chapters || [];
+  let offeredChapters;
+  let currentChapter;
+  const chapterButtons = [];
+
+  // Follow the same observed Address as Center. Crossing a cut never scrolls
+  // the list, moves the keyboard or acquires a Timeline Selection.
+  function markChapter(time) {
+    if (!chapterButtons.length) return;
+    if (currentChapter && time >= currentChapter.start && time < currentChapter.end) return;
+    const chapter = chapterAtTime(offeredChapters, time);
+    if (chapter === currentChapter) return;
+    if (currentChapter) chapterButtons[currentChapter.index].removeAttribute("aria-current");
+    if (chapter) chapterButtons[chapter.index].setAttribute("aria-current", "time");
+    currentChapter = chapter;
+  }
+
+  function renderChapters(chapters) {
+    offeredChapters = chapters;
+    currentChapter = null;
+    chapterButtons.length = 0;
     elements["chapters-list-count"].textContent = String(chapters.length);
-    const laneToggle = elements["chapter-lane-toggle"];
-    const showing = Boolean(state().chaptersShownOnTimeline);
-    laneToggle.disabled = !chapters.length;
-    laneToggle.setAttribute("aria-pressed", showing ? "true" : "false");
-    laneToggle.textContent = showing ? "Hide on timeline" : "Show on timeline";
-    laneToggle.title = showing
-      ? "Stop drawing the offered Chapters on the map"
-      : "Draw every offered Chapter on the map as a mark you can read but not act on";
+    elements["chapter-lane-actions"].hidden = !chapters.length;
+    elements["chapter-lane-toggle"].disabled = !chapters.length;
     elements["chapters-list"].replaceChildren();
-    if (!chapters.length) {
-      const empty = document.createElement("p");
-      empty.className = "empty-state";
-      empty.textContent = state().videoLoaded
-        ? "No Chapters offered. Paste a description to navigate its chapters."
-        : "Load a video, then paste its description.";
-      elements["chapters-list"].appendChild(empty);
-      return;
-    }
     for (const chapter of chapters) {
       const item = document.createElement("article");
       item.className = "guide-item chapter-item";
@@ -1940,12 +1954,13 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       main.type = "button";
       main.className = "guide-item-main";
       main.dataset.chapterGo = String(chapter.index);
+      chapterButtons.push(main);
       const title = document.createElement("span");
       title.className = "guide-item-title";
       title.textContent = chapterTitle(chapter) || "Chapter";
       const meta = document.createElement("span");
       meta.className = "guide-item-time";
-      const spans = chapter.end > chapter.start + EPSILON;
+      const spans = chapterSpans(chapter);
       meta.textContent = spans
         ? `${formatRange(chapter)} · ${formatDuration(chapter.end - chapter.start)}`
         : formatTime(chapter.time);
@@ -1963,6 +1978,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       retain.title = spans
         ? "Save this Chapter's extent as a Section, keeping the creator's title"
         : "Save this Chapter's Address as a Pin, keeping the creator's title";
+      retain.setAttribute("aria-label", `${retain.textContent} · ${chapterTitle(chapter) || formatTime(chapter.time)}`);
       actions.append(retain);
       const header = document.createElement("div");
       header.className = "guide-item-header";
@@ -2028,10 +2044,13 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
       || data?.sectionPreviewId || data?.sectionGo || data?.revealSection;
     const section = sectionId && resolveSection(guide(), sectionId);
     const pin = pinId && getPin(guide(), pinId);
-    setProperty(fill, "hidden", !section || !timelineProjection().overlapsView(section));
-    if (!fill.hidden) setSegment(fill, section.start, section.end);
-    setProperty(marker, "hidden", !pin || !timelineProjection().withinView(pin.t));
-    if (!marker.hidden) setMarkerPosition(marker, pin.t);
+    const chapter = chapterPreview(data);
+    const extent = section || (chapter && chapterSpans(chapter) ? chapter : null);
+    const address = chapter && !extent ? chapter.time : pin?.t;
+    setProperty(fill, "hidden", !extent || !timelineProjection().overlapsView(extent));
+    if (!fill.hidden) setSegment(fill, extent.start, extent.end);
+    setProperty(marker, "hidden", !Number.isFinite(address) || !timelineProjection().withinView(address));
+    if (!marker.hidden) setMarkerPosition(marker, address);
 
     const row = section ? rows?.sections.find(entry => entry.section.id === sectionId)?.item
       : pin ? rows?.pins.find(entry => entry.pin.id === pinId)?.item : null;
@@ -2129,6 +2148,7 @@ export function createView({ document, getState, getPlayerTime, getProjection: t
   function drawTransport(observation, targets) {
     const { cursor, showCursor, livePlayback, projectedModel } = observation;
     setText("cursor-time", showCursor ? formatClock(cursor) : "—");
+    markChapter(cursor);
     const projectedNeighborhood = canonicalNeighborhoodDirections(
       projectedModel?.neighborhood
     );

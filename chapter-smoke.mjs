@@ -140,6 +140,21 @@ byId.get("chapter-lane-toggle").click();
 await flush();
 assert.equal(byId.get("chapter-lane-toggle")["aria-pressed"], "true");
 assert.equal(chapterMarks().length, 3, "Show draws every offered Chapter at once.");
+
+// A rejected replacement must leave the working offer, its drawing and history intact.
+byId.get("chapter-source").value = "5:00 Beyond this video";
+byId.get("chapter-capture").dispatch("submit");
+assert.equal(byId.get("chapter-source")["aria-invalid"], "true");
+assert.equal(byId.get("chapter-error").hidden, false);
+assert.equal(chapterRows().length, 3);
+assert.equal(chapterMarks().length, 3);
+assert.equal(byId.get("chapter-lane-toggle").disabled, false);
+byId.get("chapter-source").value = description;
+byId.get("chapter-source").dispatch("input");
+assert.equal(byId.get("chapter-error").hidden, true);
+assert.equal(byId.get("chapter-error").textContent, "");
+assert.equal(byId.get("chapter-source")["aria-invalid"], undefined);
+byId.get("chapter-source").blur();
 for (const mark of chapterMarks()) {
   assert.ok(Number.parseFloat(mark.style.width) > 0,
     "Every offered chapter is drawn as its complete extent, not reduced to a tick.");

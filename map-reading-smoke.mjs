@@ -135,8 +135,43 @@ try {
   await owner(local.id).click();
   assert.deepEqual(await bearings(), focused);
   assert.equal(await page.locator('[data-section-weighting="' + local.id + '"]').isVisible(), true);
-  await key("o");
+  // Read Chapters through the same Focus and Weighting as the map. A
+  // pointing gesture must never acquire the new object or move a player.
+  const chapter = i => page.locator('[data-chapter-go="' + i + '"]');
+  await get("guide-tab-chapters").click();
+  assert.ok(await get("chapter-empty").isHidden());
+  await get("chapter-source").fill("0:00 Opening\n0:10 Passage\n0:20 Result\n1:40 End");
+  await get("chapter-parse").focus();
+  await key("Enter");
+  assert.ok(await chapter(0).evaluate(e => e === document.activeElement));
+  assert.ok(await get("chapter-source").isHidden());
+  assert.equal(await chapter(1).getAttribute("aria-current"), "time");
+  await key("Shift+Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "chapter-lane-toggle");
+  await key("Enter");
+  assert.equal(await page.locator(".timeline-chapter").count(), 1, "Adjacent Chapters only touch Focus.");
+  await key("Tab");
+  await key("Tab");
+  await key("Tab");
+  assert.ok(await chapter(1).evaluate(e => e === document.activeElement));
+  const fill = get("section-preview-fill");
+  assert.deepEqual(await pos(fill), ["0%", "100%"]);
+  await chapter(2).hover();
+  assert.ok(await fill.isHidden());
+  await page.mouse.move(0, 0);
+  assert.ok(await fill.isVisible(), "Leaving the pointer restores the keyboard preview.");
+  assert.deepEqual(await bearings(), focused);
   await key("f");
+  await chapter(2).hover();
+  assert.ok(await fill.isVisible());
+  assert.ok(Math.abs(parseFloat((await pos(fill))[0]) / 100 - map.sourceToFraction(20)) < 1e-6);
+  await page.keyboard.down("Alt");
+  assert.match(await preview.innerText(), /Go to .*Carry Section/);
+  await page.keyboard.up("Alt");
+  await chapter(3).hover();
+  assert.ok(await get("pin-preview-marker").isVisible());
+  assert.ok(await fill.isHidden());
+  await key("o");
 
   const tied = createGuide("mapcheck002");
   const left = section(tied, 10, 20, "Before");
@@ -242,6 +277,26 @@ try {
   assert.deepEqual(await saved(3), afterLink);
   await key("z");
   assert.deepEqual(await saved(4), JSON.parse(beforeLink[7]));
+  // Compact Guide keeps the video in sight. Keyboard Retain takes focus
+  // to the saved row even if it already existed.
+  await key("i");
+  await get("guide-tab-chapters").click();
+  assert.equal(await get("chapter-source").inputValue(), "");
+  assert.ok(await get("chapter-source").isVisible());
+  await page.mouse.move(5, 40);
+  const backdrop = await get("guide-scrim").evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.match(backdrop, /rgba\(.+, 0\./);
+  await get("chapter-source").fill("0:00 One\n0:40 Two");
+  await get("chapter-parse").click();
+  for (let i = 0; i < 2; i++) {
+    await get("guide-tab-chapters").click();
+    await page.locator('[data-chapter-retain="1"]').focus();
+    await key("Enter");
+    const row = page.locator("#sections-list .retained-selected [data-section-go]");
+    assert.ok(await row.evaluate(e => e === document.activeElement));
+    assert.match(await row.innerText(), /Two/);
+    assert.equal(await get("header-section-count").textContent(), "3");
+  }
   assert.deepEqual(failures, []);
   console.log("Map reading passed. Local factors, sign, shared Pins, tied stops, rail choice and compact marks agree.");
 } finally {

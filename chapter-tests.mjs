@@ -8,7 +8,7 @@ import { formatTime, parseAddress } from "./format.js";
 import {
   parseTimestamp,
   parseChapters,
-  chapterTitle
+  chapterTitle, chapterAtTime
 } from "./chapters.js";
 
 // --- Addresses ----------------------------------------------------------------
@@ -101,6 +101,17 @@ import {
   // Without a known duration the final Chapter is a point rather than a guess.
   const unbounded = parseChapters("0:00 A\n1:00 B");
   assert.deepEqual(unbounded.at(-1), { index: 1, time: 60, label: "B", start: 60, end: 60 });
+}
+
+// A cut belongs to exactly one Chapter, including an explicit end point.
+{
+  const list = parseChapters("0:05 First\n0:30 Next", { duration: 60 });
+  assert.equal(chapterAtTime(list, 4.999), null);
+  assert.equal(chapterAtTime(list, 29.999), list[0]);
+  assert.equal(chapterAtTime(list, 30), list[1]);
+  assert.equal(chapterAtTime(list, 60), list[1]);
+  const point = parseChapters("0:00 First\n1:00 End", { duration: 60 });
+  assert.equal(chapterAtTime(point, 60), point[1]);
 }
 
 // --- Nothing to offer is not an error ------------------------------------------

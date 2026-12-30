@@ -1,6 +1,6 @@
 # Video Cartography — Release Validation
 
-This document states the final proofs for version 9.4.0. A green test that
+This document states the final proofs for version 9.4.1. A green test that
 preserves obsolete behavior is a defect; authority flows from `CLOCKWORK.md`,
 `LEXICON.md`, and the operator grammar into implementation and tests.
 
@@ -273,6 +273,11 @@ Proof basis: `traversal-trace-tests.mjs`,
   cluster changed position, its menu must still focus the one just chosen.
 - With keyboard focus on a short Section, restore a Weight that moves that
   wire to a deeper lane. Its grip stays visible inside the scrolling band.
+- Offer Chapters, focus a Chapter row and hover a second row. Check
+  the preview against the weighted map and confirm that leaving the second
+  restores the first. Replace the offer with invalid text and verify the
+  original list and marks survive. Retain a Chapter twice from the keyboard
+  and confirm the same saved row receives focus.
 - Dense Guide structure remains locally scrollable and does not push Panorama,
   Operators, or Timeline off the application surface.
 - Reduced motion preserves meaning without requiring animation.
