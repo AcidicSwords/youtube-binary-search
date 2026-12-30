@@ -61,7 +61,7 @@ try {
   assert.ok(await page.locator("#status").isVisible(), "Ripple replaces the Shift-wheel preview.");
   assert.ok((await page.textContent("#status")).includes(`observing ${formatTime(addressed)}.`));
   await page.keyboard.up("Shift");
-  await settle(180);
+  await page.waitForFunction(() => !document.getElementById("cursor-marker").hidden);
 
   const duringRipple = await timelineReport();
   assert.equal(duringRipple.currentText, beforeRipple.currentText,
@@ -82,7 +82,9 @@ try {
   // Complete the shared Context window so its Start and End Addresses become
   // future entries in the same stream Ghost already reads.
   await mediaClockTo(page, 81);
-  await settle(360);
+  // The simulated clock has jumped. Wait for the reader's next observation,
+  // which can land later than a fixed sleep on a busy renderer.
+  await page.waitForFunction(() => document.getElementById("cursor-marker").hidden);
   const completionStatus = await page.textContent("#status");
   const completedEndpoints = completionStatus.match(
     /Ripple completed\. Future endpoints are ([0-9:.]+) and ([0-9:.]+)\./
@@ -98,7 +100,7 @@ try {
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.down("g");
   await page.mouse.wheel(0, -120);
-  await settle(220);
+  await page.waitForFunction(() => document.getElementById("active-span-fill").dataset.medium === "ghost");
   const ghostFuture = await page.evaluate(() => ({
     medium: document.getElementById("active-span-fill").dataset.medium,
     current: document.getElementById("pin-current-position").textContent,
