@@ -1,6 +1,6 @@
 # Video Cartography — Canonical Implementation
 
-This document describes the release behavior implemented by version 9.3.0. It
+This document describes the release behavior implemented by version 9.4.0. It
 is a module and ownership map, not a history of earlier designs.
 
 ## Ownership

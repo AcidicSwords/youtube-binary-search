@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-This document specifies Video Cartography package release **9.3.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
+This document specifies Video Cartography package release **9.4.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
 
 The objective is a stable video-comprehension instrument, not an editing suite or framework. Completion preserves these laws:
 

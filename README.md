@@ -32,6 +32,19 @@ Plain `Space` plays or pauses a `1×` Panorama. `Shift+Space` invokes either:
 The confirmed Center rate is authoritative. If its rate ladder cannot support
 a symmetric pair, Center continues alone without ending playback.
 
+### Make a first cut
+
+Pick a change you can recognize. Say two parts touch at the start and
+separate once. Press `E` to look halfway across the map. If they still
+touch, try `Shift+E` to look ahead. If they have separated, try `Shift+Q`
+to look back. Each local move keeps the passage from the picture you just
+saw to the new one. Press `S` to compare the two ends.
+
+When one end shows contact and the other shows clearance, press `Shift+T`.
+The Section now records what you know, including the interval that remains
+uncertain. `F` fills the Timeline with it. `F` again restores the old Range.
+In Guide, name the Section for the question it answers.
+
 ## Panorama
 
 ```text
@@ -68,6 +81,10 @@ as a Section while all three pictures continue. To give it a title, choose
 **Panorama Window** in the Guide’s **Retain Section** form. Both actions
 take the two Addresses at the moment you press. If either side is unavailable,
 the Window waits for both pictures.
+
+When you move while paused, a dotted clock marks a requested picture that
+the player has yet to confirm. You can keep navigating with the keys. Wait
+for the picture itself before deciding where to put a fine boundary.
 
 ## Timeline and Guide
 
@@ -140,7 +157,8 @@ button changes the next eligible matrix button. Keyboard shortcuts always
 use the physical modifier.
 
 Tap `D` then `A` quickly. The Active Span shows the passage you just crossed
-even when you return to the starting Address. One Undo reverses that gesture.
+even when you return to the starting Address. During a held Step or Nudge,
+`Esc` stops at the latest accepted position. One Undo reverses that gesture.
 
 Direct dragging and Guide controls resolve through the same operations as keys
 and buttons. Nudge is exact Source-Time adjustment. Alt **Carry** translates the
@@ -220,7 +238,7 @@ consumes only the exact prospect after success. Escape cancels without settling.
 | `I` / `O` | Guide / Operators and State & Settings |
 | Hold `G` + `←` / `→` or wheel | Ghost scan backward / forward |
 | `Alt` + compatible traversal | Carry Timeline Selection |
-| `Esc` | Cancel active manipulation or close transient UI |
+| `Esc` | Stop a hold, cancel a drag or preview, stop observation, or close a panel |
 | `?` | Shortcut help |
 
 ## Run locally
@@ -229,6 +247,7 @@ Use Node.js 20 or newer.
 
 ```bash
 npm ci
+./node_modules/.bin/playwright-core install chromium
 python -m http.server 8000
 ```
 

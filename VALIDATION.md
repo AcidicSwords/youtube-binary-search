@@ -1,6 +1,6 @@
 # Video Cartography — Release Validation
 
-This document states the final proofs for version 9.3.0. A green test that
+This document states the final proofs for version 9.4.0. A green test that
 preserves obsolete behavior is a defect; authority flows from `CLOCKWORK.md`,
 `LEXICON.md`, and the operator grammar into implementation and tests.
 
