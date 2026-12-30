@@ -135,7 +135,9 @@ try {
   assert.equal(await tick.textContent(), formatClock(weightedTime));
   await page.mouse.down();
   await page.mouse.up();
-  assert.ok(await tick.locator("time").isHidden());
+  // The browser retargets the pointer to the newly arrived Current. Some
+  // engines dispatch that pointerover on the paint after click.
+  await tick.locator("time").waitFor({ state: "hidden", timeout: 1500 });
   const current = Number(await page.getAttribute("#current-marker", "aria-valuenow"));
   assert.ok(Math.abs(current - weightedTime) < 1e-6);
   await page.keyboard.press("x");
@@ -627,6 +629,15 @@ try {
   assert.equal(await page.locator(".timeline-range-label").count(), 1);
   for (const target of [start, end, control("current-marker")]) {
     assert.ok(await reachable(target));
+    // All three may coincide. Each still needs its own clear 24px square.
+    assert.ok(await target.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      const left = node.id === "range-start-handle" ? x + 0.5
+        : node.id === "range-end-handle" ? x + width - 24.5 : x + width / 2 - 12;
+      const top = node.id === "current-marker" ? y - 2 : y + (height - 24) / 2;
+      return [0.5, 23.5].every(dx => [0.5, 23.5].every(dy =>
+        document.elementFromPoint(left + dx, top + dy) === node));
+    }), `Clear grip for ${await target.getAttribute("id")}`);
   }
   const scale = await page.locator(".timeline-ruler-tick").first().elementHandle();
   const grip = await start.boundingBox();
