@@ -221,7 +221,7 @@ has(view, /const retainLabel = shiftLayer \? "Retain Section" : "Retain Pin"/,
   "The visible Retain label follows Shift state, not Active Span presence.");
 has(view, /const pinPosition = !livePlayback \? "Current" : observation\.showCursor \? "Cursor" : "Range Start"/,
   "The Retain operand distinguishes confirmed Cursor from a pending Range re-entry.");
-has(view, /retainMeta = shiftLayer[\s\S]*?positiveActiveSpan[\s\S]*?→ Section[\s\S]*?\$\{pinPosition\} \$\{formatTime\(actionCurrent\)\} → Pin/,
+has(view, /retainMeta = shiftLayer[\s\S]*?positiveActiveSpan[\s\S]*?→ Section[\s\S]*?\$\{pinPosition\} \$\{movingTime\(actionCurrent\)\} → Pin/,
   "Retain meta names its exact operand and retained result.");
 has(view, /setDisabled\("retain",\s*interactionLocked\s*\|\|\s*\(shiftLayer && !positiveActiveSpan\)/,
   "Only shifted Retain requires a positive Active Span.");

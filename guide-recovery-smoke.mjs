@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createGuide, ensurePin } from "./guide.js";
-import { createSmokeEnvironment } from "./smoke-harness.mjs";
+import { createSmokeEnvironment, fakeScheduler } from "./smoke-harness.mjs";
 
 const VIDEO_ID = "dQw4w9WgXcQ";
 const currentKey = `binary-youtube-reader:v9:${VIDEO_ID}`;
@@ -146,6 +146,26 @@ for (const edit of [false, true]) {
   await switchTo(env, VIDEO_ID);
   assert.equal(env.byId.get("pins-list-count").textContent, "1");
   assert.match(env.byId.get("guide-save-warning").textContent, /Export/);
+}
+
+// Reload can precede key release, the tap timer and visibilitychange.
+// An accepted edit must reach storage or the unsaved-work warning first.
+for (const [key, expected] of [
+  [{ key: ".", code: "Period" }, 1 / 24],
+  [{ key: "d", code: "KeyD", altKey: true }, 10]
+]) {
+  const env = createSmokeEnvironment({ scheduler: fakeScheduler() });
+  await boot(env, "reload-" + key.code);
+  env.byId.get("pin-retain-form").dispatch("submit");
+  const savedAddress = () => JSON.parse(env.localStorage.getItem(currentKey)).pins[0].t;
+  env.dispatchDocument("keydown", key);
+  if (!key.altKey) env.dispatchDocument("keyup", key);
+  assert.equal(savedAddress(), 0);
+  const unload = env.windowListeners.get("beforeunload")[0];
+  unload({ preventDefault: () => assert.fail("A settled synchronous save needs no warning.") });
+  assert.equal(savedAddress(), expected);
+  env.dispatchDocument("keydown", { key: "z", code: "KeyZ" });
+  assert.equal(savedAddress(), 0, "One Undo recovers the departure after a cancelled reload.");
 }
 
 console.log("Guide recovery passed. Damaged records are preserved, stale tabs keep separate edits and unsaved drafts survive source changes.");

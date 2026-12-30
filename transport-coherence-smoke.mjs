@@ -50,8 +50,10 @@ await poll();
     for (const id of ["center-meta", "cursor-time"]) {
       assert.equal(byId.get(id).textContent, "0:50.10");
     }
-    assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.1");
-    assert.match(byId.get("section-at-cursor").textContent, /0:25–0:50\.1$/);
+    assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.10");
+    assert.match(byId.get("section-at-cursor").textContent, /0:25–0:50\.10$/);
+    assert.equal(byId.get("retain-meta").textContent, "0:50.10\nCursor");
+    assert.match(byId.get("step-forward-meta").textContent, /^to 1:00\.10\n/);
     for (const id of ["tail-offset-state", "lead-offset-state"]) {
       assert.equal(byId.get(id).textContent, "0.25s");
     }
@@ -60,7 +62,7 @@ await poll();
       dispatchDocument("keydown", { key: "x", code: "KeyX" });
       dispatchDocument("keyup", { key: "x", code: "KeyX" });
       assert.equal(byId.get("cursor-time").textContent, byId.get("center-meta").textContent);
-      assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.1");
+      assert.equal(byId.get("pin-at-cursor").textContent, "Cursor 0:50.10");
     }
   } finally {
     for (const player of players) delete player.getCurrentTime;
@@ -118,7 +120,7 @@ await flush();
 await poll();
 
 assert.equal(currentText(), "Current 0:58");
-assert.match(byId.get("section-window").textContent, /0:25–0:58/);
+assert.equal(byId.get("section-window").textContent, "Active Span 0:25–0:58");
 assert.equal(byId.get("active-span-fill").dataset.live, "false");
 assert.equal(
   center.commands.filter(command => command[0] === "pause").length,
@@ -588,6 +590,39 @@ for (const wraps of [1, 2]) {
   assert.equal(currentText(), "Current 1:00", "All laps settle in one transaction.");
 }
 
+// A requested Pause can precede the last playing sample of this lap.
+// The player may still be running until it acknowledges the command.
+{
+  const space = () => dispatchDocument("keydown", { key: " ", code: "Space" });
+  const before = historyDepth();
+  space();
+  await flush();
+  await poll();
+  center.currentTime = 79.98;
+  await poll();
+  const pause = center.pauseVideo;
+  const first = center.commands.length;
+  center.pauseVideo = () => center.commands.push(["pause"]);
+  try {
+    space();
+    center.currentTime = 80;
+    await poll();
+    const issued = center.commands.slice(first).map(([name]) => name);
+    assert.equal(issued[0], "pause");
+    assert.ok(!issued.includes("play") && !issued.includes("place"),
+      "A pending Pause at Range End must win over starting another lap.");
+  } finally {
+    center.pauseVideo = pause;
+  }
+  center.state = 2;
+  center.emitState(2);
+  await poll();
+  assert.equal(currentText(), "Current 1:20");
+  assert.equal(historyDepth(), before + 1, "A delayed Pause still settles exactly once.");
+  byId.get("return-action").click();
+  assert.equal(currentText(), "Current 1:00");
+}
+
 // A native scrub is a jump within one live transport. Ghost can return to
 // the two passages but must never offer a grid across their unseen gap.
 {
@@ -765,8 +800,8 @@ async function watchFromStart(id, seconds) {
   assert.equal(byId.get("return-action").disabled, false);
   assert.equal(byId.get("active-span-fill").dataset.live, "true");
   assert.equal(byId.get("pin-current-position").hidden, true);
-  assert.equal(byId.get("pin-at-cursor").textContent, `Cursor 0:${seconds}`);
-  assert.equal(byId.get("section-at-cursor").textContent, `Live Active Span 0:00–0:${seconds}`);
+  assert.equal(byId.get("pin-at-cursor").textContent, `Cursor 0:${seconds}.00`);
+  assert.equal(byId.get("section-at-cursor").textContent, `Live Active Span 0:00–0:${seconds}.00`);
 }
 
 // A Pause command can take effect immediately while its callback is still
@@ -851,6 +886,21 @@ for (const role of ["lead", "tail", "window", "guide"]) {
   const before = media();
   const span = () => [byId.get("active-span-fill").style.width, byId.get("active-span-fill").dataset.live];
   const liveSpan = span();
+  if (role === "window" || role === "guide") {
+    // The last painted pair was valid, but Lead has slipped behind Center
+    // between ticks. Refuse the capture without moving or saving anything.
+    lead.currentTime = 50.98;
+    if (role === "window") readout.click();
+    else {
+      byId.get("section-source").value = "panorama-span";
+      byId.get("section-retain-form").dispatch("submit");
+    }
+    assert.match(byId.get("status").textContent, /No Section saved.*Window/);
+    assert.equal(historyDepth(), 0);
+    assert.deepEqual(media(), before);
+    assert.deepEqual(span(), liveSpan);
+    lead.currentTime = 51.25;
+  }
   let first = true;
   center.getCurrentTime = () => {
     if (!first) return 51.23;
@@ -891,6 +941,17 @@ for (const role of ["lead", "tail", "window", "guide"]) {
       assert.equal(byId.get("section-label").value, "Draft");
       assert.equal(byId.get("section-source").value, "selected-pins");
       assert.deepEqual(media(), before);
+    } else {
+      // Freeze holds the relation. Both clocks keep moving in Guide too.
+      byId.get("section-source").value = "panorama-span";
+      byId.get("section-source").dispatch("change");
+      tail.currentTime = 51;
+      center.currentTime = 51.25;
+      lead.currentTime = 51.5;
+      await poll();
+      const pair = byId.get("panorama-span-label").textContent;
+      assert.equal(pair, "0:51.00–0:51.50");
+      assert.equal(byId.get("section-window").textContent, "Panorama " + pair);
     }
     center.currentTime = 52;
     byId.get("return-action").click();
@@ -919,8 +980,9 @@ assert.equal(byId.get("focus-toggle").disabled, false);
 assert.equal(byId.get("save-section").disabled, false);
 byId.get("shift-layer-toggle").click();
 assert.equal(byId.get("retain").disabled, false);
-assert.equal(byId.get("retain-meta").textContent, "0:00–\n0:30");
-assert.match(byId.get("retain").title, /0:00–0:30 → Section/);
+assert.equal(byId.get("retain-meta").textContent, "0:00–\n0:30.00");
+assert.match(byId.get("retain").title, /0:00–0:30\.00 → Section/);
+assert.equal(byId.get("backward-meta").textContent, "to 0:15.00\nfrom 0:30.00");
 byId.get("retain").click();
 await flush();
 assert.equal(currentText(), "Current 0:30");
@@ -937,7 +999,7 @@ assert.equal(currentText(), "Current 0:00", "Undo Playback must restore the depa
 assert.equal(byId.get("return-action").disabled, true);
 
 await watchFromStart("live-refine", 32);
-assert.match(byId.get("backward-meta").textContent, /0:16/);
+assert.equal(byId.get("backward-meta").textContent, "to 0:16.00\nkeep 0:00");
 byId.get("refine-backward").dispatch("focus");
 assert.equal(byId.get("preview-current-marker").style.left, "16%");
 byId.get("refine-backward").click();

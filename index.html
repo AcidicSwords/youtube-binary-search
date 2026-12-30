@@ -132,7 +132,7 @@
           </div>
         </section>
 
-        <div class="reader-tools">
+        <div id="reader-tools" class="reader-tools">
           <section id="timeline-panel" class="panel timeline-panel" aria-label="Range and Timeline">
             <div class="panel-heading timeline-heading">
               <div title="Click to Go · Shift-click for Ripple · Hold G with ←/→ or scroll for Ghost">
@@ -319,6 +319,7 @@
                 <div class="shortcut-grid">
                   <span><kbd>Q</kbd>/<kbd>E</kbd> Refine</span>
                   <span><kbd>⇧Q</kbd>/<kbd>⇧E</kbd> Local Refine</span>
+                  <span class="wide">From the start, try <kbd>E</kbd> then <kbd>Q</kbd> to keep the start. Try <kbd>E</kbd> then <kbd>⇧Q</kbd> from the same place to keep the midpoint. Both reach the same cut. <kbd>S</kbd> takes you to the end you kept.</span>
                   <span><kbd>A</kbd>/<kbd>D</kbd> Step</span>
                   <span><kbd>⇧A</kbd>/<kbd>⇧D</kbd> Previous / Next Pin</span>
                   <span><kbd>W</kbd> Reopen</span>
@@ -342,7 +343,7 @@
                   <span class="wide"><kbd>⇧</kbd> + click in Guide to Extend Span</span>
                   <span class="wide"><kbd>Alt</kbd> + movement to Carry the acquired Pin or Section</span>
                   <span class="wide"><kbd>X</kbd> Relax / Restore Weights for the acquired Section or the complete map</span>
-                  <span class="wide"><kbd>Esc</kbd> Cancel gesture, then stop or close</span>
+                  <span class="wide"><kbd>Esc</kbd> Stop Step or Nudge, cancel a preview, stop observation or close</span>
                 </div>
               </details>
             </section>
@@ -354,7 +355,7 @@
                   <h2 id="navigation-heading" tabindex="-1">Operators</h2>
                 </div>
                 <div class="navigation-heading-tools">
-                  <p id="matrix-hint">Hover or focus to preview an operator.</p>
+                  <p id="matrix-hint">Hover or focus to preview.</p>
                   <button id="shift-layer-toggle" class="shift-layer-toggle" type="button" aria-pressed="false"
                     aria-describedby="matrix-hint" title="Shift the next Q, E, A, D or T button. Hold Shift for keyboard shortcuts.">
                     <span>Shift layer</span><strong id="shift-layer-state">Off</strong>
@@ -455,7 +456,7 @@
                   <strong id="focused-section-title">—</strong>
                   <span id="focused-section-range">—</span>
                 </div>
-                <button id="unfocus" type="button" disabled>Unfocus</button>
+                <button id="unfocus" type="button" data-preview-action="focus" disabled>Unfocus</button>
               </section>
 
               <section id="guide-sections-panel" class="guide-tab-panel" role="tabpanel" aria-labelledby="guide-tab-sections">
@@ -539,6 +540,9 @@
         <p id="guide-dialog-message"></p>
         <label id="guide-dialog-label" for="guide-dialog-input">Title</label>
         <input id="guide-dialog-input" type="text" maxlength="100" autocomplete="off">
+        <label id="guide-target-label" for="guide-target" hidden>Target Pin</label>
+        <select id="guide-target" hidden disabled aria-describedby="guide-target-detail"></select>
+        <p id="guide-target-detail" hidden></p>
         <div class="dialog-actions">
           <button id="guide-dialog-cancel" type="button">Cancel</button>
           <button id="guide-dialog-confirm" class="primary" type="submit">Save</button>

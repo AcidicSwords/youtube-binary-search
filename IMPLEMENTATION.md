@@ -1,6 +1,6 @@
 # Video Cartography — Canonical Implementation
 
-This document describes the release behavior implemented by version 9.3.0. It
+This document describes the release behavior implemented by version 9.4.0. It
 is a module and ownership map, not a history of earlier designs.
 
 ## Ownership
@@ -70,6 +70,8 @@ retains that extent as the same contiguous Active Span. The envelope is
 then discarded. Each accepted move calls `settleStepSequence()` to show
 the surviving extent now. `DEFAULT_STEP_GESTURE_TIMING` supplies the 250 ms
 hold delay, 100 ms repeat cadence and 240 ms tap settlement window.
+`stopRepeatingMovement()` ends a held or pending Step or Nudge on Escape,
+blur or hiding the document. Only a live gesture accepts its repeats.
 
 ## Operator routes
 
@@ -200,7 +202,11 @@ route and no press-and-hold gesture; every edit calls the one Session
 The spatial Link gesture uses the same Pin drag as ordinary movement. A target
 within 16 pixels is only a candidate until the pointer remains on it for 450 ms;
 release before arming performs movement only. Once armed, release calls the
-canonical Pin-link transaction. Undo restores the complete pre-drag state.
+canonical `linkGuidePins` transaction. The expanded Pin editor also offers
+Link for a single owner. It filters targets through `canLinkPins` and Range
+membership, including hidden Pins. The transaction moves exactly, joins on
+identity and rebases the working Section in one disposable draft. A rejected
+join discards the move. Undo restores the complete pre-edit state.
 
 Groups form a flat Section partition. `shownGroupId` is nullable, so zero or
 one Group may be shown on the Timeline; any number of Groups may independently
@@ -527,6 +533,12 @@ commits are immediate. A Frame supplies the only destinations for its
 sides. A completed transport resolves that Frame at the arrival even if
 the decoder has yet to acknowledge Pause. The dormant Cycle cannot seek
 to its own offsets on the way there.
+
+A still needs a player reporting a picture within 0.04 s of the requested
+Address. A distinct side also needs at least half its separation from Center.
+This keeps even one default Nudge distinguishable. If a side remains parked
+on the wrong keyframe, retry once for that reading and leave the cue visible
+until the clock catches up. A new target supersedes the wait immediately.
 
 During ordinary Panorama playback, Frame ownership yields to Panorama Cycle. The
 conservative default is:

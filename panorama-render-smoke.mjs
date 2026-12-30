@@ -304,12 +304,14 @@ try {
   await leadState(3);
   await page.waitForFunction(() => document.getElementById("save-section").disabled);
   assert.ok(await page.isDisabled("#retain-panorama-window"));
+  assert.equal(await page.textContent("#panorama-span-label"), "Window unavailable");
   assert.equal(await predictedPosition(), null, "A buffering picture has no Step destination.");
   assert.equal(await page.inputValue("#section-source"), "panorama-span");
   assert.equal(await page.locator("#panorama-window-fill").isVisible(), false);
   await leadState(1);
   await page.waitForFunction(() => !document.getElementById("save-section").disabled);
   assert.ok(await page.isEnabled("#retain-panorama-window"));
+  assert.match(await page.textContent("#panorama-span-label"), /–/);
   assert.equal(await page.inputValue("#section-source"), "panorama-span");
   assert.equal(await page.locator("#panorama-window-fill").isVisible(), true);
   await page.locator("#guide-sections-panel summary").first().click();

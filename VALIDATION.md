@@ -1,6 +1,6 @@
 # Video Cartography — Release Validation
 
-This document states the final proofs for version 9.3.0. A green test that
+This document states the final proofs for version 9.4.0. A green test that
 preserves obsolete behavior is a defect; authority flows from `CLOCKWORK.md`,
 `LEXICON.md`, and the operator grammar into implementation and tests.
 
@@ -59,6 +59,9 @@ R  Release            T  Retain          F  Focus / Unfocus
 - Keyboard, matrix button, Guide, Timeline, and direct-manipulation routes
   converge on one consequence.
 - Matrix Shift, physical Shift, Extend Span, and Carry retain separate ownership.
+- Press Escape mid-Step, between taps and while holding a Guide increment.
+  Leave the key or pointer down. Verify no further motion or delayed
+  Context, then release and Undo the movement once.
 - Arming the matrix changes five keycaps. Press plain `D` while the button
   reads `⇧D` Next Pin. It still Steps and leaves the latch armed.
 - Reversing a held Step by rolling to the opposite key settles once on release.
@@ -105,6 +108,12 @@ Proof basis: `timeline-projection-tests.mjs`,
 - Show on Timeline and Use Weights remain independent.
 - At most one Group is shown; showing none is valid.
 - Pin identity, coincidence, Link, and Unlink remain distinct.
+- Reveal a Section’s End, inspect its Pin, follow the Start of a hidden
+  Section and return. Check Current, Range, Active Span, Focus, Timeline
+  Selection, visibility, playback and Undo. Keyboard focus follows the row.
+- Unlink, choose Link in the Pin editor and cancel. Confirm a valid target
+  at a different Address. One Undo must restore the separate identities,
+  both Addresses and the original working passage.
 - Unlink B’s Start at A’s End. With A selected, move B and verify that
   A’s working end holds. Traverse the tied stop from both sides and
   explicitly acquire one Pin before nudging.
@@ -112,6 +121,8 @@ Proof basis: `timeline-projection-tests.mjs`,
 - Invalid exact edits are refused without partial mutation.
 - Recovery quarantines damaged higher-priority evidence and never overwrites it
   when preservation fails.
+- Reload while a Pin Nudge or carried Step awaits settlement. The edit
+  must reach storage or the unsaved-work warning before leaving the page.
 - Removing the original Group survives movement, Undo and Redo, and recovery.
 - Import validates the video and complete Guide before replacement. Previous
   versions and concurrent edits remain recoverable from Files.
@@ -134,7 +145,9 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Requested and actual rates remain distinct; adapter events own actual rate.
 - Retry and proper-Range wrap preserve active observation and rate policy.
   The first watched passage begins at the actual departure. Later laps
-  begin at Range Start.
+  begin at Range Start. Request Pause just before Range End and delay
+  confirmation past the final playing sample. Playback settles once at
+  Range End without a seek or a new Play.
 - Watch 0–2 s, scrub to 72 s while playing, and stop at 74 s. With a 10 s
   Step, Ghost goes back to 72, 2 and 0. Playback settles once.
 - A paused native seek followed immediately by Play or an operator has one
@@ -166,6 +179,9 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - If a paused Frame already shows the two Inner Offsets, start both sides
   without another seek. Require placement for a 20 ms difference, an
   unconfirmed source, a cue or an outstanding move to a different Address.
+- Defer all three clocks by one Nudge. Each requested time must be marked
+  pending. A fresh press on a stale picture cannot start a Step. A side
+  parked on the wrong keyframe gets one retry for that reading.
 - Confirm that one normal poll uses the same Center sample for both offsets,
   Cursor and Retain. A fresh activation rechecks the available pictures.
 - Interrupt a side twice, the second time during correction. Leave its
@@ -182,7 +198,7 @@ Proof basis: `group-tests.mjs`, `guide-session-completion-tests.mjs`,
 - Native YouTube controls remain pointer- and keyboard-accessible.
 
 Proof basis: `transport-tests.mjs`, `youtube-tests.mjs`,
-`transport-coherence-smoke.mjs`, `context-smoke.mjs`, all
+`transport-coherence-smoke.mjs`, `step-gesture-smoke.mjs`, `context-smoke.mjs`, all
 `panorama-*-tests.mjs`, `panorama-render-smoke.mjs`.
 
 ### Traversal, Ghost, and Ripple

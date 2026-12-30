@@ -33,11 +33,14 @@ reader behind it is inert until Guide closes. Narrowing the window hides
 the default side rail without covering the reader. An explicit choice to open
 or close Guide survives resizing, as does an edit in progress. Operators
 remain in the reading flow.
-In a tall compact window the map and controls scroll together below the video.
+On compact screens with enough height or room for three pictures side by
+side, the map and controls scroll together below the video.
 The central Play target stays on the picture. A swipe starting on a repeating
 control scrolls without acting. A touch acts once on release or begins repeating
 after a stationary hold. Mouse and keyboard presses act immediately.
-`O` brings the matrix into view. `?` reveals Keyboard in State & Settings.
+`O` brings the matrix into view. On phones with a scrolling tools area it
+keeps a frozen Panorama Window within reach above the keys. The bottom row
+may need a short scroll. `?` reveals Keyboard in State & Settings.
 
 ## Panorama
 
@@ -82,6 +85,13 @@ applicable operator third. Hover and keyboard focus preview operators on the
 Timeline without seeking any player. A brief highlight on the arriving
 side’s header shows the direction of travel. The pictures stay visible
 through a reversal. Reduced motion omits the highlight.
+
+A dotted underline on a Frame clock means the picture is still unconfirmed.
+The clock gives the requested Address. The previous picture stays visible.
+An unconfirmed side cannot start a Step. The matrix, shortcuts and a Step
+already under your hand continue at their usual pace. A player can report
+its new time before the image appears, so check the picture itself when
+placing a fine boundary.
 
 Tail and Lead act as Step controls only when their displayed Frame explicitly
 offers a Step-to-Address activation or a live playback relation. Context,
@@ -176,7 +186,9 @@ Each layer also has a cue independent of colour.
 - Cursor follows physical observation, including Ripple.
 - Ripple adds no Address, Context Window or prospect marker.
 - Panorama Window joins the two observed Addresses. Its edges open during
-  the Cycle and close into a striped band on Freeze.
+  the Cycle and close into a striped band on Freeze. If either visible
+  side loses its destination on Freeze, the pair reads **Window unavailable**
+  until both return. A failed Retain leaves the Guide untouched.
 - Pins and Section wires show the retained topology.
 - Previews of operators and direct manipulation are transient.
 
@@ -232,7 +244,9 @@ scrolls the other surface or changes history.
 - Shift-wheel and drag use the same grips. Turn over either end to Nudge
   its Pin or over the middle to Nudge the entire Section. A steady pointer
   keeps its target for one wheel series even when the object moves away.
-  Open a Pin cluster to reach an individual Pin.
+  Hold Shift over the map to see that target and any shared or hidden owners.
+  Open a Pin cluster to reach an individual Pin. Punctuation still acts on
+  Timeline Selection or, with none, Current.
 - Current drag is Step, not Go. It preserves the traversal relation and commits
   only on release.
 - Range handles face outwards below the track. The Current grip sits above
@@ -242,8 +256,10 @@ scrolls the other surface or changes history.
   Pin stays distinct inside a cluster. A held wire keeps its lane. The
   ruler follows the grip even if a boundary stops it short of the pointer.
 - Range handles edit Range only when Focus does not own those boundaries.
-- Escape resolves one tier per press: active direct drag, Ghost gesture, active
-  Ripple, ordinary Context or Playback, then menu/dialog/panel.
+- Escape resolves one tier per press. It cancels a direct drag or Ghost
+  Candidate and stops a repeating Step or Nudge at the last accepted
+  position. An active Ripple, ordinary Context or Playback stops before
+  the underlying panel closes. Text editing and modal dialogs keep their keys.
 - Hold `G` for Ghost Traversal. Press `←` or scroll down to go back.
   Press `→` or scroll up to go forward, including into Ripple futures.
   Release `G` to accept the Candidate. Holding `G` alone lets playback continue.
@@ -322,8 +338,15 @@ proposed point or extent. The status line gives the same consequence as the
 button's accessible name. Errors stay visible. Leaving restores the result
 of the last action. Previewing moves no player and creates no history.
 
+During playback the moving clocks keep both decimal places, including on
+whole seconds. The digits change in place. A fixed endpoint keeps its
+short form so you can follow the moving end while reading the comparison.
+
 - Refine identifies the end it keeps. Hold Shift over the same button to see
   Local Refine start at Current and reach the same midpoint.
+- Operators names the acquired Nudge target. A bare Range stop keeps it.
+  With Alt held, point at a destination or focus a movement to read where
+  Carry would put it, including a limit or a boundary held by Focus.
 - Reopen moves the two Refine ticks to their proposed positions. Current and
   the Active Span stay put.
 - Switch End names the other endpoint and the scale it would restore.
@@ -412,7 +435,8 @@ is one Undo step. A warning in Guide stays visible if saving fails.
 Each Section row shows title, source extent, duration, Weighting, and membership
 once. Selecting the row expands exact Start and End Address controls plus Focus,
 Weighting and Group. Rename and Delete remain beside the title. Start and End
-labels reveal their actual Pins in the Pins tab.
+labels reveal their actual Pins in the Pins tab. Hovering or focusing Unfocus
+in either the Guide header or editor shows the Range it will restore.
 
 Groups are a flat Section partition. At most one Group uses **Show on Timeline**,
 and showing none is valid. **Use Weights** is independent: any number of Groups
@@ -430,16 +454,25 @@ refused. The default Group has no special deletion immunity.
 
 Pins are divided into `On Timeline` and `Hidden`, but every Pin remains
 navigable and exactly editable in Guide. A Pin row shows title, Address, Section
-reference count when nonzero, Rename, and Delete. A selected shared Pin offers
-one `Unlink` action per referencing Section, naming the exact Section released.
+reference count when nonzero, Rename, and Delete. Its editor lists every owning
+Section by Start or End and extent. It includes the Group when needed to tell
+owners apart or identify a hidden Section. Choose a name to open that Section
+in the Sections tab. A shared Pin has a separate `Unlink` next to each name.
+Following these links in either direction keeps your place, Timeline Selection
+and Focus. Keyboard focus follows the revealed row. Activate the row to Go.
 
 Hover or focus a Pin to trace its visible Section wires. If two independent
 Pins share one Address, Next Pin and Previous Pin both show the count and
 move there. Choose the individual Pin before editing it.
 
-Unlink gives one Section its own Pin at the same Address. A selected Section’s
-Active Span follows its own ends through the split. To Link again, drag
-that independent endpoint near a valid Pin. Amber is a candidate; remaining on
+Unlink opens the new independent Pin at the same Address. A selected Section’s
+Active Span follows its own ends through the split. To join a single Section
+endpoint to another Pin, choose **Link**, inspect the Target Pin and confirm.
+Only compatible Pins in Range are offered, including those in hidden Groups.
+A single match at the exact same Address is offered first. When more than
+one matches, choose explicitly. One Undo reverses both movement and Link.
+
+On the Timeline, drag the independent endpoint near a valid Pin. Amber is a candidate; remaining on
 the same target arms a green relation; only release after arming merges identity.
 Passing through or releasing early performs ordinary movement.
 

@@ -112,15 +112,18 @@ remain one traversal stop and separate edit targets.
 
 ## Carry
 
-- **Owner** `app.js` orchestration over canonical Guide movement
+- **Owner** `session.js/carryRetainedThrough` composes Guide movement with
+  navigation. `app.js` supplies the acquired operand and opening projection.
 - **Inputs** acquired retained Pin or Section and the exact Timeline-Space
   displacement produced by a compatible navigation operation
 - **Relation** translate the retained object through the same displacement,
   clipped by its structural and source bounds
 - **Outputs** moved retained object plus the ordinary navigation result
 - **Allowed mutations** acquired object and navigation-owned Session dimensions
-- **Protected non-effects** all other Guide objects and operator laws
-- **Proofs** `semantic-boundary-tests.mjs`, `cross-interaction-stress.mjs`
+- **Protected non-effects** unrelated Guide objects and operator laws.
+  Shared Pins still determine every incident Section, including hidden ones.
+- **Proofs** `guide-composition-smoke.mjs`, `map-reading-smoke.mjs`,
+  `semantic-boundary-tests.mjs`, `cross-interaction-stress.mjs`
 
 ## Relax and Restore Weights
 

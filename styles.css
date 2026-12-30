@@ -456,27 +456,6 @@ kbd {
 
 #compact-map { display: none; }
 
-@media (max-width: 900px) and (min-height: 40rem) {
-  .reader-column:not(.awaiting-video) #compact-map {
-    display: block;
-    position: absolute;
-    inset: auto 28px 0;
-    height: 5px;
-    background: var(--line-strong);
-    pointer-events: none;
-  }
-  #compact-map i { position: absolute; inset-block: 0; }
-  #compact-map #compact-span { background: var(--pin); }
-  #compact-map #compact-current, #compact-map #compact-cursor {
-    width: 3px;
-    inset-block-start: -4px;
-    background: #fff;
-    box-shadow: 0 0 0 1px var(--bg);
-    transform: translateX(-50%);
-  }
-  #compact-map #compact-cursor { background: var(--accent); width: 2px; }
-}
-
 @container (min-width: 820px) {
   .status { height: calc(1lh + 13px); padding-block: 6px; }
 }
@@ -803,7 +782,7 @@ kbd {
   bottom: 11px;
   border-radius: 999px;
   background: linear-gradient(
-    90deg,
+    var(--span-direction, 90deg),
     rgb(var(--active-span-rgb) / 0.4),
     rgb(var(--active-span-rgb) / 0.9)
   );
@@ -817,17 +796,10 @@ kbd {
   width: min(2px, 100%);
   background: var(--pin);
 }
+.active-span-fill[data-direction="backward"] { --span-direction: 270deg; }
 .active-span-fill[data-direction="backward"]::before { left: auto; right: 0; }
 .active-span-fill[data-pending="true"]::before {
   box-shadow: 0 0 0 2px rgb(var(--active-span-rgb) / .42);
-}
-
-.active-span-fill[data-direction="backward"] {
-  background: linear-gradient(
-    90deg,
-    rgb(var(--active-span-rgb) / 0.9),
-    rgb(var(--active-span-rgb) / 0.4)
-  );
 }
 
 /* Cursor, Window and the moving relation already use the same media
@@ -908,13 +880,14 @@ kbd {
    Range and Current occupy the same pixel. Their rules stay on the Address. */
 .range-handle {
   top: calc(var(--track-top, 104px) + 14px);
-  width: 24px;
+  /* Leave a full 24px outside Current even when its 3px rule sits here. */
+  width: 27px;
   height: 26px;
   min-height: 26px;
   padding: 0;
   transform: none;
   border: 0;
-  border-radius: 4px;
+  border-radius: 0;
   background: transparent;
   touch-action: none;
   cursor: ew-resize;
@@ -982,7 +955,7 @@ kbd {
 
 .current-marker::after {
   position: absolute;
-  inset: -4px -11px 21px;
+  inset: -4px -11px 26px;
   content: "";
 }
 
@@ -1770,6 +1743,11 @@ kbd {
   max-width: 20ch;
   font-size: .7rem;
   line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .shift-layer-toggle {
@@ -2028,7 +2006,10 @@ kbd {
 
 /* Keep both lines of a two-digit hour Address intact across system fonts. */
 @container keys (max-width: 312px) {
-  .navigation-deck .action-meta { font-size-adjust: ch-width .57; }
+  .navigation-deck .action-meta {
+    font-size-adjust: ch-width .56;
+    letter-spacing: -.015em;
+  }
 }
 
 /* Guide is the only retained-structure surface. */
@@ -2336,12 +2317,23 @@ kbd {
   background: rgba(255, 255, 255, 0.025);
 }
 
+.guide-item-main:focus-visible {
+  outline-offset: -3px;
+}
+
 .guide-item-title {
   overflow: hidden;
   font-size: .9rem;
   font-weight: 630;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Only the item being read needs the whole title. A derived Pin title
+   already has its full list of Sections immediately below the Address. */
+.retained-selected .guide-item-title:not(.derived-endpoint) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .guide-item-time {
@@ -2408,6 +2400,30 @@ kbd {
   font-size: 0.69rem;
 }
 
+.pin-owner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.pin-owner [data-reveal-section] {
+  min-width: 0;
+  text-align: left;
+  color: var(--accent-strong);
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+
+.pin-owner small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: .71rem;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+
 .section-item .guide-item-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
@@ -2468,12 +2484,21 @@ kbd {
 
 .guide-dialog form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 12px;
   padding: 16px;
 }
 
 .dialog-heading { display: grid; gap: 2px; }
 .guide-dialog label { color: var(--muted); font-size: 0.76rem; }
+#guide-target { min-width: 0; text-overflow: ellipsis; }
+#guide-target-detail { color: var(--accent); font-size: .85rem; }
+@media (max-height: 480px) {
+  .guide-dialog form { gap: 7px; padding: 12px; }
+  .guide-dialog p { font-size: .875rem; }
+  .guide-dialog .eyebrow { display: none; }
+}
 
 .dialog-actions {
   display: flex;
@@ -2762,23 +2787,37 @@ kbd {
 }
 
 /* Keep the pictures above one scrolling surface for the map and controls.
-   In portrait, let the source bar scroll away before sacrificing a row of
-   the square. A short window keeps the ordinary document flow. */
-@media (max-width: 900px) and (min-height: 40rem) {
+   When the three pictures fit side by side, the Window and the first
+   two key rows can stay together even on a short landscape screen. */
+@media (max-width: 900px) and (min-height: 40rem),
+       (min-width: 560px) and (max-width: 900px) and (min-height: 20rem) {
+  .reader-column:not(.awaiting-video) #compact-map {
+    display: block;
+    position: absolute;
+    inset: auto 28px 0;
+    height: 5px;
+    background: var(--line-strong);
+    pointer-events: none;
+  }
+  #compact-map i { position: absolute; inset-block: 0; }
+  #compact-map #compact-span { background: var(--pin); }
+  #compact-map #compact-current, #compact-map #compact-cursor {
+    width: 3px;
+    inset-block-start: -4px;
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--bg);
+    transform: translateX(-50%);
+  }
+  #compact-map #compact-cursor { background: var(--accent); width: 2px; }
+
   .app-shell:has(.reader-column:not(.awaiting-video)) {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
   }
 
+  .app-shell:has(.reader-column:not(.awaiting-video)) .load-bar { position: static; }
   .reader-column:not(.awaiting-video) {
-    height: 100%;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .app-shell:has(.panorama:not(.panorama-off)) .load-bar { position: static; }
-  .reader-column:not(.awaiting-video):has(.panorama:not(.panorama-off)) {
-    height: auto;
     min-height: 100%;
     grid-template-rows: max-content minmax(22rem, 1fr);
   }
@@ -2824,10 +2863,10 @@ kbd {
   .panel-heading { margin-bottom: 8px; }
   .compact-heading p,
   .navigation-heading p { display: none; }
-  .navigation-heading-tools:has([aria-pressed="true"]) p {
-    display: block;
+  .navigation-heading-tools p[data-active="true"] {
+    display: -webkit-box;
     font-size: .68rem;
-    max-width: 16ch;
+    max-width: 18ch;
   }
 
   .navigation-heading-tools {
@@ -3318,19 +3357,8 @@ kbd {
     background: linear-gradient(var(--span-direction, 90deg), color-mix(in srgb, LinkText 45%, Canvas), LinkText);
     box-shadow: none;
   }
-  .active-span-fill::before {
-  content: "";
-  position: absolute;
-  inset: -2px auto -2px 0;
-  width: min(2px, 100%);
-  background: var(--pin);
-}
-.active-span-fill[data-direction="backward"]::before { left: auto; right: 0; }
-.active-span-fill[data-pending="true"]::before {
-  box-shadow: 0 0 0 2px rgb(var(--active-span-rgb) / .42);
-}
-
-.active-span-fill[data-direction="backward"] { --span-direction: 270deg; }
+  .active-span-fill::before { background: CanvasText; }
+  .active-span-fill[data-pending="true"]::before { box-shadow: 0 0 0 2px Highlight; }
 
   .guide-section-profile {
     forced-color-adjust: none;

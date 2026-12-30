@@ -110,6 +110,10 @@
    clock crosses an integer second or an hour boundary. */
 .center-bar { container: center-bar / inline-size; }
 .center-bar .panorama-pane-meta { width: 11ch; }
+.panorama-pane-meta[aria-busy="true"] {
+  text-decoration: underline dotted;
+  text-underline-offset: .12em;
+}
 .panorama:not(.is-preview) .panorama-pane-side .panorama-pane-meta {
   color: rgb(var(--panorama-rgb));
 }

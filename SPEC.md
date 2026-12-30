@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-This document specifies Video Cartography package release **9.3.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
+This document specifies Video Cartography package release **9.4.0**. `package.json` defines the release version. The implementation and release gates test this specification. Any disagreement among code, tests, interface text and this document is a defect.
 
 The objective is a stable video-comprehension instrument, not an editing suite or framework. Completion preserves these laws:
 
@@ -194,6 +194,8 @@ Deleting a referenced Pin requires an explicit cascade that dissolves all refere
 
 Pointer proximity alone never links. A visible snap candidate must remain inside the threshold until its arm delay completes, and release then commits movement and linking as one semantic consequence.
 
+In Guide, confirming Link explicitly chooses a target identity in Range. Hidden Pins belong to Guide and remain eligible. Only a unique compatible Pin at the source Address may be preselected. A choice by itself does nothing. Both routes make the source coincident with the target and join in one transaction. Failure discards both changes.
+
 ### 4.2 Groups
 
 Every Section belongs to exactly one ordinary Group. Group labels are unique. A new Guide begins with one Group. Any nonempty valid partition survives edits and reloads, including a partition whose original Group was removed.
@@ -383,11 +385,18 @@ Active Span shows what stopping would keep. History and Automatic Context
 settle once. A reversal retains the transient visited envelope as specified
 in §3.3.
 
+Escape stops Step where it is, including between taps. It settles the
+visible movement once without starting Automatic Context. Releasing the key
+or pointer later has no further effect. Blur and document hiding also end
+the gesture silently. One Undo recovers the departure.
+
 Shifted Step traverses to the previous or next visible Pin stop or synthetic Range boundary. It uses Step’s same Active Span and endpoint-frame law; it is not a separate Go operation.
 
 Visible Pins at one Address provide one stop in either direction. The matrix
 shows their count. Arrival chooses no Pin identity. To edit one, choose it in
 the cluster or Guide. An explicit Carry keeps its acquired operand.
+At a synthetic Range stop there is no new Pin. Keep the Timeline Selection
+and name it as the continuing Nudge target alongside the boundary.
 
 Selecting or retaining an Active Span as a Section records the identity
 that owns its two ends. Extending to an already enclosed passage preserves
@@ -530,6 +539,10 @@ Shift-wheel selects the dominant of `deltaX` and `deltaY`. Wheel right or up mov
 
 Nudge Current invokes Step law while preserving a configured source-time quantum. Nudge Pin and Nudge Section invoke the same Guide movement operations as direct manipulation. One wheel series or held repetition creates one Undo transaction after its settlement timer.
 
+A held Nudge stays open through the first system repeat. Release begins
+the tap window. Escape settles immediately and ignores further repeats
+until a new press.
+
 When the adapter proves an exact frame duration, that duration is the quantum and the interface may call it a frame. Otherwise the configured source-time quantum is reported honestly.
 
 ### Exact Guide editing
@@ -547,6 +560,10 @@ extent containing the selected Chapter, Pin, or Section. Composition stores the
 resulting extent, not an object set.
 
 Alt with a spatial navigation operator may Carry the acquired Timeline Pin or Section by the same effective Timeline-space displacement as Current. Structural and source bounds clip or refuse the retained-object movement without changing the underlying navigation law. Carry is optional and creates no second operator family.
+
+Predictions and committed moves apply the same Carry transition to the
+proposed Session. Repeated Steps translate from their opening map and object.
+A refusal preserves the navigation. A successful edit shares its Undo.
 
 ## 7. Panorama
 
@@ -585,6 +602,13 @@ Direct Pin editing uses the Step neighborhood around its candidate Address. Dire
 One sequencer owns settled Frame identity and revision. A new semantic movement may produce one directional transition: forward movement reads toward Lead; backward movement reads toward Tail. Semantic state commits before this presentation chapter.
 
 Republishing the same Frame does not create another transition. A moving Context Cursor does not change the identity of its fixed-edge Frame. Reduced-motion preference may remove the visual transition without changing any Frame Address.
+
+A Frame is a request to the players. During a seek its Addresses follow
+the current operator immediately. A busy or mismatched side cannot start
+a Step from its picture. A Step already held continues on the same map
+while its pictures catch up. At a fine separation the allowed side drift
+is at most half that separation, for both Step availability and placement
+recovery. No wall-clock deadline proves that a picture has arrived.
 
 #### Persistent Context framing
 
@@ -743,8 +767,9 @@ current offer. Each pass gets one retry if the decoder misses its entry.
 An unconfirmed Context contributes no Ripple endpoints.
 
 YouTube can return a preceding keyframe for a requested Address. At rest,
-Cursor can show this displacement. Waiting on the same frame creates no
-Native Go. During Playback, frames before entry and a stale End from a
+Cursor can show this displacement. Neither a stationary keyframe nor an
+unchanged clock left over from before a paused seek creates a Native Go.
+During Playback, frames before entry and a stale End from a
 preceding lap contribute no watched passage. While a wrap awaits its first
 sample, Range Start supplies the next operator, rate and Panorama relation.
 Pause before the first Play confirmation cancels that request.
@@ -833,6 +858,8 @@ A focused control keeps only the keys it can act on, which is a question about t
 ## 9. Guide lifecycle and persistence
 
 ### 9.1 Creation, duplicates, and deletion
+
+Following a Section endpoint in Guide reveals its Pin. Following an ownership entry on a Pin reveals that Section. Both follow identity across Group visibility and leave the Session, Timeline Selection and playback unchanged. Keyboard focus follows the newly revealed row. Unlink opens the new independent Pin for editing.
 
 Retain Pin retains Current as an explicit Pin. Retain Section retains a positive Active Span using existing exact endpoint Pins when available or creates endpoint Pins. Duplicate identity is determined canonically, not by visual proximity. Duplicate Retain selects the existing object.
 

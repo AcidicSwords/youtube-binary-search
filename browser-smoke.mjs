@@ -1003,6 +1003,52 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.id), "guide-tab-pins");
   await page.keyboard.press("Escape");
   assert.ok(await page.isHidden("#guide-panel"));
+  // O can scroll the sheet and the document. A frozen comparison must
+  // stay actionable, including on phones shorter than the whole deck.
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector(".reader-tools").scrollTop = 0;
+    document.activeElement?.blur();
+  });
+  await page.tap("#center-transport-surface");
+  await page.waitForFunction(() => !document.getElementById("panorama-window-fill").hidden);
+  // A whole second is just another sample. Keep every moving clock at
+  // the same precision, including "from" on the second line of Local Refine.
+  await page.evaluate(() => {
+    const delta = 70697 - window.__players.player.currentTime;
+    for (const pane of Object.values(window.__players)) pane.currentTime += delta;
+  });
+  await page.waitForFunction(() => document.getElementById("cursor-time").textContent === "19:38:17.00");
+  await page.tap("#panorama-both-toggle");
+  await page.waitForFunction(() => !document.getElementById("retain-panorama-window").disabled);
+  for (const [width, height] of [[320, 650], [375, 667], [390, 844], [667, 375], [720, 390], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    const picture = await boxOf(page, "#center-player-wrap");
+    await page.keyboard.press("o");
+    for (const selector of ["#panorama-both-toggle", "#retain-panorama-window", "#refine-forward", "#step-forward"]) {
+      const box = await boxOf(page, selector);
+      assert.ok(box.y >= 0 && box.y + box.height <= height, `Lost ${selector} at ${width} × ${height}`);
+    }
+    assert.equal((await boxOf(page, "#center-player-wrap")).height, picture.height);
+    assert.equal(await page.textContent("#retain-label"), "Retain Pin");
+    assert.equal(await page.getAttribute("#retain-panorama-window", "aria-label"), "Retain Section · Panorama Window");
+    const deck = await boxOf(page, ".navigation-deck");
+    await page.keyboard.down("Shift");
+    assert.deepEqual(await boxOf(page, ".navigation-deck"), deck);
+    assert.match(await page.textContent("#backward-meta"), /from 19:38:17\.00$/);
+    const clipped = await page.locator(".navigation-deck .action-meta").evaluateAll(nodes =>
+      nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.id));
+    assert.deepEqual(clipped, [], `Running clocks at ${width}px`);
+    await page.keyboard.up("Shift");
+  }
+  await page.tap("#panorama-toggle");
+  assert.equal(await page.getAttribute("#panorama-toggle", "aria-pressed"), "false");
+  await page.keyboard.press("o");
+  const row = await boxOf(page, "#step-forward");
+  assert.ok(row.y >= 0 && row.y + row.height <= 390, "Operators remain reachable with Panorama off in landscape");
+  await page.tap("#panorama-toggle");
+  assert.equal(await page.getAttribute("#panorama-toggle", "aria-pressed"), "true");
   assert.deepEqual(phone.failures, []);
 } finally {
   await phone.close();
