@@ -242,8 +242,10 @@ scrolls the other surface or changes history.
   Pin stays distinct inside a cluster. A held wire keeps its lane. The
   ruler follows the grip even if a boundary stops it short of the pointer.
 - Range handles edit Range only when Focus does not own those boundaries.
-- Escape resolves one tier per press: active direct drag, Ghost gesture, active
-  Ripple, ordinary Context or Playback, then menu/dialog/panel.
+- Escape resolves one tier per press. It cancels a direct drag or Ghost
+  Candidate and stops a repeating Step or Nudge at the last accepted
+  position. An active Ripple, ordinary Context or Playback stops before
+  the underlying panel closes. Text editing and modal dialogs keep their keys.
 - Hold `G` for Ghost Traversal. Press `←` or scroll down to go back.
   Press `→` or scroll up to go forward, including into Ripple futures.
   Release `G` to accept the Candidate. Holding `G` alone lets playback continue.

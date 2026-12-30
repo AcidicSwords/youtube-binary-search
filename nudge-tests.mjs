@@ -4,9 +4,9 @@
 // Shift-wheel, Shift-drag, the keyboard, and every Guide increment control all
 // call it, and one continuous gesture settles as one Undo transaction.
 import assert from "node:assert/strict";
-import { createSmokeEnvironment, descendants } from "./smoke-harness.mjs";
+import { createSmokeEnvironment, descendants, fakeScheduler } from "./smoke-harness.mjs";
 
-const env = createSmokeEnvironment();
+const env = createSmokeEnvironment({ scheduler: fakeScheduler() });
 const { byId, flush, poll, dispatchDocument, currentText } = env;
 
 await import(`./app.js?nudge=${Date.now()}`);
@@ -32,6 +32,7 @@ await flush(4);
 await poll();
 assert.equal(currentText(), "Current 0:40");
 dispatchDocument("keydown", { key: ".", code: "Period" });
+dispatchDocument("keyup", { key: ".", code: "Period" });
 await flush();
 assert.notEqual(currentText(), "Current 0:40",
   "One default-quantum Nudge must produce a real semantic movement.");
@@ -60,8 +61,10 @@ byId.get("timeline").dispatch("click", {
 });
 await flush(3);
 dispatchDocument("keydown", { key: ".", code: "Period" });
+dispatchDocument("keyup", { key: ".", code: "Period" });
 await flush();
 dispatchDocument("keydown", { key: ",", code: "Comma" });
+dispatchDocument("keyup", { key: ",", code: "Comma" });
 await flush();
 assert.equal(currentText(), "Current 0:45");
 assert.match(byId.get("section-window").textContent, /0:45.+0:45\.5/);
@@ -280,10 +283,16 @@ assert.equal(currentText(), "Current 1:07",
 
 // Keyboard nudging uses the same operation and the same batching.
 dispatchDocument("keydown", { key: ".", code: "Period" });
+// The first OS repeat can arrive later than the grouping window.
+await env.delay(500);
 dispatchDocument("keydown", { key: ".", code: "Period", repeat: true });
 dispatchDocument("keydown", { key: ".", code: "Period", repeat: true });
 await flush();
 assert.equal(currentText(), "Current 1:08.5");
+dispatchDocument("keydown", { key: "Escape" });
+dispatchDocument("keydown", { key: ".", code: "Period", repeat: true });
+dispatchDocument("keyup", { key: ".", code: "Period" });
+assert.equal(currentText(), "Current 1:08.5", "An old repeat cannot restart a stopped Nudge.");
 await env.delay(600);
 await flush();
 dispatchDocument("keydown", { key: "z", code: "KeyZ" });
@@ -291,6 +300,7 @@ await flush();
 assert.equal(currentText(), "Current 1:07",
   "Repeated keydown events belong to one held nudge gesture.");
 dispatchDocument("keydown", { key: ",", code: "Comma" });
+dispatchDocument("keyup", { key: ",", code: "Comma" });
 await flush();
 assert.equal(currentText(), "Current 1:06.5", "`,` nudges to the previous quantum.");
 await env.delay(600);
@@ -405,6 +415,20 @@ await flush();
 dispatchDocument("keydown", { key: "z", code: "KeyZ" });
 await flush();
 assert.equal(pinAddress(), "1:07", "One Guide nudge gesture is one Undo checkpoint.");
+
+{
+  const list = byId.get("pins-list");
+  const plus = descendants(list).find(node => node.dataset.nudgeDirection === "1");
+  list.dispatch("pointerdown", { target: plus, button: 0, pointerId: 83 });
+  const stopped = pinAddress();
+  assert.notEqual(stopped, "1:07");
+  dispatchDocument("keydown", { key: "Escape" });
+  await env.delay(600);
+  list.dispatch("pointerup", { target: plus, pointerId: 83 });
+  assert.equal(pinAddress(), stopped, "Escape also stops an editor's repeating increment.");
+  byId.get("return-action").click();
+  assert.equal(pinAddress(), "1:07");
+}
 
 // An Address input previews the candidate Panorama Frame before commit, and
 // Escape cancels without writing Session state.

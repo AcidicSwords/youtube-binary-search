@@ -1638,6 +1638,16 @@ function completePendingStep(options = {}) {
   return outcome;
 }
 
+// A Step or Nudge is already visible and has taken effect. Stop at that
+// position, including between taps, without starting Automatic Context.
+function stopRepeatingMovement() {
+  if (stepGesture.cancel({ observe: false })) return true;
+  if (state.pendingStep) return completePendingStep({ observe: false }).flushed;
+  if (!state.nudgeGesture) return false;
+  settleNudgeGesture();
+  return true;
+}
+
 function setStepStatus(outcome) {
   const activeSpan = currentSpan();
   const arrival = formatTime(currentNeighborhood().C);
@@ -4537,7 +4547,7 @@ function formatQuantum(value) {
   return `${Number(Number(value).toFixed(3))}s`;
 }
 
-function beginNudgeGesture(target) {
+function beginNudgeGesture(target, press) {
   const key = nudgeTargetKey(target);
   if (state.nudgeGesture?.key !== key) {
     settleBeforeAction();
@@ -4553,8 +4563,15 @@ function beginNudgeGesture(target) {
       timer: null
     };
   }
-  deferNudgeSettlement(state.nudgeGesture);
-  return state.nudgeGesture;
+  const gesture = state.nudgeGesture;
+  if (press) {
+    // The first OS repeat can take longer than the tap window.
+    window.clearTimeout(gesture.timer);
+    gesture.press = press;
+  } else {
+    deferNudgeSettlement(gesture);
+  }
+  return gesture;
 }
 
 function deferNudgeSettlement(gesture) {
@@ -4613,7 +4630,7 @@ function nudgeTarget(target, direction, options = {}) {
   const steps = Number.isFinite(options.steps) ? Math.trunc(options.steps) : 1;
   if (!steps) return false;
   const delta = direction * steps * nudgeQuantum();
-  const gesture = beginNudgeGesture(target);
+  const gesture = beginNudgeGesture(target, options.press);
   gesture.wheelPoint = options.wheelPoint;
   const base = {
     model: gesture.originModel,
@@ -4669,7 +4686,7 @@ function pressGuideNudge(control, event, held = false) {
   const target = guideEditTarget(control.dataset.nudgeTarget, control.dataset.nudgeId);
   if (!target) return;
   const direction = Number(control.dataset.nudgeDirection) < 0 ? -1 : 1;
-  const press = event.type === "keydown" ? event.key : event.pointerId;
+  const press = event.type === "keydown" ? event.code || event.key : event.pointerId;
   function advance(delay = HOLD_REPEAT_INTERVAL_MS) {
     // As for a held Step, the interval includes the work of this Nudge.
     const next = event.type === "click" ? null : window.setTimeout(advance, delay);
@@ -4685,10 +4702,10 @@ function pressGuideNudge(control, event, held = false) {
   advance(held ? HOLD_REPEAT_INTERVAL_MS : HOLD_REPEAT_DELAY_MS);
 }
 
-function releaseGuideNudge(event) {
+function releaseNudge(event) {
   const gesture = state.nudgeGesture;
   if (gesture?.press == null) return;
-  if (event && gesture.press !== (event.type === "keyup" ? event.key : event.pointerId)) return;
+  if (gesture.press !== (event.type === "keyup" ? event.code || event.key : event.pointerId)) return;
   deferNudgeSettlement(gesture);
 }
 
@@ -5101,6 +5118,7 @@ function cancelActiveManipulation() {
     cancelRangeDrag();
     return true;
   }
+  if (stopRepeatingMovement()) return true;
   // Ghost is next because its Candidate is still provisional. An active Ripple
   // follows it; ordinary observation belongs to the transport tier below.
   if (state.ghostGesture) {
@@ -6331,12 +6349,12 @@ function bindGuideNudgeControls(container) {
     if (!event.repeat) pressGuideNudge(control, event);
   });
   for (const type of ["pointerup", "pointercancel", "keyup"]) {
-    container.addEventListener(type, releaseGuideNudge);
+    container.addEventListener(type, releaseNudge);
   }
 }
 
 for (const type of ["pointerup", "pointercancel", "keyup"]) {
-  document.addEventListener(type, releaseGuideNudge);
+  document.addEventListener(type, releaseNudge);
 }
 
 function handleGuideAddressKeydown(event) {
@@ -6600,7 +6618,7 @@ document.addEventListener("keydown", event => {
   }
   if (event.key === "Escape") {
     event.preventDefault();
-    if (!cancelActiveManipulation()) stopOrClose();
+    if (!event.repeat && !cancelActiveManipulation()) stopOrClose();
     return;
   }
   // On compact screens the Guide is modal. Its controls, not the hidden reader,
@@ -6627,7 +6645,9 @@ document.addEventListener("keydown", event => {
   // gesture and settle as one Undo checkpoint.
   if (plain && (event.key === "," || event.key === ".")) {
     event.preventDefault();
-    nudgeTarget(selectedNudgeTarget(), event.key === "." ? 1 : -1);
+    const press = event.code || event.key;
+    if (event.repeat && state.nudgeGesture?.press !== press) return;
+    nudgeTarget(selectedNudgeTarget(), event.key === "." ? 1 : -1, { press });
     return;
   }
 
@@ -6773,8 +6793,7 @@ document.addEventListener("keyup", event => {
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
-  settleNudgeGesture();
-  stepGesture.cancel({ observe: false });
+  stopRepeatingMovement();
   if (isTransportActive(state.transport)) {
     settleTransport();
     setStatus("Playback paused because the document became hidden.");
@@ -6783,7 +6802,7 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("blur", () => {
   view.readRuler(null);
-  settleNudgeGesture();
+  stopRepeatingMovement();
   state.carryModifier = false;
   if (state.shiftKeyHeld) {
     state.shiftKeyHeld = false;
@@ -6794,7 +6813,6 @@ window.addEventListener("blur", () => {
   // silently abandoned mid-recall; one that was only armed disarms.
   state.ghostKeyHeld = false;
   settleGhostGesture();
-  stepGesture.cancel({ observe: false });
   if (state.dragHandle) cancelRangeDrag();
   if (state.guideDrag) finishGuideDrag(null, { cancel: true });
   if (state.currentDrag) {

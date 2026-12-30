@@ -70,6 +70,8 @@ retains that extent as the same contiguous Active Span. The envelope is
 then discarded. Each accepted move calls `settleStepSequence()` to show
 the surviving extent now. `DEFAULT_STEP_GESTURE_TIMING` supplies the 250 ms
 hold delay, 100 ms repeat cadence and 240 ms tap settlement window.
+`stopRepeatingMovement()` ends a held or pending Step or Nudge on Escape,
+blur or hiding the document. Only a live gesture accepts its repeats.
 
 ## Operator routes
 

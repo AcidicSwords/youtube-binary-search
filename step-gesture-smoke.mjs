@@ -63,6 +63,49 @@ assert.equal(currentText(), "Current 0:50");
 }
 
 const forward = byId.get("step-forward");
+
+// Escape stops the physical hold AND the coalescing window. A later
+// keyup, repeat or timer can't move the reader or start Automatic Context.
+{
+  const context = byId.get("automatic-context");
+  context.checked = true;
+  context.dispatch("change");
+  const plays = () => env.center().commands.filter(([name]) => name === "play").length;
+  const depth = () => Number(byId.get("return-action").dataset.depth);
+  const d = { key: "d", code: "KeyD" };
+  const a = { key: "a", code: "KeyA" };
+  const pointer = { button: 0, pointerId: 19 };
+  for (const route of ["key", "roll", "pointer", "tap", "blur"]) {
+    const before = depth();
+    const count = plays();
+    if (route === "pointer") forward.dispatch("pointerdown", pointer);
+    else dispatchDocument("keydown", d);
+    if (route === "roll") dispatchDocument("keydown", a);
+    else if (route === "tap" || route === "blur") dispatchDocument("keyup", d);
+    else await env.delay(350);
+    const stopped = currentText();
+    const passage = byId.get("section-window").textContent;
+    if (route === "blur") env.windowListeners.get("blur").forEach(fn => fn());
+    else dispatchDocument("keydown", { key: "Escape" });
+    assert.equal(byId.get("active-span-fill").dataset.pending, "false", route);
+    assert.equal(forward.classList.contains("is-step-held"), false);
+    dispatchDocument("keydown", { ...d, repeat: true });
+    await env.delay(550);
+    dispatchDocument("keyup", d);
+    dispatchDocument("keyup", a);
+    dispatchDocument("pointerup", pointer);
+    await env.delay(300);
+    assert.equal(currentText(), stopped, route);
+    assert.equal(byId.get("section-window").textContent, passage, route);
+    assert.equal(plays(), count, "A stopped " + route + " stays silent.");
+    assert.equal(depth(), before + 1);
+    byId.get("return-action").click();
+    assert.equal(currentText(), "Current 0:50");
+  }
+  context.checked = false;
+  context.dispatch("change");
+}
+
 forward.dispatch("pointerdown", { button: 0, pointerId: 7 });
 assert.equal(currentText(), "Current 1:00", "Pointer press must Step immediately.");
 assert.equal(forward.classList.contains("is-step-held"), true);

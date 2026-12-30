@@ -59,6 +59,9 @@ R  Release            T  Retain          F  Focus / Unfocus
 - Keyboard, matrix button, Guide, Timeline, and direct-manipulation routes
   converge on one consequence.
 - Matrix Shift, physical Shift, Extend Span, and Carry retain separate ownership.
+- Press Escape mid-Step, between taps and while holding a Guide increment.
+  Leave the key or pointer down. Verify no further motion or delayed
+  Context, then release and Undo the movement once.
 - Arming the matrix changes five keycaps. Press plain `D` while the button
   reads `⇧D` Next Pin. It still Steps and leaves the latch armed.
 - Reversing a held Step by rolling to the opposite key settles once on release.

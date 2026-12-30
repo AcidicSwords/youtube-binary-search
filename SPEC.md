@@ -383,6 +383,11 @@ Active Span shows what stopping would keep. History and Automatic Context
 settle once. A reversal retains the transient visited envelope as specified
 in §3.3.
 
+Escape stops Step where it is, including between taps. It settles the
+visible movement once without starting Automatic Context. Releasing the key
+or pointer later has no further effect. Blur and document hiding also end
+the gesture silently. One Undo recovers the departure.
+
 Shifted Step traverses to the previous or next visible Pin stop or synthetic Range boundary. It uses Step’s same Active Span and endpoint-frame law; it is not a separate Go operation.
 
 Visible Pins at one Address provide one stop in either direction. The matrix
@@ -529,6 +534,10 @@ Moving the pointer or beginning a new gesture resolves the target again.
 Shift-wheel selects the dominant of `deltaX` and `deltaY`. Wheel right or up moves forward; left or down moves backward. High-resolution deltas accumulate until the quantum threshold is crossed, and one event may produce multiple quanta. Browser default is prevented only after a valid target is acquired.
 
 Nudge Current invokes Step law while preserving a configured source-time quantum. Nudge Pin and Nudge Section invoke the same Guide movement operations as direct manipulation. One wheel series or held repetition creates one Undo transaction after its settlement timer.
+
+A held Nudge stays open through the first system repeat. Release begins
+the tap window. Escape settles immediately and ignores further repeats
+until a new press.
 
 When the adapter proves an exact frame duration, that duration is the quantum and the interface may call it a frame. Otherwise the configured source-time quantum is reported honestly.
 
