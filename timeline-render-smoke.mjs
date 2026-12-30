@@ -135,9 +135,7 @@ try {
   assert.equal(await tick.textContent(), formatClock(weightedTime));
   await page.mouse.down();
   await page.mouse.up();
-  // The browser retargets the pointer to the newly arrived Current. Some
-  // engines dispatch that pointerover on the paint after click.
-  await tick.locator("time").waitFor({ state: "hidden", timeout: 1500 });
+  assert.ok(await tick.locator("time").isHidden());
   const current = Number(await page.getAttribute("#current-marker", "aria-valuenow"));
   assert.ok(Math.abs(current - weightedTime) < 1e-6);
   await page.keyboard.press("x");

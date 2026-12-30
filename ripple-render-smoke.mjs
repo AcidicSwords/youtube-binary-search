@@ -53,10 +53,12 @@ try {
   await page.mouse.move(timeline.x + timeline.width * 0.75, timeline.y + timeline.height * 0.55);
   const ruler = page.locator(".ruler-address time");
   assert.ok(await ruler.isVisible());
+  assert.match(await page.innerText("#operator-preview-text"), /Nudge Current/);
   const addressed = parseAddress(await ruler.textContent());
   await page.mouse.down();
   await page.mouse.up();
   assert.ok(await ruler.isHidden());
+  assert.ok(await page.locator("#status").isVisible(), "Ripple replaces the Shift-wheel preview.");
   assert.ok((await page.textContent("#status")).includes(`observing ${formatTime(addressed)}.`));
   await page.keyboard.up("Shift");
   await settle(180);

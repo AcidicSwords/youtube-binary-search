@@ -5341,9 +5341,13 @@ elements.timeline.addEventListener("pointerup", event => {
 // pointer stops. A moving grip is resolved by the same rule as a wheel turn.
 function readMap(event) {
   if (event.pointerType === "touch" || event.buttons || !event.isPrimary) return;
+  // The pointer can be retargeted when Current arrives. Only a fresh
+  // motion asks the ruler a new question after a click, Ripple or drag.
+  const bare = bareTimeline(event);
+  if (bare && event.type !== "pointermove") return leaveMap();
   const { target, clientX, clientY } = event;
   mapPoint = { target, clientX, clientY };
-  view.readRuler(bareTimeline(event) ? clientX : null);
+  view.readRuler(bare ? clientX : null);
   if (state.shiftKeyHeld || state.carryModifier) view.readMapAction();
 }
 function leaveMap() {
